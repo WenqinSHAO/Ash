@@ -1,0 +1,1073 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { startAppServer } from "../src/app/server.ts";
+import { parseColor } from "../src/core/color.ts";
+import { encodePng, makeImage } from "../src/core/png.ts";
+import type { AgentClient, ModelMessage, ModelReply } from "../src/agent/deepseek.ts";
+import { describeSelectionForContext } from "../src/agent/selection.ts";
+
+function tempDir(): string {
+  return fs.mkdtempSync(path.join(os.tmpdir(), "ash-app-test-"));
+}
+
+async function waitFor<T>(fn: () => Promise<T | null>, timeoutMs = 8000, label = "condition"): Promise<T> {
+  const t0 = Date.now();
+  while (Date.now() - t0 < timeoutMs) {
+    const v = await fn();
+    if (v) return v;
+    await new Promise((r) => setTimeout(r, 80));
+  }
+  throw new Error(`timed out waiting for ${label}`);
+}
+
+class ScriptedClient implements AgentClient {
+  readonly model = "scripted";
+  readonly backend = "scripted";
+  private replies: Array<{ name: string; args: unknown } | string>;
+  private index = 0;
+  seen: ModelMessage[][] = [];
+  constructor(replies: Array<{ name: string; args: unknown } | string>) {
+    this.replies = replies;
+  }
+  async chat(messages: ModelMessage[], _tools: unknown[]): Promise<ModelReply> {
+    this.seen.push(JSON.parse(JSON.stringify(messages)) as ModelMessage[]);
+    const r = this.replies[this.index++];
+    if (r === undefined) throw new Error("scripted client ran out of replies");
+    if (typeof r === "string") return { content: r, toolCalls: [], finish: "stop" };
+    return {
+      content: "",
+      toolCalls: [
+        {
+          id: `call_${this.index}`,
+          type: "function",
+          function: { name: r.name, arguments: JSON.stringify(r.args) },
+        },
+      ],
+      finish: "tool_calls",
+    };
+  }
+}
+
+function tinyPng(color = "#3366aa"): Buffer {
+  const img = makeImage(24, 16, parseColor(color));
+  img.pixels[0] = parseColor("#ff0000");
+  return encodePng(img);
+}
+
+test("M1 app server: upload a layout plot, run the mock agent, review, accept, render, undo/redo", async () => {
+  const app = await startAppServer({ projectDir: tempDir(), port: 0, mock: true });
+  try {
+    const page = await fetch(app.url + "/");
+    assert.equal(page.status, 200);
+    assert.match(page.headers.get("content-type") ?? "", /text\/html/);
+    const html = await page.text();
+    assert.match(html, /Ash · M1|\/api\/chat/);
+
+    const s0 = await (await fetch(app.url + "/api/state")).json();
+    assert.equal(s0.project.currentRevision, 1);
+    assert.equal(s0.world.objects.length, 0);
+    assert.equal(s0.chat.length, 0);
+    assert.equal(s0.activeRun, null);
+    assert.equal(s0.visionCapable, true, "mock backend reports vision-capable");
+
+    // upload a 2D layout plot image
+    const planPng = tinyPng("#ddccaa");
+    const upload = await fetch(app.url + "/api/upload", {
+      method: "POST",
+      headers: { "Content-Type": "image/png", "x-filename": encodeURIComponent("layout plot.png") },
+      body: new Uint8Array(planPng),
+    });
+    assert.equal(upload.status, 200);
+    const up = (await upload.json()) as { ok: boolean; reference: { id: string; kind: string; url: string; filename: string } };
+    assert.equal(up.ok, true);
+    assert.equal(up.reference.kind, "upload");
+    const refImage = await fetch(app.url + up.reference.url);
+    assert.equal(refImage.status, 200);
+    assert.equal(refImage.headers.get("content-type"), "image/png");
+    assert.deepEqual(Buffer.from(await refImage.arrayBuffer()), planPng);
+
+    // junk upload is rejected
+    const badUpload = await fetch(app.url + "/api/upload", { method: "POST", body: new Uint8Array(Buffer.from("not an image")) });
+    assert.equal(badUpload.status, 400);
+
+    // accepted render fails cleanly while nothing is placed
+    const emptyRender = await fetch(app.url + "/api/render?view=accepted&w=320&h=240&yaw=45&elevation=35.264");
+    assert.equal(emptyRender.status, 400);
+
+    // chat with the layout plot attached; mock agent runs asynchronously
+    const chatRes = await fetch(app.url + "/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        text: "Here is my apartment layout plot. Start with the 4 m × 3 m bedroom.",
+        referenceIds: [up.reference.id],
+      }),
+    });
+    assert.equal(chatRes.status, 200);
+    const chatBody = (await chatRes.json()) as { ok: boolean; runId: string };
+    assert.equal(chatBody.ok, true);
+
+    const done = await waitFor(async () => {
+      const s = await (await fetch(app.url + "/api/state")).json();
+      return s.activeRun === null && s.proposals.length === 1 ? s : null;
+    }, 10000, "mock turn to finish");
+    assert.equal(done.project.currentRevision, 1, "draft does not touch the accepted world");
+    assert.equal(done.world.objects.length, 0);
+    assert.equal(done.chat.length, 2);
+    assert.equal(done.chat[0].role, "user");
+    assert.deepEqual(done.chat[0].referenceIds, [up.reference.id]);
+    assert.equal(done.chat[1].role, "assistant");
+    assert.ok(done.chat[1].proposalId);
+    const p = done.proposals[0];
+    assert.equal(p.status, "pending");
+    assert.equal(p.changes.length, 4);
+    assert.equal(p.changes.every((c: { status: string }) => c.status === "pending"), true);
+
+    // preview files are served
+    const after = p.changes.find((c: { kind: string; lock: { id: string } }) => c.kind === "add_object" && c.lock.id === "bedroom").previews.after;
+    const pvImg = await fetch(app.url + "/" + after);
+    assert.equal(pvImg.status, 200);
+    assert.equal(pvImg.headers.get("content-type"), "image/png");
+
+    // proposal-preview viewport render (auto-fit and explicit camera)
+    const pv = await fetch(app.url + `/api/render?view=proposal&proposalId=${p.id}&w=400&h=300&yaw=45&elevation=35.264`);
+    assert.equal(pv.status, 200);
+    assert.equal(pv.headers.get("content-type"), "image/png");
+    const pvMeta = JSON.parse(pv.headers.get("x-ash-meta")!);
+    assert.ok(pvMeta.opaquePixels > 1000);
+    assert.ok(pvMeta.scale > 0);
+    const pvPng = Buffer.from(await pv.arrayBuffer());
+    assert.deepEqual([...pvPng.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const pvExplicit = await fetch(
+      app.url + `/api/render?view=proposal&proposalId=${p.id}&w=400&h=300&yaw=45&elevation=35.264&center=2,1.5,1.2&scale=45&clip=0,1.2`,
+    );
+    assert.equal(pvExplicit.status, 200);
+    const em = JSON.parse(pvExplicit.headers.get("x-ash-meta")!);
+    assert.deepEqual(em.center, [2, 1.5, 1.2]);
+    assert.equal(em.scale, 45);
+
+    // review: accepting a single change moves the revision; accept-all finishes
+    const single = await fetch(app.url + `/api/proposals/${p.id}/changes/c1/accept`, { method: "POST" });
+    assert.equal(single.status, 200);
+    const sMid = await (await fetch(app.url + "/api/state")).json();
+    assert.equal(sMid.project.currentRevision, 2);
+    assert.equal(sMid.world.objects.length, 1);
+    assert.equal(sMid.proposals[0].status, "pending");
+
+    const batch = await fetch(app.url + `/api/proposals/${p.id}/accept-all`, { method: "POST" });
+    assert.equal(batch.status, 200);
+    const bj = await batch.json();
+    assert.equal(bj.ok, true);
+    const sAcc = await (await fetch(app.url + "/api/state")).json();
+    assert.equal(sAcc.proposals[0].status, "accepted");
+    assert.equal(sAcc.world.objects.length, 2);
+    assert.equal(sAcc.world.instances.length, 2);
+    const bed = sAcc.world.instances.find((i: { id: string }) => i.id === "bed");
+    assert.ok(bed);
+    assert.ok(Math.abs(bed.centreMetres[0] - 2.1) < 1e-9);
+    assert.ok(Math.abs(bed.centreMetres[1] - 1.1) < 1e-9);
+    assert.ok(Math.abs(bed.centreMetres[2] - 0.15) < 1e-9);
+
+    // accepted world renders now
+    const acc = await fetch(app.url + "/api/render?view=accepted&w=400&h=300&yaw=45&elevation=35.264");
+    assert.equal(acc.status, 200);
+    const accMeta = JSON.parse(acc.headers.get("x-ash-meta")!);
+    assert.ok(accMeta.opaquePixels > 1000);
+
+    // undo / redo via API
+    const undo = await fetch(app.url + "/api/undo", { method: "POST" });
+    assert.equal((await undo.json()).ok, true);
+    const sUndo = await (await fetch(app.url + "/api/state")).json();
+    assert.equal(sUndo.project.currentRevision, 2);
+    assert.equal(sUndo.world.instances.length, 0);
+    await fetch(app.url + "/api/redo", { method: "POST" });
+    const sRedo = await (await fetch(app.url + "/api/state")).json();
+    assert.equal(sRedo.project.currentRevision, 3);
+    assert.equal(sRedo.world.instances.length, 2);
+
+    // static path traversal is refused
+    const trav = await fetch(app.url + "/previews/..%2Fproject.json");
+    assert.ok(trav.status === 404 || trav.status === 400);
+  } finally {
+    await app.close();
+  }
+});
+
+test("M1 app server: accept-changes/reject-changes group related changes atomically", async () => {
+  const app = await startAppServer({ projectDir: tempDir(), port: 0, mock: true });
+  try {
+    await fetch(app.url + "/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "build bedroom" }),
+    });
+    const s = await waitFor(async () => {
+      const st = await (await fetch(app.url + "/api/state")).json();
+      return st.activeRun === null && st.proposals.length === 1 ? st : null;
+    }, 10000, "mock proposal");
+    const p = s.proposals[0];
+    const byKey = (kind: string, id: string) => p.changes.find((c: { kind: string; lock: { id: string } }) => c.kind === kind && c.lock.id === id);
+    const bedroomIds = [byKey("add_instance", "bedroom").id, byKey("add_object", "bedroom").id];
+    const acc = await fetch(app.url + `/api/proposals/${p.id}/accept-changes`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ changeIds: bedroomIds }),
+    });
+    assert.equal(acc.status, 200);
+    const aj = await acc.json();
+    assert.equal(aj.ok, true, aj.error);
+    assert.equal(aj.revision, 2);
+    const s2 = await (await fetch(app.url + "/api/state")).json();
+    assert.deepEqual(s2.world.objects.map((o: { id: string }) => o.id), ["bedroom"]);
+    assert.deepEqual(s2.world.instances.map((i: { id: string }) => i.id), ["bedroom"]);
+    assert.equal(s2.proposals[0].status, "pending");
+    // reject the remaining bed group
+    const bedIds = [byKey("add_object", "bed").id, byKey("add_instance", "bed").id];
+    const rej = await fetch(app.url + `/api/proposals/${p.id}/reject-changes`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ changeIds: bedIds }),
+    });
+    const rj = await rej.json();
+    assert.equal(rj.ok, true);
+    const s3 = await (await fetch(app.url + "/api/state")).json();
+    assert.equal(s3.proposals[0].status, "partial");
+    assert.equal(s3.world.instances.length, 1);
+    // bad payloads are rejected
+    const bad = await fetch(app.url + `/api/proposals/${p.id}/accept-changes`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ changeIds: "nope" }),
+    });
+    assert.equal(bad.status, 400);
+  } finally {
+    await app.close();
+  }
+});
+
+test("M1 app server: selection endpoints, picking, and selection context in chat", async () => {
+  const app = await startAppServer({ projectDir: tempDir(), port: 0, mock: true });
+  try {
+    // build + accept the mock bedroom world
+    await fetch(app.url + "/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "build bedroom" }),
+    });
+    const ready = await waitFor(async () => {
+      const st = await (await fetch(app.url + "/api/state")).json();
+      return st.activeRun === null && st.proposals.length === 1 ? st : null;
+    }, 10000, "mock proposal");
+    const accepted = await fetch(app.url + `/api/proposals/${ready.proposals[0].id}/accept-all`, { method: "POST" });
+    assert.equal((await accepted.json()).ok, true);
+
+    // camera metadata as returned by the viewport renderer
+    const renderRes = await fetch(app.url + "/api/render?view=accepted&w=320&h=240&yaw=45&elevation=35.264");
+    assert.equal(renderRes.status, 200);
+    const meta = JSON.parse(renderRes.headers.get("x-ash-meta")!);
+    const camera = {
+      yaw: meta.yaw,
+      elevation: meta.elevation,
+      centerMetres: meta.center,
+      scalePxPerM: meta.scale,
+      width: meta.width,
+      height: meta.height,
+    };
+
+    // area selection resolved server-side
+    const areaRes = await fetch(app.url + "/api/select", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ seed: { kind: "area", camera, rect: [20, 20, 300, 220] }, index: 1 }),
+    });
+    assert.equal(areaRes.status, 200);
+    const areaJson = await areaRes.json();
+    assert.equal(areaJson.ok, true);
+    const area = areaJson.selection;
+    assert.equal(area.kind, "area");
+    assert.equal(area.label, "area 1");
+    assert.ok(area.hits.length >= 1);
+    assert.match(area.summary, /^Area · /);
+    assert.deepEqual(area.snappedParts, []);
+    assert.ok(area.boundsMetres);
+
+    // pin selection via /api/select
+    const pinRes = await fetch(app.url + "/api/select", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ seed: { kind: "pin", camera, pixel: [160, 120] }, index: 2 }),
+    });
+    assert.equal(pinRes.status, 200);
+    const pinJson = await pinRes.json();
+    assert.equal(pinJson.selection.kind, "pin");
+    assert.equal(pinJson.selection.label, "pin 2");
+    assert.ok(pinJson.selection.pin.instanceId);
+
+    // /api/pick finds the instance under a pixel
+    const pickRes = await fetch(app.url + "/api/pick", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ camera, pixel: [160, 120] }),
+    });
+    assert.equal(pickRes.status, 200);
+    const pickJson = await pickRes.json();
+    assert.equal(pickJson.ok, true);
+    assert.ok(pickJson.hit);
+    assert.ok(["bed", "bedroom"].includes(pickJson.hit.instanceId));
+    assert.deepEqual(pickJson.hit.localVoxel.length, 3);
+
+    // instance and object selections
+    const instRes = await fetch(app.url + "/api/select", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ seed: { kind: "instances", instanceIds: ["bed", "bedroom"] }, index: 3 }),
+    });
+    const instJson = await instRes.json();
+    assert.equal(instJson.selection.summary, "Instances: bed, bedroom");
+    assert.ok(instJson.selection.boundsMetres);
+    const objRes = await fetch(app.url + "/api/select", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ seed: { kind: "object", objectIds: ["bedroom"] }, index: 4 }),
+    });
+    const objJson = await objRes.json();
+    assert.equal(objJson.selection.summary, "Objects: bedroom");
+
+    // invalid selections fail cleanly
+    const bad = await fetch(app.url + "/api/select", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ seed: { kind: "pin", camera, pixel: [0, 0] }, index: 1 }),
+    });
+    assert.equal(bad.status, 400);
+
+    // chat carrying a selection seed: resolved, stored on the user message, model sees SELECTION GROUPS
+    const proposalsBefore = ready.proposals.length;
+    const chatRes = await fetch(app.url + "/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        text: "Move the door in area 1 toward the bed.",
+        selections: [{ kind: "area", camera, rect: [20, 20, 300, 220] }],
+      }),
+    });
+    assert.equal(chatRes.status, 200);
+    const done = await waitFor(async () => {
+      const st = await (await fetch(app.url + "/api/state")).json();
+      return st.activeRun === null && st.chat.length >= 4 ? st : null;
+    }, 10000, "selection chat turn");
+    const lastUser = done.chat[done.chat.length - 2];
+    const lastAssistant = done.chat[done.chat.length - 1];
+    assert.equal(lastUser.role, "user");
+    assert.equal(lastUser.selections.length, 1);
+    assert.equal(lastUser.selections[0].label, "area 1");
+    assert.equal(lastUser.selections[0].raw.kind, "area");
+    assert.ok(lastUser.selections[0].hits.length >= 1);
+    assert.equal(lastAssistant.role, "assistant");
+    assert.match(lastAssistant.text, /I see the selected item/);
+    assert.equal(done.proposals.length, proposalsBefore, "selection-only mock reply creates no proposal");
+    // run record retained the resolved selection groups
+    const runFiles = fs.readdirSync(path.join(app.store.root, "runs")).filter((f) => f.endsWith(".json"));
+    const runs = runFiles.map((f) => JSON.parse(fs.readFileSync(path.join(app.store.root, "runs", f), "utf8")) as { request: { selections?: unknown[] } });
+    assert.ok(runs.some((r) => Array.isArray(r.request.selections) && r.request.selections.length === 1));
+  } finally {
+    await app.close();
+  }
+});
+
+test("M1 app server: semantic parts, snapping, focus bounds and comment-to-revise", async () => {
+  const cubeRed = `const s = stack({ w: 2, d: 2, h: 2 }); s.box([0, 0, 0], [1, 1, 1], "#ff0000"); return s;`;
+  const cubeGreen = `const s = stack({ w: 2, d: 2, h: 2 }); s.box([0, 0, 0], [1, 1, 1], "#ff0000"); s.set(0, 0, 1, "#00ff00"); return s;`;
+  const cubeBlue = `const s = stack({ w: 2, d: 2, h: 2 }); s.box([0, 0, 0], [1, 1, 1], "#ff0000"); s.set(0, 0, 1, "#0000ff"); return s;`;
+  const parts = [
+    { id: "body", kind: "box", label: "Cube body", boxes: [[0, 0, 0, 1, 1, 1]] },
+    { id: "hatch", kind: "door", label: "Top hatch", parentId: "body", boxes: [[0, 0, 1, 1, 1, 1]] },
+  ];
+  const clients = [
+    new ScriptedClient([
+      { name: "run_script", args: { name: "cube", code: cubeRed } },
+      { name: "annotate_parts", args: { objectId: "cube", parts } },
+      { name: "edit_scene", args: { ops: [{ op: "place", objectId: "cube", id: "cube#1", at: [0.05, 0.05, 0] }] } },
+      { name: "submit_proposal", args: { summary: "Add a red cube with a top hatch." } },
+      "Done.",
+    ]),
+    new ScriptedClient([
+      { name: "run_script", args: { objectId: "cube", code: cubeGreen } },
+      { name: "submit_proposal", args: { summary: "Recolour one top voxel green." } },
+      "Proposed.",
+    ]),
+    new ScriptedClient([
+      { name: "run_script", args: { objectId: "cube", code: cubeBlue } },
+      { name: "annotate_parts", args: { objectId: "cube", parts } },
+      { name: "submit_proposal", args: { summary: "Revised: recolour the top voxel blue instead." } },
+      "Revised.",
+    ]),
+  ];
+  let nextClient = 0;
+  const app = await startAppServer({
+    projectDir: tempDir(),
+    port: 0,
+    mock: true,
+    makeClient: () => clients[nextClient++],
+  });
+  try {
+    // turn 1: build + annotate + place + submit
+    await fetch(app.url + "/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "build a red cube with a top hatch" }),
+    });
+    const s1 = await waitFor(async () => {
+      const st = await (await fetch(app.url + "/api/state")).json();
+      return st.activeRun === null && st.proposals.length === 1 ? st : null;
+    }, 10000, "turn 1");
+    const p1 = s1.proposals[0];
+    const acc = await fetch(app.url + `/api/proposals/${p1.id}/accept-all`, { method: "POST" });
+    assert.equal((await acc.json()).ok, true);
+    const s2 = await (await fetch(app.url + "/api/state")).json();
+    const cubeObj = s2.world.objects.find((o: { id: string }) => o.id === "cube");
+    assert.equal(cubeObj.parts.length, 2);
+    assert.deepEqual(cubeObj.parts.map((p: { id: string }) => p.id), ["body", "hatch"]);
+
+    // pick + part selection + pin snapping (top view, explicit camera)
+    const camera = { yaw: 0, elevation: 90, centerMetres: [0.05, 0.05, 0.05], scalePxPerM: 500, width: 100, height: 100 };
+    const pick = await (await fetch(app.url + "/api/pick", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ camera, pixel: [49, 49] }),
+    })).json();
+    assert.equal(pick.hit.instanceId, "cube#1");
+    assert.equal(pick.hit.part.partId, "hatch");
+    assert.equal(pick.hit.part.kind, "door");
+    assert.equal(pick.hit.part.label, "Top hatch");
+    assert.equal(pick.hit.part.instanceId, "cube#1");
+
+    const partSelRes = await fetch(app.url + "/api/select", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ seed: { kind: "part", objectId: "cube", partId: "hatch" }, index: 1 }),
+    });
+    assert.equal(partSelRes.status, 200);
+    const partSel = (await partSelRes.json()).selection;
+    assert.equal(partSel.kind, "part");
+    assert.equal(partSel.label, "Top hatch");
+    assert.equal(partSel.snappedParts[0].partId, "hatch");
+    assert.ok(Math.abs(partSel.boundsMetres.min[2] - 0.05) < 1e-9);
+    assert.ok(Math.abs(partSel.boundsMetres.max[2] - 0.1) < 1e-9);
+
+    // instance-scoped part selection on a specific placement
+    const instPartRes = await fetch(app.url + "/api/select", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ seed: { kind: "part", objectId: "cube", partId: "hatch", instanceId: "cube#1" }, index: 3 }),
+    });
+    assert.equal(instPartRes.status, 200);
+    const instPart = (await instPartRes.json()).selection;
+    assert.equal(instPart.raw.instanceId, "cube#1");
+    assert.equal(instPart.snappedParts[0].instanceId, "cube#1");
+    assert.match(instPart.summary, /on cube \(instance cube#1\)/);
+    assert.match(describeSelectionForContext(instPart), /on cube\/cube#1/);
+    const badInst = await fetch(app.url + "/api/select", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ seed: { kind: "part", objectId: "cube", partId: "hatch", instanceId: "missing#1" }, index: 4 }),
+    });
+    assert.equal(badInst.status, 400);
+    assert.match(await badInst.text(), /does not exist/);
+
+    const pinRes = await fetch(app.url + "/api/select", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ seed: { kind: "pin", camera, pixel: [49, 49] }, index: 2 }),
+    });
+    const pinSel = (await pinRes.json()).selection;
+    assert.equal(pinSel.kind, "pin");
+    assert.equal(pinSel.snappedParts[0].partId, "hatch");
+    assert.match(pinSel.summary, /semantic: door "Top hatch"/);
+
+    // turn 2: replace cube (one voxel differs) → pending proposal with focusBounds
+    await fetch(app.url + "/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "recolour the hatch voxel green" }),
+    });
+    const s3 = await waitFor(async () => {
+      const st = await (await fetch(app.url + "/api/state")).json();
+      return st.activeRun === null && st.proposals.length === 2 ? st : null;
+    }, 10000, "turn 2");
+    const p2 = s3.proposals.find((p: { status: string }) => p.status === "pending");
+    assert.ok(p2);
+    assert.ok(p2.focusBounds);
+    assert.ok(Math.abs(p2.focusBounds.min[2] - 0.05) < 1e-9);
+    assert.ok(Math.abs(p2.focusBounds.max[2] - 0.1) < 1e-9);
+    assert.ok(Math.abs(p2.focusBounds.max[0] - 0.05) < 1e-9);
+
+    // comment on the pending proposal → agent revises; old proposal superseded
+    const commentRes = await fetch(app.url + `/api/proposals/${p2.id}/comment`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "The hatch voxel should be blue, not green." }),
+    });
+    assert.equal(commentRes.status, 200);
+    assert.equal((await commentRes.json()).ok, true);
+    const s4 = await waitFor(async () => {
+      const st = await (await fetch(app.url + "/api/state")).json();
+      if (st.activeRun !== null) return null;
+      const revised = st.proposals.find((p: { supersedes?: string }) => p.supersedes === p2.id);
+      return revised ? st : null;
+    }, 10000, "revision turn");
+    const p2after = s4.proposals.find((p: { id: string }) => p.id === p2.id);
+    const p3 = s4.proposals.find((p: { supersedes?: string }) => p.supersedes === p2.id);
+    assert.equal(p2after.status, "rejected");
+    assert.equal(p2after.supersededBy, p3.id);
+    assert.equal(p3.status, "pending");
+    assert.ok(p3.focusBounds);
+    const commentMsg = s4.chat.find((m: { revisesProposalId?: string }) => m.revisesProposalId === p2.id);
+    assert.ok(commentMsg, "user comment message records revisesProposalId");
+    assert.equal(commentMsg.role, "user");
+    const reply = s4.chat[s4.chat.length - 1];
+    assert.equal(reply.role, "assistant");
+    assert.equal(reply.proposalId, p3.id);
+    assert.ok(clients[2].seen[0]);
+    assert.match(JSON.stringify(clients[2].seen[0]), /REVIEW COMMENT ON PENDING PROPOSAL/);
+    assert.equal(app.store.getPartsForHash(p3.changes[0].object.hash).length, 2);
+
+    // commenting on a resolved proposal is refused
+    const again = await fetch(app.url + `/api/proposals/${p2.id}/comment`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "again" }),
+    });
+    assert.equal(again.status, 400);
+  } finally {
+    await app.close();
+  }
+});
+
+test("M1 app server: reject-all clears pending changes; a running turn blocks a second request", async () => {
+  // slow client to observe the activeRun 409 window
+  const slow: AgentClient = {
+    model: "slow",
+    backend: "slow",
+    async chat(messages: ModelMessage[], _tools: unknown[]): Promise<ModelReply> {
+      await new Promise((r) => setTimeout(r, 350));
+      return { content: "All set — nothing changed.", toolCalls: [], finish: "stop" };
+    },
+  };
+  const app = await startAppServer({
+    projectDir: tempDir(),
+    port: 0,
+    mock: true,
+    makeClient: () => slow,
+  });
+  try {
+    const r1 = await fetch(app.url + "/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "hello" }),
+    });
+    assert.equal(r1.status, 200);
+    const busy = await fetch(app.url + "/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "again" }),
+    });
+    assert.equal(busy.status, 409);
+    const mid = await (await fetch(app.url + "/api/state")).json();
+    assert.ok(mid.activeRun && mid.activeRun.id);
+    const finished = await waitFor(async () => {
+      const s = await (await fetch(app.url + "/api/state")).json();
+      return s.activeRun === null && s.chat.length === 2 ? s : null;
+    }, 8000, "slow turn");
+    assert.equal(finished.chat[1].text, "All set — nothing changed.");
+    assert.equal(finished.proposals.length, 0);
+  } finally {
+    await app.close();
+  }
+
+  // fresh mock project: reject-all works without touching the world
+  const app2 = await startAppServer({ projectDir: tempDir(), port: 0, mock: true });
+  try {
+    await fetch(app2.url + "/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "build bedroom" }),
+    });
+    const s = await waitFor(async () => {
+      const st = await (await fetch(app2.url + "/api/state")).json();
+      return st.activeRun === null && st.proposals.length === 1 ? st : null;
+    }, 10000, "mock proposal");
+    const pid = s.proposals[0].id;
+    const rej = await fetch(app2.url + `/api/proposals/${pid}/reject-all`, { method: "POST" });
+    const rj = await rej.json();
+    assert.equal(rj.ok, true);
+    const after = await (await fetch(app2.url + "/api/state")).json();
+    assert.equal(after.proposals[0].status, "rejected");
+    assert.equal(after.project.currentRevision, 1);
+    assert.equal(after.world.instances.length, 0);
+  } finally {
+    await app2.close();
+  }
+});
+
+test("M1 app server: user-validated plan workflow — approve, step runs, per-step proposals, revision", async () => {
+  const cubeRed = `const s = stack({ w: 2, d: 2, h: 2 }); s.box([0, 0, 0], [1, 1, 1], "#ff0000"); return s;`;
+  const cubeBlue = `const s = stack({ w: 2, d: 2, h: 2 }); s.box([0, 0, 0], [1, 1, 1], "#0000ff"); return s;`;
+  const clients = [
+    new ScriptedClient([
+      {
+        name: "plan_tasks",
+        args: {
+          goal: "Build two cubes",
+          subtasks: [
+            { id: "a", title: "Build red cube", instruction: "Build a red cube `a_cube` and place it at (0.5, 0.5, 0) m." },
+            { id: "b", title: "Build blue cube", instruction: "Build a blue cube `b_cube` and place it at (1.5, 0.5, 0) m." },
+          ],
+        },
+      },
+      "Plan ready for your approval.",
+    ]),
+    new ScriptedClient([
+      { name: "run_script", args: { name: "a_cube", code: cubeRed } },
+      { name: "edit_scene", args: { ops: [{ op: "place", objectId: "a_cube", id: "a_cube#1", at: [0.5, 0.5, 0] }] } },
+      { name: "submit_proposal", args: { summary: "Step 1: added the red cube." } },
+      "Step 1 done.",
+    ]),
+    new ScriptedClient([
+      { name: "run_script", args: { name: "b_cube", code: cubeBlue } },
+      { name: "edit_scene", args: { ops: [{ op: "place", objectId: "b_cube", id: "b_cube#1", at: [1.5, 0.5, 0] }] } },
+      { name: "submit_proposal", args: { summary: "Step 2: added the blue cube." } },
+      "Step 2 done.",
+    ]),
+    new ScriptedClient([
+      { name: "plan_tasks", args: { goal: "Plan v1", subtasks: [{ id: "a", title: "Only step", instruction: "Do it" }] } },
+      "Plan v1 ready.",
+    ]),
+    new ScriptedClient([
+      {
+        name: "plan_tasks",
+        args: {
+          goal: "Plan v2",
+          subtasks: [
+            { id: "a", title: "First half", instruction: "Do first half" },
+            { id: "b", title: "Second half", instruction: "Do second half" },
+          ],
+        },
+      },
+      "Plan v2 ready.",
+    ]),
+  ];
+  let nextClient = 0;
+  const app = await startAppServer({
+    projectDir: tempDir(),
+    port: 0,
+    mock: true,
+    makeClient: () => clients[nextClient++],
+  });
+  const post = async (path: string, body: unknown = {}) => {
+    const res = await fetch(app.url + path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const text = await res.text();
+    let parsed: Record<string, unknown> = {};
+    try {
+      parsed = JSON.parse(text) as Record<string, unknown>;
+    } catch {
+      parsed = { error: text };
+    }
+    return { status: res.status, body: parsed };
+  };
+  const getState = async () => (await (await fetch(app.url + "/api/state")).json());
+  try {
+    // create a plan — no build, no proposal
+    await post("/api/chat", { text: "Build two cubes step by step." });
+    const s1 = await waitFor(async () => {
+      const st = await getState();
+      return st.activeRun === null && st.plans.length === 1 && st.plans[0].status === "pending_approval" ? st : null;
+    }, 10000, "pending plan");
+    const planId = s1.plans[0].id;
+    assert.equal(s1.plans[0].goal, "Build two cubes");
+    assert.deepEqual(s1.plans[0].steps.map((s: { status: string }) => s.status), ["pending", "pending"]);
+    assert.equal(s1.proposals.length, 0);
+    assert.equal(s1.world.objects.length, 0);
+    assert.equal(s1.chat[s1.chat.length - 1].planId, planId);
+
+    const early = await post(`/api/plans/${planId}/run-step`, {});
+    assert.equal(early.status, 400);
+    assert.match(String(early.body.error ?? ""), /approve the plan/i);
+
+    // approve → starts step 1 and produces its own pending proposal
+    const approve = await post(`/api/plans/${planId}/approve`);
+    assert.equal(approve.status, 200);
+    assert.equal(approve.body.ok, true);
+    assert.ok(approve.body.runId);
+    const s2 = await waitFor(async () => {
+      const st = await getState();
+      return st.activeRun === null && st.plans[0].steps[0].status === "awaiting_review" && st.proposals.length === 1 ? st : null;
+    }, 10000, "step 1 review");
+    const p1 = s2.proposals[0];
+    assert.equal(s2.plans[0].status, "approved");
+    assert.equal(s2.plans[0].steps[0].proposalId, p1.id);
+    assert.equal(s2.plans[0].steps[1].status, "pending");
+    assert.equal(p1.status, "pending");
+    assert.equal(s2.world.instances.length, 0, "step 1 is proposed, not accepted");
+
+    // next step cannot run until step 1's proposal is resolved
+    const blocked = await post(`/api/plans/${planId}/run-step`, {});
+    assert.equal(blocked.status, 409);
+    assert.match(String(blocked.body.error ?? ""), /Review and accept or reject the proposal for step 1/);
+    const blocked2 = await post(`/api/plans/${planId}/run-step`, { index: 1 });
+    assert.equal(blocked2.status, 409);
+
+    // accept step 1's proposal → step 2 can run
+    const acc1 = await post(`/api/proposals/${p1.id}/accept-all`);
+    assert.equal(acc1.body.ok, true);
+    const s3 = await waitFor(async () => {
+      const st = await getState();
+      return st.plans[0].steps[0].status === "accepted" ? st : null;
+    }, 8000, "step 1 accepted");
+    assert.equal(s3.world.instances.length, 1);
+    const run2 = await post(`/api/plans/${planId}/run-step`, {});
+    assert.equal(run2.status, 200);
+    assert.equal(run2.body.index, 1);
+    const s4 = await waitFor(async () => {
+      const st = await getState();
+      return st.activeRun === null && st.plans[0].steps[1].status === "awaiting_review" && st.proposals.length === 2 ? st : null;
+    }, 10000, "step 2 review");
+    const p2 = s4.proposals.find((p: { id: string }) => p.id !== p1.id);
+    assert.equal(s4.plans[0].steps[1].proposalId, p2.id);
+    assert.equal(p2.status, "pending");
+    assert.equal(s4.world.objects.length, 1, "step 2 draft does not include its unaccepted item yet");
+
+    // reject step 2's proposal → plan complete; no more steps
+    const rej2 = await post(`/api/proposals/${p2.id}/reject-all`);
+    assert.equal(rej2.body.ok, true);
+    const s5 = await waitFor(async () => {
+      const st = await getState();
+      return st.plans[0].status === "done" ? st : null;
+    }, 8000, "plan done");
+    assert.equal(s5.plans[0].steps[1].status, "rejected");
+    assert.deepEqual(s5.world.instances.map((i: { id: string }) => i.id), ["a_cube#1"]);
+    const done = await post(`/api/plans/${planId}/run-step`, {});
+    assert.equal(done.status, 400);
+    assert.match(String(done.body.error ?? ""), /All plan steps are complete/);
+    assert.ok(s5.chat.some((m: { planSubtaskId?: string }) => m.planSubtaskId === "a"));
+    assert.ok(s5.chat.some((m: { planSubtaskId?: string }) => m.planSubtaskId === "b"));
+
+    // plan comment → agent revises; new plan supersedes the old pending plan
+    await post("/api/chat", { text: "Plan another job please." });
+    const s6 = await waitFor(async () => {
+      const st = await getState();
+      const p = st.plans.find((x: { status: string; goal: string }) => x.status === "pending_approval" && x.goal === "Plan v1");
+      return st.activeRun === null && p ? st : null;
+    }, 10000, "plan v1");
+    const oldPlanId = s6.plans.find((x: { goal: string }) => x.goal === "Plan v1").id;
+    const comment = await post(`/api/plans/${oldPlanId}/comment`, { text: "Split it into two steps." });
+    assert.equal(comment.status, 200);
+    assert.equal(comment.body.ok, true);
+    const s7 = await waitFor(async () => {
+      const st = await getState();
+      const revised = st.plans.find((p: { supersedes?: string }) => p.supersedes === oldPlanId);
+      return st.activeRun === null && revised ? st : null;
+    }, 10000, "plan v2");
+    const newPlan = s7.plans.find((p: { supersedes?: string }) => p.supersedes === oldPlanId);
+    const oldPlan = s7.plans.find((p: { id: string }) => p.id === oldPlanId);
+    assert.equal(newPlan.goal, "Plan v2");
+    assert.equal(newPlan.subtasks.length, 2);
+    assert.equal(newPlan.status, "pending_approval");
+    assert.equal(oldPlan.status, "rejected");
+    assert.equal(oldPlan.supersededBy, newPlan.id);
+    const planCommentMsg = s7.chat.find((m: { revisesPlanId?: string }) => m.revisesPlanId === oldPlanId);
+    assert.ok(planCommentMsg);
+    assert.match(JSON.stringify(clients[4].seen[0]), /USER COMMENT ON PENDING PLAN/);
+
+    // reject the revised plan
+    const rejPlan = await post(`/api/plans/${newPlan.id}/reject`);
+    assert.equal(rejPlan.body.ok, true);
+    const s8 = await getState();
+    assert.equal(s8.plans.find((p: { id: string }) => p.id === newPlan.id).status, "rejected");
+  } finally {
+    await app.close();
+  }
+});
+
+test("M1 app server: select objects in a proposal preview and attach them to a review comment", async () => {
+  const cubeCode = `const s = stack({ w: 2, d: 2, h: 2 }); s.box([0, 0, 0], [1, 1, 1], "#ff0000"); return s;`;
+  const clients = [
+    new ScriptedClient([
+      { name: "run_script", args: { name: "prop_cube", code: cubeCode } },
+      { name: "edit_scene", args: { ops: [{ op: "place", objectId: "prop_cube", id: "prop_cube#1", at: [1, 1, 0] }] } },
+      { name: "submit_proposal", args: { summary: "Add prop cube at (1, 1) m." } },
+      "Proposed.",
+    ]),
+    new ScriptedClient(["Acknowledged the selected cube."]),
+  ];
+  let next = 0;
+  const app = await startAppServer({
+    projectDir: tempDir(),
+    port: 0,
+    mock: true,
+    makeClient: () => clients[next++],
+  });
+  const post = async (path: string, body: unknown = {}) => {
+    const res = await fetch(app.url + path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const text = await res.text();
+    let parsed: Record<string, unknown> = {};
+    try {
+      parsed = JSON.parse(text) as Record<string, unknown>;
+    } catch {
+      parsed = { error: text };
+    }
+    return { status: res.status, body: parsed };
+  };
+  const getState = async () => (await (await fetch(app.url + "/api/state")).json());
+  try {
+    await post("/api/chat", { text: "Add a red cube." });
+    const s1 = await waitFor(async () => {
+      const st = await getState();
+      return st.activeRun === null && st.proposals.length === 1 ? st : null;
+    }, 10000, "proposal");
+    const pid = s1.proposals[0].id;
+    assert.equal(s1.world.instances.length, 0, "accepted world has no cube yet");
+
+    // Select the proposed instance/object in the After world (only exists in the proposal preview).
+    const instSel = await post("/api/select", {
+      seed: { kind: "instances", instanceIds: ["prop_cube#1"] },
+      index: 1,
+      proposalId: pid,
+    });
+    assert.equal(instSel.status, 200);
+    const sel1 = instSel.body.selection as Record<string, unknown>;
+    assert.equal(sel1.kind, "instances");
+    assert.equal(sel1.view, "proposal");
+    assert.equal(sel1.proposalId, pid);
+    assert.match(String(sel1.summary), /prop_cube#1/);
+
+    const objSel = await post("/api/select", {
+      seed: { kind: "object", objectIds: ["prop_cube"] },
+      index: 2,
+      proposalId: pid,
+    });
+    assert.equal(objSel.status, 200);
+    assert.equal((objSel.body.selection as Record<string, unknown>).view, "proposal");
+
+    const camera = { yaw: 0, elevation: 90, centerMetres: [1, 1, 0.05], scalePxPerM: 500, width: 100, height: 100 };
+    const pickPreview = await post("/api/pick", { camera, pixel: [49, 49], proposalId: pid });
+    assert.equal(pickPreview.status, 200);
+    assert.equal((pickPreview.body.hit as Record<string, unknown>).instanceId, "prop_cube#1");
+    const pickAccepted = await post("/api/pick", { camera, pixel: [49, 49] });
+    assert.equal(pickAccepted.body.hit, null, "accepted world has nothing at that pixel");
+
+    const pinSel = await post("/api/select", {
+      seed: { kind: "pin", camera, pixel: [49, 49] },
+      index: 3,
+      proposalId: pid,
+    });
+    assert.equal(pinSel.status, 200);
+    assert.equal((pinSel.body.selection as Record<string, unknown>).view, "proposal");
+    assert.match(String((pinSel.body.selection as Record<string, unknown>).summary), /prop_cube#1/);
+
+    const missing = await post("/api/select", {
+      seed: { kind: "instances", instanceIds: ["prop_cube#1"] },
+      index: 1,
+      proposalId: "p-does-not-exist",
+    });
+    assert.equal(missing.status, 404);
+
+    // Comment on the proposal with the selected proposal-world instance attached.
+    const comment = await post(`/api/proposals/${pid}/comment`, {
+      text: "Move the selected red cube 0.5 m to the left.",
+      selections: [{ kind: "instances", instanceIds: ["prop_cube#1"] }],
+    });
+    assert.equal(comment.status, 200);
+    assert.equal(comment.body.ok, true);
+    const s2 = await waitFor(async () => {
+      const st = await getState();
+      return st.activeRun === null && st.chat.some((m: { text?: string }) => /Move the selected red cube/.test(m.text || "")) ? st : null;
+    }, 10000, "revision turn");
+    const commentMsg = s2.chat.find((m: { text?: string }) => /Move the selected red cube/.test(m.text || ""));
+    assert.equal(commentMsg.selections.length, 1);
+    assert.equal(commentMsg.selections[0].view, "proposal");
+    assert.deepEqual(commentMsg.selections[0].raw, { kind: "instances", instanceIds: ["prop_cube#1"] });
+    const ctx = JSON.stringify(clients[1].seen[0]);
+    assert.match(ctx, /SELECTION GROUPS/);
+    assert.match(ctx, /selected in the proposed After view/);
+    assert.match(ctx, /prop_cube#1/);
+    assert.match(ctx, /proposed After world/);
+    assert.match(ctx, /Move the selected red cube/);
+  } finally {
+    await app.close();
+  }
+});
+
+test("M1 app server: object edit sandbox — candidate render, save update all placements, save as new object, discard", async () => {
+  const cubeRed = `const s = stack({ w: 2, d: 2, h: 2 }); s.box([0, 0, 0], [1, 1, 1], "#ff0000"); return s;`;
+  const cubeGreen = `const s = stack({ w: 2, d: 2, h: 2 }); s.box([0, 0, 0], [1, 1, 1], "#00ff00"); return s;`;
+  const cubeBlue = `const s = stack({ w: 2, d: 2, h: 2 }); s.box([0, 0, 0], [1, 1, 1], "#0000ff"); return s;`;
+  const cubeYellow = `const s = stack({ w: 2, d: 2, h: 2 }); s.box([0, 0, 0], [1, 1, 1], "#ffff00"); return s;`;
+  const parts = [{ id: "body", kind: "box", label: "Cube body", boxes: [[0, 0, 0, 1, 1, 1]] }];
+  const clients = [
+    // 0: build + place cube
+    new ScriptedClient([
+      { name: "run_script", args: { name: "cube", code: cubeRed } },
+      { name: "edit_scene", args: { ops: [{ op: "place", objectId: "cube", id: "cube#1", at: [0.5, 0.5, 0] }] } },
+      { name: "submit_proposal", args: { summary: "Add cube." } },
+      "Built.",
+    ]),
+    // 1: object edit green
+    new ScriptedClient([
+      { name: "run_script", args: { objectId: "cube", code: cubeGreen } },
+      { name: "annotate_parts", args: { objectId: "cube", parts } },
+      { name: "propose_object_edit", args: { summary: "Recoloured cube green.", suggestedName: "Green cube", suggestedId: "cube-green" } },
+      "Green candidate ready.",
+    ]),
+    // 2: object edit blue (for save as new)
+    new ScriptedClient([
+      { name: "run_script", args: { objectId: "cube", code: cubeBlue } },
+      { name: "annotate_parts", args: { objectId: "cube", parts } },
+      { name: "propose_object_edit", args: { summary: "Recoloured cube blue.", suggestedName: "Blue cube", suggestedId: "cube-blue" } },
+      "Blue candidate ready.",
+    ]),
+    // 3: object edit yellow (discard)
+    new ScriptedClient([
+      { name: "run_script", args: { objectId: "cube", code: cubeYellow } },
+      { name: "propose_object_edit", args: { summary: "Recoloured cube yellow." } },
+      "Yellow candidate ready.",
+    ]),
+  ];
+  let next = 0;
+  const app = await startAppServer({
+    projectDir: tempDir(),
+    port: 0,
+    mock: true,
+    makeClient: () => clients[next++],
+  });
+  const post = async (path: string, body: unknown = {}) => {
+    const res = await fetch(app.url + path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const text = await res.text();
+    let parsed: Record<string, unknown> = {};
+    try {
+      parsed = JSON.parse(text) as Record<string, unknown>;
+    } catch {
+      parsed = { error: text };
+    }
+    return { status: res.status, body: parsed };
+  };
+  const getState = async () => (await (await fetch(app.url + "/api/state")).json());
+  try {
+    await post("/api/chat", { text: "Build and place a red cube." });
+    const s1 = await waitFor(async () => {
+      const st = await getState();
+      if (st.activeRun !== null || st.proposals.length !== 1) return null;
+      if (st.proposals[0].status !== "pending") return null;
+      return (await post(`/api/proposals/${st.proposals[0].id}/accept-all`)).body.ok ? st : null;
+    }, 10000, "accepted cube");
+    void s1;
+    const s2 = await waitFor(async () => {
+      const st = await getState();
+      return st.activeRun === null && st.world.objects.length === 1 && st.world.instances.length === 1 && st.revision.current === 2 ? st : null;
+    }, 10000, "world with cube");
+    const redHash = s2.world.objects[0].hash;
+    const chatCountBefore = s2.chat.length;
+
+    // object edit chat (green): candidate appears, main chat untouched
+    const chat1 = await post("/api/object-edits/cube/chat", { text: "Make the cube green." });
+    assert.equal(chat1.status, 200);
+    assert.equal(chat1.body.ok, true);
+    const s3 = await waitFor(async () => {
+      const st = await getState();
+      return st.activeRun === null && st.objectEdits?.cube?.candidate ? st : null;
+    }, 10000, "green candidate");
+    assert.equal(s3.chat.length, chatCountBefore, "object-edit turns do not pollute the main chat");
+    const cand = s3.objectEdits.cube.candidate;
+    assert.equal(cand.summary, "Recoloured cube green.");
+    assert.equal(cand.suggestedName, "Green cube");
+    assert.equal(cand.suggestedId, "cube-green");
+    assert.notEqual(cand.object.hash, redHash);
+    assert.equal(s3.world.objects[0].hash, redHash, "accepted model untouched until saved");
+    assert.equal(s3.objectEdits.cube.messages.length, 2);
+
+    // isolated object renders: current and candidate
+    const renderBase = await fetch(app.url + "/api/render?view=object&objectId=cube&variant=accepted&w=200&h=150&yaw=45&elevation=35");
+    assert.equal(renderBase.status, 200);
+    const metaBase = JSON.parse(renderBase.headers.get("X-Ash-Meta") || "{}");
+    assert.equal(metaBase.view, "object");
+    assert.equal(metaBase.objectId, "cube");
+    assert.equal(metaBase.variant, "accepted");
+    const renderCand = await fetch(app.url + "/api/render?view=object&objectId=cube&variant=candidate&w=200&h=150&yaw=45&elevation=35");
+    assert.equal(renderCand.status, 200);
+    const metaCand = JSON.parse(renderCand.headers.get("X-Ash-Meta") || "{}");
+    assert.equal(metaCand.variant, "candidate");
+    assert.equal(metaCand.width, 200);
+
+    // save-update: version up model, all placements update, candidate cleared
+    const upd = await post("/api/object-edits/cube/save-update");
+    assert.equal(upd.status, 200);
+    assert.equal(upd.body.ok, true);
+    const s4 = await waitFor(async () => {
+      const st = await getState();
+      return st.world.objects.find((o: { id: string }) => o.id === "cube")?.hash !== redHash && !st.objectEdits.cube.candidate ? st : null;
+    }, 8000, "saved update");
+    const cubeNow = s4.world.objects.find((o: { id: string }) => o.id === "cube");
+    assert.equal(cubeNow.hash, cand.object.hash);
+    assert.deepEqual(s4.world.instances.map((i: { id: string }) => i.id), ["cube#1"]);
+    assert.equal(cubeNow.parts.length, 1);
+    assert.equal(cubeNow.parts[0].id, "body");
+    assert.ok(s4.revision.revisions.some((r: { reason: string }) => /Update model cube/.test(r.reason)));
+    assert.equal((await post("/api/object-edits/cube/save-update")).status, 400, "no candidate after save");
+
+    // object edit chat (blue) → save as new object
+    await post("/api/object-edits/cube/chat", { text: "Make the cube blue." });
+    const s5 = await waitFor(async () => {
+      const st = await getState();
+      return st.activeRun === null && st.objectEdits.cube.candidate?.suggestedId === "cube-blue" ? st : null;
+    }, 10000, "blue candidate");
+    const blueHash = s5.objectEdits.cube.candidate.object.hash;
+    const saveNew = await post("/api/object-edits/cube/save-new", {});
+    assert.equal(saveNew.status, 200);
+    assert.equal(saveNew.body.ok, true);
+    assert.equal(saveNew.body.objectId, "cube-blue");
+    assert.equal(saveNew.body.name, "Blue cube");
+    const s6 = await waitFor(async () => {
+      const st = await getState();
+      return st.world.objects.some((o: { id: string }) => o.id === "cube-blue") && !st.objectEdits.cube.candidate ? st : null;
+    }, 8000, "saved new object");
+    const orig = s6.world.objects.find((o: { id: string }) => o.id === "cube");
+    const variant = s6.world.objects.find((o: { id: string }) => o.id === "cube-blue");
+    assert.equal(orig.hash, cand.object.hash, "original model keeps the green version");
+    assert.equal(variant.hash, blueHash);
+    assert.equal(variant.name, "Blue cube");
+    assert.equal(variant.parts.length, 1, "candidate parts annotations carry to the new object");
+    assert.deepEqual(s6.world.instances.map((i: { id: string }) => i.id), ["cube#1"], "saving new object does not place it");
+
+    // discard clears candidate without touching world
+    await post("/api/object-edits/cube/chat", { text: "Try yellow." });
+    const s7 = await waitFor(async () => {
+      const st = await getState();
+      return st.activeRun === null && st.objectEdits.cube.candidate?.summary === "Recoloured cube yellow." ? st : null;
+    }, 10000, "yellow candidate");
+    const discard = await post("/api/object-edits/cube/discard");
+    assert.equal(discard.body.ok, true);
+    const s8 = await waitFor(async () => {
+      const st = await getState();
+      return !st.objectEdits.cube.candidate ? st : null;
+    }, 5000, "discarded");
+    assert.equal(s8.world.objects.find((o: { id: string }) => o.id === "cube").hash, orig.hash);
+    assert.equal(s7.objectEdits.cube.messages.length, 6);
+  } finally {
+    await app.close();
+  }
+});

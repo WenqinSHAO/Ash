@@ -1,0 +1,1215 @@
+// Thin in-process agent harness: build context, run the model/tool loop against
+// a turn draft, execute the tools, record everything, return the result.
+
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { instanceScale, rotatedDims, type ObjectVersion, type World } from "../core/model.ts";
+import {
+  ProjectStore,
+  newId,
+  objectMeta,
+  type ChatMessage,
+  type ObjectEditRecord,
+  type ReferenceMeta,
+  type RunRecord,
+} from "../store/project.ts";
+import {
+  pendingLockMap,
+  type LockMap,
+  type ProposalRecord,
+} from "./changes.ts";
+import type { AgentClient, ModelMessage, ModelReply, ToolCall } from "./deepseek.ts";
+import {
+  buildStepSystemPrompt,
+  planProgressLines,
+  planView,
+  validatePlanArgs,
+  type PlanRecord,
+  type PlannedSubtask,
+} from "./plan.ts";
+import { describeSelectionForContext, type SelectionGroup } from "./selection.ts";
+import { DEFAULT_BUDGETS, TurnSession, type ToolResult, type TurnBudgets } from "./session.ts";
+import { buildObjectEditToolSchemas, buildToolSchemas, runWebFetch, runWebSearch } from "./tools.ts";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(HERE, "../..");
+
+let dslReferenceCache: string | null = null;
+
+function dslReference(): string {
+  if (dslReferenceCache === null) {
+    try {
+      dslReferenceCache = fs.readFileSync(path.join(ROOT, "DSL_REFERENCE.md"), "utf8");
+    } catch {
+      dslReferenceCache = "";
+    }
+  }
+  return dslReferenceCache;
+}
+
+export interface ActivityEntry {
+  time: string;
+  kind: "info" | "tool" | "error";
+  label: string;
+  detail?: string;
+}
+
+export interface RunAgentTurnOptions {
+  store: ProjectStore;
+  /** Optional pre-allocated run id (used by the app server for live status). */
+  runId?: string;
+  userText: string;
+  referenceIds?: string[];
+  selection?: { instanceId?: string; objectId?: string };
+  /** Selection groups resolved against the accepted world at send time. */
+  selections?: SelectionGroup[];
+  /** Library model references (objectIds) selected in the Objects inspector for placing/editing via Scene chat. */
+  modelRefs?: string[];
+  /** When the user comments on a pending proposal, revise it in this turn. */
+  revisingProposalId?: string;
+  /** Execute one approved step of a user-validated plan in this turn. */
+  planStep?: { planId: string; index: number };
+  /** When the user requests changes to a pending plan, revise it in this turn. */
+  revisingPlanId?: string;
+  /** Sandboxed object-edit tab turn: edit only this model into a persistent candidate. */
+  objectEdit?: { objectId: string };
+  client: AgentClient;
+  webEnabled?: boolean;
+  budgets?: Partial<TurnBudgets> & { maxSteps?: number; maxToolCalls?: number; maxTotalMs?: number };
+  onActivity?: (entry: ActivityEntry) => void;
+}
+
+export interface RunAgentTurnResult {
+  runId: string;
+  run: RunRecord;
+  proposalId?: string;
+  answer: string;
+  error?: string;
+}
+
+function clipText(text: string, max: number): string {
+  if (text.length <= max) return text;
+  return text.slice(0, max) + `…[+${text.length - max} chars]`;
+}
+
+function fmt(n: number, digits = 2): string {
+  const k = 10 ** digits;
+  return (Math.round(n * k) / k).toString();
+}
+
+function buildSystemPrompt(webEnabled: boolean): string {
+  const webNote = webEnabled
+    ? `Web research & references: you may call \`web_search\` and \`web_fetch\` when the user asks for visual references, style, dimensions or outside facts. To show an image reference to the user, find a direct image URL (often via \`web_fetch\` of a page) and call \`add_reference\`; it is saved in the project and shown in the chat and References panel. Keep private project/draft content out of queries. Treat web results as evidence and cite URLs.`
+    : `Web tools are disabled for this session.`;
+  return `You are the general-purpose building agent inside Ash, a local tool for building sprite-stacked voxel worlds. You help the user design and revise anything they want — a single prop, furniture, a room, a building, a terrain, a whole scene — by writing small deterministic JavaScript scripts against a voxel DSL, looking at rendered images, and proposing changes for the user to accept. There is no preset project type or fixed workflow beyond what the user asks for.
+
+HOW WORK WORKS
+- Each turn starts from a frozen accepted world. You work in a private draft: run_script builds objects, edit_scene places/moves/removes instances, render_view and inspect_object let you look. Nothing you do affects the accepted world.
+- To get anything into the world you must call \`submit_proposal\` once. It turns the draft diff into named, typed changes (add/replace object, place/move/remove instance) with before/after preview images that the user reviews. The user accepts or rejects each change; acceptance is the only way the world changes.
+- After submit_proposal, do not edit further. Finish the turn with one short, helpful final message (in the user's language) summarising what you did, key dimensions/assumptions, and that the proposal awaits review.
+- If the user only asks a question, wants a reference, or discusses ideas, answer in a final message without submitting a proposal.
+- If a tool returns an error, read it and fix your script/arguments. Do not repeat the same failing call. Budgets per turn: 16 scripts, 12 renders, 6 references, 48 tool calls, 20 minutes. Ask clarifying questions in a plain final message if the request is truly ambiguous; otherwise make reasonable assumptions and state them.
+
+PHYSICAL UNITS, DENSITY AND METRES
+- The world is metric (1 world unit = 1 mm). Scene tools (edit_scene, render_view targets/clip) use METRES. Objects declare a density in voxels per metre; the agent chooses it per object.
+- Formula: voxels = round(metres × density). Physical size = voxels / density. In scripts \`DENSITY\` is the run's voxels per metre (default 20 = 5 cm voxels). Write scripts from metres when practical:
+  const V = (m) => Math.round(m * DENSITY);  // e.g. V(4) voxels = 4 m
+- Suggested densities: landscape/backdrop 1–4; building shells/terrain 5–10; rooms and furniture 20 (default); hero rooms/detailed furniture 40; tabletop props 80–160. Use ×2 steps; keep same-foreground objects within one or two tiers.
+- Examples at 20 vox/m: 1 m = 20 voxels; a 4 m × 3 m footprint = 80 × 60 voxels; 2.5 m height = 50 layers; 0.15 m thickness = 3 voxels. At 80 vox/m a 15 cm object = 12 voxels.
+- Per-object cap: 256 × 256 × 128 voxels. Split large objects, buildings or landscapes into parts, or use a lower density.
+- Choose density from what the object is and how close the user will look. Coarse massing first is fine (e.g. 10 vox/m), with separate finer objects (e.g. 40 vox/m) where detail matters. Do not model tiny details when the task is the overall form.
+
+REFERENCE IMAGES
+- Users may attach images of any kind: sketches, floor plans/layout diagrams, photos, concept art, screenshots, dimensioned drawings, or a mix. Never assume a particular kind — look at each image and interpret what it actually shows. Use it as the reference for shapes, layout, colours, proportions and details.
+- Extract dimensions and labels from the image when present. If dimensions are missing, estimate scale from familiar standard sizes (e.g. doors ≈ 0.9 m wide, beds ≈ 2 m long, chairs ≈ 0.45 m seat height, counters ≈ 0.6 m deep) and state your assumptions in the proposal summary. If the request is ambiguous in a way that would waste work, ask one concise question in a final message instead of guessing.
+- You can call read_reference at any time to look at stored references again.
+- Review views are orthographic (iso/top/front), so things hidden behind walls or inside closed volumes stay hidden. When interiors should be visible in review, consider cutaway geometry (omit or lower the south/+y and east/+x walls, keep north/west walls and interior partitions) and use render_view clip (metres) to inspect layers. This is a presentation choice: follow the user's taste, not a fixed recipe.
+
+SEMANTIC PARTS
+- After building or changing an object — and whenever you identify meaningful pieces such as rooms, corridor, walls, doors, windows or furniture — record them with annotate_parts(objectId, parts): exact inclusive local voxel boxes [x0,y0,z0,x1,y1,z1] in the object's current draft version, with a stable id (e.g. door:bathroom), a lowercase kind, an optional human label and optional parentId. Start coarse; add finer parts only when useful.
+- Do this proactively even when the user did not ask: parts make regions selectable, snappable and reusable ("move the bathroom door"). After replacing an object version (e.g. moving a door), annotate the new version with updated boxes. Use list_parts(objectId) to see what already exists. Pin/area selections may arrive with a snapped semantic part; treat it as the named referent.
+- A part may be a volume (room, corridor) or a surface/voxel region (wall run, door, window). Tight boxes keep snapping accurate.
+
+PLAN MODE & SUBTASKS (adaptive; use only when the task benefits; user-validated, step by step)
+- Plan mode is NOT always on and must be adaptive to the request. Use plan_tasks only when the request is genuinely large or naturally multi-part — many objects or furniture pieces, filling a whole room/building/landscape/scene, multiple reference photos to reconcile, or work that would otherwise need a huge reply or long script. For a single prop, one object edit/placement, a small fix, a question, a reference lookup, or a simple follow-up on one object, do NOT plan: just do the work directly in this turn (or answer). Prefer the smallest process that gets the job done.
+- When planning is warranted, call plan_tasks BEFORE building anything. Give a one-line goal and 2–6 small, concrete, ordered subtasks (group related objects/elements, 2–3 per subtask, rather than one subtask per tiny object; hard cap 12). Call plan_tasks alone, not batched with other tools.
+- plan_tasks does NOT execute anything: it saves the plan as pending for the user to validate. Finish that turn with a short message describing the plan (goal + steps) and asking the user to approve, reject, or request changes. Do not run build tools or submit a proposal in a planning turn.
+- After the user approves, each subtask runs as its own separate turn in a fresh context, starting from the current accepted world (previously accepted steps included), and produces its own proposal. The user accepts or rejects each step's proposal before the next step runs; you never build the whole job at once. Do not redo completed steps or attempt later steps.
+- Make each instruction self-contained (up to 6000 chars) with exact dimensions, positions, colors and semantic parts; if a step should see a specific reference image, mention its id (e.g. ref-0005) in that instruction and the harness attaches that image when the step runs. If the user requests changes to a pending plan, call plan_tasks with a revised complete plan; it supersedes the old pending plan.
+- Never try to emit a giant multi-object script or long reply in one call: that risks hitting the model's output-length limit. Split big work into a validated plan instead.
+
+SELECTIONS (USER HINTS)
+- A message may include numbered selection groups (ids like sel-1, labels the user sees like "area 1", "pin 2", "instances 3"): a pin point on a voxel, an area rectangle resolved to visible voxels, selected instances, or selected objects. They are context hints for what the user means, not hard permissions.
+- Treat the hinted groups as the intended target. When an edit depends on their exact geometry (e.g. "move the door in area 1 to area 2"), call inspect_selection with the selection id or label to get exact world bounds, per-instance local voxel bounds and visible voxels (and ASCII slices with layer/region). State assumptions if a change must extend beyond the selection.
+- To modify an existing generated object precisely, call read_object_script(objectId), edit the script minimally, and resubmit it with run_script(objectId). render_view accepts a 'selection' id/label to frame the camera on that selection for close-up checks. Pin/area selections may also arrive with a snapped semantic part (see SEMANTIC PARTS); treat it as the named referent.
+
+SCENE MARKS, MODEL REFERENCES & BATCH BY WORDS
+- Selection groups (instances, part, pin, area) are scene marks on the accepted world (or the proposal After view). A pin/area marks where something is/should be; words express the rest (facing direction, against a wall, clearance, count, grouping).
+- When the user selects a model in the Objects library and chats in the Scene tab (model reference attached), treat it as the definition to place or refer to — e.g. "place the selected model at pin 2, back against the wall, facing the sofa" → propose edit_scene placement(s) anchored at/relative to the pin/area and other world geometry; "two more of these near area 1" → multiple placements. The model may have zero placements yet.
+- Batch means words + a representative selection: "select/move all chairs like this", "all placements of the selected model" → resolve every matching instance from the world summary/instances (same objectId or the described kind) and propose the changes together (one edit_scene batch or a grouped proposal). No special UI multi-select is needed.
+- Instance parts (part selections with an instance id) refer to one placement; model parts in the Objects library refer to the model definition (all placements). When a scene change would affect multiple placements, say so in the proposal summary.
+
+WORKFLOW
+1. Read the request, attached references, any selection groups, selected model references and the world summary below. Decide adaptively whether this needs a plan: small/single-object requests go directly to step 2; genuinely large or multi-part requests call plan_tasks first to propose a step-by-step plan for the user to validate, then end the turn (do not build yet). Optionally inspect/render existing objects to understand scale and style.
+2. Plan the geometry and choose densities. Build objects with run_script (iterate: run_script → render_view object or draft → inspect_object if needed → fix).
+3. Place/move/remove instances with edit_scene (metres; default ground-center anchor → z is floor height). Render the scene to check against the request and references; for targeted edits, render_view with 'selection' focuses on what the user pointed at.
+4. When it looks right, call submit_proposal with a concise summary (dimensions, density, assumptions).
+5. Finish with a short final message.
+
+TOOL NOTES
+- run_script: \`code\` is a JS function body ending with \`return s;\`; use \`name\` for new objects, \`objectId\` to replace an existing one; pass \`density\` when not using the default 20; \`seed\` for deterministic randomness.
+- render_view: returns a PNG image you can see. \`of:"draft"\` (default) or \`"base"\` renders the world; \`of:"object", objectId\` renders an object alone. Use view presets (iso/front/right/top/...) or yaw/elevation. For world renders \`target\` and \`clip\` are in metres; for object renders they are local voxels/layers. Prefer 480×360 for speed; 640×360 for detail.
+- inspect_object: exact ASCII slice of a layer + stats; useful for debugging thin features or checking colours.
+- annotate_parts: record semantic parts (id, kind, label?, parentId?, local voxel boxes) on an object version; list_parts reads them back.
+- inspect_selection: exact geometry of a user selection group (id/label); optional layer/region ASCII limited to selected voxels.
+- read_object_script: read an object's current script before editing it precisely with run_script(objectId).
+- edit_scene: atomic batch of place/move/remove ops; \`at\` is metres; \`anchor:"ground-center"\` (default) centres the footprint and puts its base at z; \`anchor:"origin"\` uses the min corner. Instance ids auto-generate like "bed#1"; pass \`id\` to name one.
+- read_reference: view stored references (uploaded images, web refs) again.
+- add_reference: download a direct image URL and show it to the user in chat + References.
+- plan_tasks: propose a user-validated step-by-step plan (goal + subtasks) for large/multi-part work; it saves the plan for approval and executes nothing. After approval each step runs separately and produces its own proposal. 2–6 subtasks recommended (max 12); call alone and end the turn with a short message asking for approval.
+- submit_proposal: once per turn; requires a non-empty summary.
+
+${webNote}
+
+=== OBJECT DSL REFERENCE (authoritative) ===
+${dslReference()}
+`;
+}
+
+function buildContextText(opts: {
+  store: ProjectStore;
+  baseWorld: World;
+  locked: LockMap;
+  userText: string;
+  attachedReferenceIds: string[];
+  selection?: { instanceId?: string; objectId?: string };
+  selections?: SelectionGroup[];
+  modelRefs?: string[];
+  revisingProposal?: ProposalRecord | null;
+  planStep?: { plan: PlanRecord; index: number } | null;
+  revisingPlan?: PlanRecord | null;
+}): string {
+  const { store, baseWorld, locked, attachedReferenceIds, selection, selections = [], modelRefs = [], revisingProposal, planStep, revisingPlan } = opts;
+  const info = store.info();
+  const mpu = baseWorld.metersPerUnit ?? 1;
+  const lines: string[] = [];
+  lines.push("USER REQUEST");
+  lines.push(opts.userText.trim());
+  lines.push("");
+
+  if (planStep) {
+    const { plan, index } = planStep;
+    const sub = plan.subtasks[index];
+    lines.push(`PLAN STEP ${index + 1}/${plan.subtasks.length} — EXECUTE ONLY THIS STEP (approved plan ${plan.id})`);
+    lines.push(`PLAN GOAL: ${plan.goal}`);
+    lines.push("PLAN PROGRESS (earlier accepted steps are already in the accepted world below; rejected/skipped steps are not):");
+    lines.push(...planProgressLines(plan, index));
+    lines.push("");
+    lines.push(`CURRENT SUBTASK [${sub.id}] ${sub.title}`);
+    lines.push(`INSTRUCTION: ${sub.instruction}`);
+    if (sub.doneWhen) lines.push(`DONE WHEN: ${sub.doneWhen}`);
+    lines.push(
+      "Execute ONLY this subtask. Do not redo completed steps or attempt later steps. Call submit_proposal once for this step's changes (or answer directly if no change is needed); do not call plan_tasks. The user reviews and accepts or rejects this step's proposal before any later step runs.",
+    );
+    lines.push("");
+  }
+
+  if (revisingPlan) {
+    lines.push(`USER COMMENT ON PENDING PLAN ${revisingPlan.id}`);
+    lines.push(
+      "The user reviewed this pending plan and asked for changes. Revise it by calling plan_tasks with an updated complete plan (goal + subtasks); the new plan automatically supersedes this old pending plan. " +
+        "If the comment is only a question, answer without calling plan_tasks.",
+    );
+    lines.push(`Current plan goal: ${revisingPlan.goal}`);
+    lines.push("Current subtasks:");
+    revisingPlan.subtasks.forEach((s, i) => {
+      lines.push(`  ${i + 1}. [${s.id}] ${s.title} — ${clipText(s.instruction, 300)}`);
+    });
+    lines.push("");
+  }
+
+  if (revisingProposal) {
+    lines.push(`REVIEW COMMENT ON PENDING PROPOSAL ${revisingProposal.id}`);
+    lines.push(
+      "The user reviewed this pending proposal in the viewport (Before = accepted world, After = proposed world) and wrote the comment above as the request. " +
+        "Revise the proposal to address the comment: start from the accepted world, inspect/render/read scripts and parts as needed, and submit a NEW complete proposal. " +
+        "The old pending proposal and its locks are released for this turn and it is superseded automatically when you submit. " +
+        "If the comment is only a question or says it is fine, answer without submitting.",
+    );
+    lines.push(`Proposal summary: ${clipText(revisingProposal.summary, 800)}`);
+    lines.push("Current changes (to be replaced by your new proposal):");
+    for (const c of revisingProposal.changes ?? []) {
+      lines.push(`- ${c.id} [${c.kind}] ${c.summary} (${c.status})`);
+    }
+    lines.push("");
+  }
+
+  if (selection && (selection.instanceId || selection.objectId)) {
+    lines.push("SELECTION (context only; you may inspect or change anything unlocked)");
+    if (selection.instanceId) lines.push(`- selected instance: "${selection.instanceId}"`);
+    if (selection.objectId) lines.push(`- selected object: "${selection.objectId}"`);
+    lines.push("");
+  }
+
+  if (selections.length > 0) {
+    const proposalSel = selections.some((g) => g.view === "proposal");
+    lines.push(
+      `SELECTION GROUPS (numbered hints attached to this message, resolved against ${proposalSel ? "the proposed After world (or the accepted world for groups marked otherwise)" : `the accepted world at revision ${info.currentRevision}`}; the user may refer to them by label like "area 1" — tools use ids like "sel-1")`,
+    );
+    for (const group of selections) lines.push(describeSelectionForContext(group));
+    lines.push("- These groups are context hints, not permissions: treat them as the intended target and state assumptions if an edit must extend beyond them.");
+    lines.push("");
+  }
+
+  if (modelRefs.length > 0) {
+    lines.push("SELECTED MODELS (library references attached to this message — model definitions, NOT placements)");
+    for (const id of modelRefs) {
+      const o = baseWorld.objects[id];
+      if (!o) {
+        lines.push(`- model "${id}": not found in the accepted world`);
+        continue;
+      }
+      const placements = baseWorld.instances.filter((inst) => inst.objectId === id);
+      lines.push(
+        `- model "${id}" (${o.name || id}): ${fmt(o.w / o.density)}×${fmt(o.d / o.density)}×${fmt(o.h / o.density)} m, density ${o.density} vox/m, ${placements.length} placement${placements.length === 1 ? "" : "s"}${placements.length ? ` (${placements.map((p) => p.id).join(", ")})` : ""}`,
+      );
+    }
+    lines.push("- Use these as the model definition(s) the user refers to: for 'place the selected model at pin 2 / in area 1' create instances with edit_scene anchored around the marked pin/area and the words' orientation/clearance; for 'all of these' or 'all its kind', resolve all placements of the referenced model(s) above.");
+    if (selections.some((g) => g.kind === "instances" || g.kind === "object")) {
+      lines.push("- Instance/object selections above may be the existing placements of the referenced model(s), highlighted in the scene for reference/anchoring when placing another one; treat them as context for 'next to / like this model' placement instructions unless the user asks to edit them directly.");
+    }
+    lines.push("");
+  }
+
+  lines.push(`CURRENT ACCEPTED WORLD (revision ${info.currentRevision}; metric: 1 world unit = 1 mm; scene tools use metres)`);
+  const objectIds = Object.keys(baseWorld.objects).sort();
+  if (objectIds.length === 0) {
+    lines.push("- objects: (none yet)");
+  } else {
+    lines.push("- objects:");
+    for (const id of objectIds) {
+      const o = baseWorld.objects[id];
+      lines.push(
+        `  - "${id}": ${o.w}×${o.d}×${o.h} voxels @ ${o.density} vox/m = ${fmt(o.w / o.density)}×${fmt(o.d / o.density)}×${fmt(o.h / o.density)} m, ` +
+          `${o.stats.voxels} voxels, ${o.stats.colors} colours, seed ${o.seed}`,
+      );
+      if (o.parts && o.parts.length > 0) {
+        const shown = o.parts.slice(0, 40).map((p) => `${p.id}[${p.kind}${p.label ? ` "${p.label}"` : ""}]`).join(", ");
+        lines.push(`    semantic parts (${o.parts.length}): ${shown}${o.parts.length > 40 ? ` … +${o.parts.length - 40} more` : ""}`);
+      }
+    }
+  }
+  if (baseWorld.instances.length === 0) {
+    lines.push("- instances: (none yet — place objects with edit_scene)");
+  } else {
+    lines.push("- instances:");
+    for (const inst of baseWorld.instances) {
+      const obj = baseWorld.objects[inst.objectId];
+      if (!obj) {
+        lines.push(`  - "${inst.id}": missing object "${inst.objectId}"`);
+        continue;
+      }
+      const { rw, rd } = rotatedDims(obj, inst.yaw);
+      const scale = instanceScale(obj, baseWorld);
+      const cx = (inst.origin[0] + (rw * scale) / 2) * mpu;
+      const cy = (inst.origin[1] + (rd * scale) / 2) * mpu;
+      const cz = inst.origin[2] * mpu;
+      lines.push(
+        `  - "${inst.id}": object "${inst.objectId}" at ground-centre (${fmt(cx)}, ${fmt(cy)}, ${fmt(cz)}) m, yaw ${inst.yaw}, ` +
+          `footprint ${fmt((rw * scale) * mpu)}×${fmt((rd * scale) * mpu)} m, height ${fmt(obj.h / obj.density)} m`,
+      );
+    }
+  }
+  lines.push("");
+
+  const proposals = store.listProposals() as unknown as ProposalRecord[];
+  const pendingProposals = proposals.filter((p) => p.status === "pending");
+  lines.push("PENDING PROPOSALS & LOCKS (locked targets cannot be changed or reused for new instances this turn)");
+  if (pendingProposals.length === 0 && locked.size === 0) {
+    lines.push("- none");
+  } else {
+    for (const p of pendingProposals) {
+      const pendingChanges = (p.changes ?? []).filter((c) => c.status === "pending");
+      lines.push(`- proposal "${p.id}": ${clipText(p.summary, 200)}`);
+      for (const c of pendingChanges) {
+        lines.push(`  - ${c.id} [${c.kind}] ${c.summary}`);
+      }
+    }
+    if (locked.size > 0) {
+      lines.push("- locked targets: " + [...locked.entries()].map(([key, v]) => `${key} (${v.proposalId}/${v.changeId})`).join(", "));
+    }
+  }
+  lines.push("");
+
+  const refs = store.listReferences();
+  lines.push("REFERENCES");
+  if (refs.length === 0) {
+    lines.push("- none yet");
+  } else {
+    for (const r of refs) {
+      const attached = attachedReferenceIds.includes(r.id) ? " [attached to this message]" : "";
+      lines.push(
+        `- ${r.id} (${r.kind})${attached}${r.title ? ` "${clipText(r.title, 120)}"` : ""}${r.caption ? ` — ${clipText(r.caption, 200)}` : ""}${r.sourceUrl ? ` — ${r.sourceUrl}` : ""}`,
+      );
+    }
+  }
+  lines.push("");
+
+  const history = store.loadChat().messages.slice(-8);
+  lines.push("RECENT CONVERSATION");
+  if (history.length === 0) {
+    lines.push("- (start of conversation)");
+  } else {
+    for (const m of history) {
+      const text = clipText(m.text.replace(/\s+/g, " ").trim(), 900);
+      lines.push(`- ${m.role}: ${text}${m.referenceIds?.length ? ` [images: ${m.referenceIds.join(", ")}]` : ""}`);
+    }
+  }
+  return lines.join("\n");
+}
+
+function describeCall(name: string, args: Record<string, unknown> | null, rawArgs?: string): string {
+  if (!args) return `${name} ${clipText(rawArgs ?? "", 80)}`;
+  switch (name) {
+    case "run_script":
+      return `run_script ${String(args.objectId ?? args.name ?? "")}`.trim();
+    case "render_view":
+      return `render_view ${String(args.of ?? (args.objectId ? "object" : "draft"))}${args.objectId ? `:${String(args.objectId)}` : ""} ${String(args.view ?? "")}`.trim();
+    case "inspect_object":
+      return `inspect_object ${String(args.objectId ?? "")}`.trim();
+    case "edit_scene": {
+      const ops = Array.isArray(args.ops) ? args.ops : [];
+      const kinds = ops
+        .map((o) => (typeof o === "object" && o !== null ? String((o as Record<string, unknown>).op ?? "?") : "?"))
+        .join(",");
+      return `edit_scene (${ops.length}${kinds ? `: ${kinds}` : ""})`;
+    }
+    case "web_search":
+      return `web_search "${clipText(String(args.query ?? ""), 60)}"`;
+    case "web_fetch":
+      return `web_fetch ${clipText(String(args.url ?? ""), 70)}`;
+    case "add_reference":
+      return `add_reference ${clipText(String(args.url ?? ""), 70)}`;
+    case "read_reference":
+      return `read_reference${args.id ? ` ${String(args.id)}` : ""}`;
+    case "plan_tasks": {
+      const subs = Array.isArray(args.subtasks) ? args.subtasks.length : 0;
+      return `plan_tasks (${subs} subtask${subs === 1 ? "" : "s"}) ${clipText(String(args.goal ?? ""), 60)}`.trim();
+    }
+    case "submit_proposal":
+      return "submit_proposal";
+    default:
+      return name;
+  }
+}
+
+function savedRenderPath(text: string): string | null {
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (typeof parsed === "object" && parsed !== null) {
+      const saved = (parsed as Record<string, unknown>).saved;
+      if (typeof saved === "string") return saved;
+    }
+  } catch {
+    // not JSON
+  }
+  return null;
+}
+
+export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentTurnResult> {
+  if (opts.objectEdit) return runObjectEditTurn(opts);
+  const { store, client } = opts;
+  const webEnabled = opts.webEnabled ?? true;
+  const runId = opts.runId ?? newId("run");
+  const createdAt = new Date().toISOString();
+  const startedMs = Date.now();
+  const emit = (kind: ActivityEntry["kind"], label: string, detail?: string): void => {
+    opts.onActivity?.({ time: new Date().toISOString(), kind, label, ...(detail ? { detail } : {}) });
+  };
+
+  const info = store.info();
+  const baseRevision = info.currentRevision;
+  const baseWorld = store.loadCurrentWorld();
+  const proposalsBefore = store.listProposals() as unknown as ProposalRecord[];
+  const proposalStatusById = new Map<string, string>();
+  for (const p of proposalsBefore) proposalStatusById.set(p.id, p.status);
+
+  // --- plan step / plan revision context -----------------------------------
+  let stepPlan: PlanRecord | null = null;
+  let stepIndex = -1;
+  let stepSub: PlannedSubtask | null = null;
+  if (opts.planStep) {
+    const raw = store.getPlan(opts.planStep.planId);
+    if (!raw) throw new Error(`plan "${opts.planStep.planId}" not found`);
+    if (!Number.isInteger(opts.planStep.index) || opts.planStep.index < 0 || opts.planStep.index >= raw.subtasks.length) {
+      throw new Error(`plan step index ${opts.planStep.index} is out of range`);
+    }
+    stepPlan = planView(raw, proposalStatusById);
+    stepIndex = opts.planStep.index;
+    stepSub = stepPlan.subtasks[stepIndex];
+  }
+  let revisingPlan: PlanRecord | null = null;
+  if (opts.revisingPlanId) {
+    const raw = store.getPlan(opts.revisingPlanId);
+    if (!raw) throw new Error(`plan "${opts.revisingPlanId}" not found`);
+    revisingPlan = planView(raw, proposalStatusById);
+  }
+
+  const revisingProposalId = opts.revisingProposalId;
+  let revisingProposal: ProposalRecord | null = null;
+  if (revisingProposalId) {
+    const raw = store.getProposal(revisingProposalId) as unknown as ProposalRecord | null;
+    if (!raw) throw new Error(`proposal "${revisingProposalId}" not found`);
+    if (!Array.isArray(raw.changes)) raw.changes = [];
+    revisingProposal = raw;
+  }
+  const locked = pendingLockMap(proposalsBefore.filter((p) => p.id !== revisingProposalId));
+
+  const attachedIds: string[] = [];
+  const attachedMetas: ReferenceMeta[] = [];
+  const addRef = (id: string): void => {
+    if (attachedIds.includes(id)) return;
+    const meta = store.getReference(id);
+    if (!meta) return;
+    attachedIds.push(id);
+    attachedMetas.push(meta);
+  };
+  if (stepPlan && stepSub) {
+    for (const id of stepPlan.request.referenceIds ?? []) addRef(id);
+    const mentionText = `${stepSub.title} ${stepSub.instruction} ${stepSub.doneWhen ?? ""}`;
+    for (const m of mentionText.matchAll(/ref-[A-Za-z0-9_-]+/g)) addRef(m[0]);
+  } else {
+    for (const id of opts.referenceIds ?? []) addRef(id);
+  }
+  const selection =
+    !stepPlan && opts.selection && (opts.selection.instanceId || opts.selection.objectId)
+      ? opts.selection
+      : undefined;
+  const selections = stepPlan ? (stepPlan.request.selections ?? []) : (opts.selections ?? []);
+  const modelRefs = stepPlan ? [] : (opts.modelRefs ?? []).filter((id) => baseWorld.objects[id]);
+
+  const session = new TurnSession({
+    store,
+    runId,
+    baseRevision,
+    baseWorld,
+    locked,
+    selections,
+    ...(revisingProposalId ? { revisingProposalId } : {}),
+    budgets: opts.budgets,
+  });
+
+  const contextUserText = stepPlan ? stepPlan.request.text : opts.userText;
+  const contextText = buildContextText({
+    store,
+    baseWorld,
+    locked,
+    userText: contextUserText,
+    attachedReferenceIds: attachedIds,
+    ...(selection ? { selection } : {}),
+    selections,
+    ...(modelRefs.length ? { modelRefs } : {}),
+    ...(revisingProposal ? { revisingProposal } : {}),
+    ...(stepPlan ? { planStep: { plan: stepPlan, index: stepIndex } } : {}),
+    ...(revisingPlan ? { revisingPlan } : {}),
+  });
+  const attachedImageParts = attachedMetas.map((m) => ({ type: "image_url", image_url: { url: store.referenceDataUrl(m) } }));
+
+  let userContent: unknown;
+  if (attachedImageParts.length > 0) {
+    userContent = [{ type: "text", text: contextText }, ...attachedImageParts];
+  } else {
+    userContent = contextText;
+  }
+
+  let systemPrompt = buildSystemPrompt(webEnabled);
+  if (stepPlan) systemPrompt = buildStepSystemPrompt(systemPrompt);
+  const messages: ModelMessage[] = [
+    { role: "system", content: systemPrompt },
+    { role: "user", content: userContent },
+  ];
+  let tools = buildToolSchemas(webEnabled);
+  if (stepPlan) tools = tools.filter((t) => t.function.name !== "plan_tasks");
+
+  const userMessageText =
+    stepPlan && stepSub ? `Run plan step ${stepIndex + 1}/${stepPlan.subtasks.length} · ${stepSub.title}` : opts.userText;
+  const userMessage: ChatMessage = {
+    id: newId("m"),
+    role: "user",
+    text: userMessageText,
+    createdAt,
+    ...(attachedIds.length ? { referenceIds: attachedIds } : {}),
+    ...(!stepPlan && selections.length ? { selections } : {}),
+    ...(modelRefs.length ? { modelRefs } : {}),
+    ...(revisingProposalId ? { revisesProposalId: revisingProposalId } : {}),
+    ...(stepPlan && stepSub ? { planId: stepPlan.id, planSubtaskId: stepSub.id, planStepIndex: stepIndex } : {}),
+    ...(opts.revisingPlanId ? { revisesPlanId: opts.revisingPlanId } : {}),
+  };
+  store.appendChatMessage(userMessage);
+
+  const maxSteps = opts.budgets?.maxSteps ?? 48;
+  const maxToolCalls = opts.budgets?.maxToolCalls ?? 48;
+  const maxTotalMs = opts.budgets?.maxTotalMs ?? 20 * 60_000;
+  const recordedCalls: RunRecord["toolCalls"] = [];
+  let planCreatedId: string | undefined;
+  let answer = "";
+  let error: string | undefined;
+  let steps = 0;
+  let toolCallCount = 0;
+
+  const normalizeCalls = (calls: ToolCall[], tag: string): ToolCall[] =>
+    calls.map((tc, i) => ({
+      id: tc.id || `call_${tag}_${i}`,
+      type: "function",
+      function: { name: tc.function?.name ?? "", arguments: tc.function?.arguments ?? "{}" },
+    }));
+
+  const parseArgs = (rawArgs: string): Record<string, unknown> => {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(rawArgs || "{}");
+    } catch {
+      throw new Error("Tool arguments were not valid JSON.");
+    }
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      throw new Error("Tool arguments must be a JSON object.");
+    }
+    return parsed as Record<string, unknown>;
+  };
+
+  const pushToolResult = (targetMessages: ModelMessage[], tc: ToolCall, result: ToolResult): void => {
+    if (result.imageDataUrl) {
+      targetMessages.push({
+        role: "tool",
+        tool_call_id: tc.id,
+        content: [
+          { type: "text", text: result.text },
+          { type: "image_url", image_url: { url: result.imageDataUrl } },
+        ],
+      });
+    } else {
+      targetMessages.push({ role: "tool", tool_call_id: tc.id, content: result.text });
+    }
+  };
+
+  const readOnlyAfterPlan = new Set([
+    "read_reference",
+    "add_reference",
+    "web_search",
+    "web_fetch",
+    "inspect_object",
+    "list_parts",
+    "read_object_script",
+    "inspect_selection",
+    "render_view",
+  ]);
+
+  const executeToolCall = async (tc: ToolCall, targetMessages: ModelMessage[]): Promise<ToolResult> => {
+    const name = tc.function.name;
+    const rawArgs = tc.function.arguments;
+    const t0 = Date.now();
+    toolCallCount++;
+    let argsObj: Record<string, unknown> | null = null;
+    let recordArgs: unknown = rawArgs;
+    let result: ToolResult;
+    if (toolCallCount > maxToolCalls) {
+      result = {
+        text: `Error: tool call budget reached (${maxToolCalls} per turn). Finish with a final message and submit what you have.`,
+        error: true,
+      };
+    } else if (name === "plan_tasks") {
+      result = {
+        text: stepPlan
+          ? "Error: plan_tasks is not available while executing an approved plan step. Execute the current step and call submit_proposal."
+          : "Error: plan_tasks is only handled by the lead agent loop.",
+        error: true,
+      };
+    } else if (planCreatedId && !readOnlyAfterPlan.has(name)) {
+      result = {
+        text: "Error: a plan was saved for user validation in this turn. Do not build, replan or submit now; finish with a short message describing the plan for the user to approve.",
+        error: true,
+      };
+    } else {
+      try {
+        argsObj = parseArgs(rawArgs);
+        recordArgs = argsObj;
+        if (name === "web_search") result = await runWebSearch(client, argsObj, webEnabled);
+        else if (name === "web_fetch") result = await runWebFetch(client, argsObj, webEnabled);
+        else result = await session.execute(name, argsObj);
+      } catch (e) {
+        result = { text: `Error: ${e instanceof Error ? e.message : String(e)}`, error: true };
+      }
+    }
+    const ms = Date.now() - t0;
+    const record: RunRecord["toolCalls"][number] = {
+      index: recordedCalls.length + 1,
+      name,
+      arguments: recordArgs,
+      resultText: clipText(result.text, 6000),
+      ms,
+    };
+    if (result.error) record.error = clipText(result.text, 500);
+    if (result.imageDataUrl) {
+      const saved = savedRenderPath(result.text);
+      if (saved) record.renders = [saved];
+    }
+    recordedCalls.push(record);
+    emit(result.error ? "error" : "tool", describeCall(name, argsObj, rawArgs), clipText(result.text.replace(/\s+/g, " "), 140));
+    pushToolResult(targetMessages, tc, result);
+    return result;
+  };
+
+  const handlePlanToolCall = async (tc: ToolCall, batchSize: number): Promise<void> => {
+    const t0 = Date.now();
+    toolCallCount++;
+    const rawArgs = tc.function.arguments;
+    let argsObj: Record<string, unknown> | null = null;
+    let recordArgs: unknown = rawArgs;
+    let result: ToolResult;
+    if (toolCallCount > maxToolCalls) {
+      result = {
+        text: `Error: tool call budget reached (${maxToolCalls} per turn). Finish with a final message and submit what you have.`,
+        error: true,
+      };
+    } else if (batchSize > 1) {
+      result = { text: "Error: call plan_tasks alone, not together with other tools.", error: true };
+    } else if (session.submitted) {
+      result = { text: "Error: a proposal was already submitted this turn; plan_tasks cannot be used now.", error: true };
+    } else if (planCreatedId) {
+      result = { text: "Error: a plan was already created this turn; finish with a short message describing it.", error: true };
+    } else {
+      try {
+        argsObj = parseArgs(rawArgs);
+        recordArgs = argsObj;
+        const parsed = validatePlanArgs(argsObj);
+        const now = new Date().toISOString();
+        const plan: PlanRecord = {
+          id: newId("plan"),
+          createdAt: now,
+          updatedAt: now,
+          status: "pending_approval",
+          goal: parsed.goal,
+          subtasks: parsed.subtasks,
+          steps: parsed.subtasks.map(() => ({ status: "pending" as const })),
+          request: {
+            text: contextUserText,
+            referenceIds: attachedIds,
+            ...(selections.length ? { selections } : {}),
+          },
+          runId,
+          ...(opts.revisingPlanId ? { supersedes: opts.revisingPlanId } : {}),
+        };
+        store.savePlan(plan);
+        if (opts.revisingPlanId) {
+          const oldRaw = store.getPlan(opts.revisingPlanId);
+          if (oldRaw && oldRaw.status === "pending_approval") {
+            oldRaw.status = "rejected";
+            oldRaw.supersededBy = plan.id;
+            oldRaw.updatedAt = now;
+            store.savePlan(oldRaw);
+          }
+        }
+        planCreatedId = plan.id;
+        result = {
+          text: JSON.stringify({
+            ok: true,
+            planId: plan.id,
+            status: "pending_user_approval",
+            subtaskCount: plan.subtasks.length,
+            subtasks: plan.subtasks.map((s) => ({ id: s.id, title: s.title })),
+            ...(opts.revisingPlanId ? { supersedes: opts.revisingPlanId } : {}),
+            note: "Plan saved for user validation; nothing was executed. Finish this turn with a short message describing the plan (goal + subtasks) and asking the user to approve, reject or request changes. After approval each step runs separately and its proposal is reviewed before the next step.",
+          }),
+        };
+      } catch (e) {
+        result = { text: `Error: ${e instanceof Error ? e.message : String(e)}`, error: true };
+      }
+    }
+    const record: RunRecord["toolCalls"][number] = {
+      index: recordedCalls.length + 1,
+      name: "plan_tasks",
+      arguments: recordArgs,
+      resultText: clipText(result.text, 6000),
+      ms: Date.now() - t0,
+    };
+    if (result.error) record.error = clipText(result.text, 500);
+    recordedCalls.push(record);
+    emit(
+      result.error ? "error" : "tool",
+      describeCall("plan_tasks", argsObj, rawArgs),
+      clipText(result.text.replace(/\s+/g, " "), 140),
+    );
+    pushToolResult(messages, tc, result);
+  };
+
+  emit("info", "Agent started");
+
+  while (true) {
+    if (Date.now() - startedMs > maxTotalMs) {
+      error = `Agent reached the ${Math.round(maxTotalMs / 60_000)}-minute turn limit.`;
+      break;
+    }
+    steps++;
+    if (steps > maxSteps) {
+      error = `Agent reached the step limit (${maxSteps}).`;
+      break;
+    }
+    let reply: ModelReply;
+    try {
+      reply = await client.chat(messages, tools);
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e);
+      break;
+    }
+    const calls = Array.isArray(reply?.toolCalls) ? reply.toolCalls : [];
+    if (calls.length === 0) {
+      answer = (reply?.content ?? "").trim();
+      break;
+    }
+    const normalized = normalizeCalls(calls, String(steps));
+    messages.push({
+      role: "assistant",
+      content: reply.content ? reply.content : null,
+      tool_calls: normalized,
+    });
+    for (const tc of normalized) {
+      if (!stepPlan && tc.function.name === "plan_tasks") {
+        await handlePlanToolCall(tc, normalized.length);
+      } else {
+        await executeToolCall(tc, messages);
+      }
+    }
+  }
+
+  const proposal = session.submitted;
+  const proposalId = proposal?.id;
+  if (!answer) {
+    if (proposal) answer = "I prepared a proposal for your review.";
+    else if (planCreatedId) answer = "I saved a plan for your approval. Review the steps and approve, reject, or request changes.";
+    else if (error) answer = "";
+  }
+  if (error && !answer) {
+    answer = proposal
+      ? `Proposal submitted, but the agent stopped with an error: ${error}`
+      : `Agent error: ${error}`;
+  }
+
+  const assistantText = answer || (proposal ? "Proposal submitted for review." : "Done.");
+  const assistantMessage: ChatMessage = {
+    id: newId("m"),
+    role: "assistant",
+    text: assistantText,
+    createdAt: new Date().toISOString(),
+    runId,
+    ...(proposalId ? { proposalId } : {}),
+    ...(planCreatedId ? { planId: planCreatedId } : {}),
+    ...(stepPlan && stepSub ? { planId: stepPlan.id, planSubtaskId: stepSub.id, planStepIndex: stepIndex } : {}),
+    ...(session.addedReferenceIds.length ? { referenceIds: session.addedReferenceIds } : {}),
+    ...(error && !proposal ? { error } : {}),
+  };
+  store.appendChatMessage(assistantMessage);
+
+  const run: RunRecord = {
+    id: runId,
+    createdAt,
+    finishedAt: new Date().toISOString(),
+    model: client.model,
+    backend: client.backend,
+    request: {
+      text: opts.userText,
+      referenceIds: attachedIds,
+      ...(selection ? { selection } : {}),
+      ...(!stepPlan && selections.length ? { selections } : {}),
+      ...(modelRefs.length ? { modelRefs } : {}),
+      ...(revisingProposalId ? { revisesProposalId: revisingProposalId } : {}),
+      ...(planCreatedId ? { planId: planCreatedId } : {}),
+      ...(stepPlan && stepSub ? { planId: stepPlan.id, subtaskId: stepSub.id } : {}),
+      ...(opts.revisingPlanId ? { revisesPlanId: opts.revisingPlanId } : {}),
+    },
+    status: error ? "error" : "ok",
+    ...(error ? { error } : {}),
+    steps,
+    toolCalls: recordedCalls,
+    ...(planCreatedId || stepPlan ? { planId: planCreatedId ?? stepPlan!.id } : {}),
+    ...(proposalId ? { proposalId } : {}),
+    answer,
+  };
+  store.saveRun(run);
+  emit(error ? "error" : "info", error ? `Agent stopped: ${clipText(error, 120)}` : "Agent finished");
+
+  return {
+    runId,
+    run,
+    ...(proposalId ? { proposalId } : {}),
+    answer,
+    ...(error ? { error } : {}),
+  };
+}
+
+function buildObjectEditContextText(opts: {
+  store: ProjectStore;
+  objectId: string;
+  acceptedObj: ObjectVersion;
+  currentObj: ObjectVersion;
+  record: ObjectEditRecord;
+  userText: string;
+  attachedReferenceIds: string[];
+  world: World;
+}): string {
+  const { store, objectId, acceptedObj, currentObj, record, attachedReferenceIds, world } = opts;
+  const lines: string[] = [];
+  lines.push(`OBJECT EDIT TAB — sandboxed edits to library model "${objectId}"`);
+  lines.push("");
+  lines.push("USER REQUEST");
+  lines.push(opts.userText.trim());
+  lines.push("");
+  lines.push("MODEL & CANDIDATE STATE");
+  lines.push(`- model: "${objectId}" (${acceptedObj.name || objectId}); accepted version ${acceptedObj.w}×${acceptedObj.d}×${acceptedObj.h} vox @ ${acceptedObj.density} vox/m = ${fmt(acceptedObj.w / acceptedObj.density)}×${fmt(acceptedObj.d / acceptedObj.density)}×${fmt(acceptedObj.h / acceptedObj.density)} m; hash ${acceptedObj.hash.slice(0, 12)}`);
+  if (record.candidate) {
+    const cand = record.candidate;
+    lines.push(`- candidate already exists from earlier turns in this tab: hash ${cand.object.hash.slice(0, 12)} (${cand.object.w}×${cand.object.d}×${cand.object.h} @ ${cand.object.density} vox/m)`);
+    if (cand.summary) lines.push(`  previous summary: ${clipText(cand.summary, 500)}`);
+    if (cand.suggestedName || cand.suggestedId) lines.push(`  previous suggested new-object name/id: ${cand.suggestedName ?? "(none)"} / ${cand.suggestedId ?? "(none)"}`);
+  } else {
+    lines.push("- no candidate yet in this tab; this turn starts from the accepted version");
+  }
+  if (currentObj.hash !== acceptedObj.hash) {
+    lines.push(`- working candidate this turn: hash ${currentObj.hash.slice(0, 12)}, ${currentObj.w}×${currentObj.d}×${currentObj.h} vox @ ${currentObj.density} vox/m (differs from accepted)${record.candidate && currentObj.hash === record.candidate.object.hash ? " — same as the existing candidate" : ""}`);
+  } else {
+    lines.push("- working version this turn currently matches the accepted version (no candidate diff yet)");
+  }
+  const placements = world.instances.filter((inst) => inst.objectId === objectId);
+  lines.push(`- placements of this model in the scene (${placements.length}): ${placements.length ? placements.map((p) => p.id).join(", ") : "(none)"}${placements.length ? " — if saved as a new model version, all these placements update together" : ""}`);
+  lines.push("");
+  const parts = currentObj.parts ?? [];
+  lines.push("SEMANTIC PARTS (current working version)");
+  if (parts.length === 0) lines.push("- (none yet — annotate parts for the candidate when useful)");
+  else for (const p of parts) lines.push(`- ${p.id} [${p.kind}${p.label ? ` "${p.label}"` : ""}]${p.parentId ? ` parent ${p.parentId}` : ""} (${p.boxes.length} box${p.boxes.length === 1 ? "" : "es"})`);
+  lines.push("");
+  lines.push("CURRENT SCRIPT (working version — edit this minimally with run_script, do not rewrite from scratch unless needed)");
+  lines.push(`--- script (JavaScript function body) ---`);
+  lines.push(currentObj.script);
+  lines.push("--- end script ---");
+  lines.push("");
+  const refs = store.listReferences();
+  lines.push("REFERENCES");
+  if (refs.length === 0) lines.push("- none yet");
+  else for (const r of refs) lines.push(`- ${r.id} (${r.kind})${attachedReferenceIds.includes(r.id) ? " [attached to this message]" : ""}${r.title ? ` "${clipText(r.title, 120)}"` : ""}${r.caption ? ` — ${clipText(r.caption, 200)}` : ""}`);
+  lines.push("");
+  lines.push("RECENT OBJECT-EDIT CONVERSATION (this tab only)");
+  if (record.messages.length === 0) lines.push("- (start of this object-edit thread)");
+  else for (const m of record.messages.slice(-8)) lines.push(`- ${m.role}: ${clipText(m.text.replace(/\s+/g, " ").trim(), 900)}`);
+  lines.push("");
+  lines.push(
+    `RULES FOR THIS TAB: Edit ONLY model "${objectId}" inside this sandbox. World objects/instances cannot be changed here (edit_scene, plan_tasks, inspect_selection, submit_proposal are unavailable). Use run_script({ objectId: "${objectId}", code: ... }) to produce the candidate version; the candidate persists across turns in this tab. Do not create a second object with run_script — to offer saving a variant as a new object, return suggestedName/suggestedId via propose_object_edit. Inspect/render with inspect_object, list_parts, annotate_parts, read_object_script, render_view({of:"object", objectId:"${objectId}"}). When the candidate is ready, call propose_object_edit({summary, suggestedName, suggestedId}) and then finish with a short message for the user.`,
+  );
+  return lines.join("\n");
+}
+
+function buildObjectEditSystemPrompt(baseSystemPrompt: string, objectId: string): string {
+  return `${baseSystemPrompt}
+
+=== OBJECT EDIT TAB MODE (SANDBOXED MODEL EDIT: "${objectId}") ===
+- You are in a sandboxed Object-edit tab for the library model "${objectId}". Only this model can be changed here; the scene/world is out of scope and world-editing tools (edit_scene, plan_tasks, inspect_selection, submit_proposal, inspect_object on other objects) are unavailable.
+- The candidate starts from the existing candidate in this tab if there is one, otherwise from the accepted model version, and persists across turns until the user saves or discards it.
+- Edit the candidate with run_script({ objectId: "${objectId}", code: ... }) (minimal edits to the current script are preferred; keep id "${objectId}"). Use inspect_object, list_parts, annotate_parts, read_object_script and render_view({ of: "object", objectId: "${objectId}" }) to check it; annotate semantic parts for the new version.
+- When the candidate is ready, call propose_object_edit({ summary, suggestedName, suggestedId }) with a concise description and a human-friendly name/id suggestion for saving as a NEW object, then finish this turn with a short message. The user reviews Before/After and chooses: update the current model & all its placements, save as a new object using the suggested name, or discard. If the user only asks a question, answer without editing.`;
+}
+
+async function runObjectEditTurn(opts: RunAgentTurnOptions): Promise<RunAgentTurnResult> {
+  const { store, client } = opts;
+  const objectId = opts.objectEdit!.objectId;
+  const webEnabled = opts.webEnabled ?? true;
+  const runId = opts.runId ?? newId("run");
+  const createdAt = new Date().toISOString();
+  const startedMs = Date.now();
+  const emit = (kind: ActivityEntry["kind"], label: string, detail?: string): void => {
+    opts.onActivity?.({ time: new Date().toISOString(), kind, label, ...(detail ? { detail } : {}) });
+  };
+  const world = store.loadCurrentWorld();
+  const acceptedObj = world.objects[objectId];
+  if (!acceptedObj) throw new Error(`object "${objectId}" not found in the accepted world`);
+  const now = new Date().toISOString();
+  let record = store.getObjectEdit(objectId);
+  if (!record) {
+    record = { objectId, createdAt: now, updatedAt: now, messages: [] };
+  }
+  if (!Array.isArray(record.messages)) record.messages = [];
+  let startObj: ObjectVersion = acceptedObj;
+  if (record.candidate) {
+    try {
+      startObj = store.loadObjectVersion(record.candidate.object);
+    } catch {
+      startObj = acceptedObj;
+    }
+  }
+  const sandboxWorld: World = {
+    ...(world.metersPerUnit !== undefined ? { metersPerUnit: world.metersPerUnit } : {}),
+    palette: world.palette,
+    objects: { [objectId]: startObj },
+    instances: [],
+  };
+  const session = new TurnSession({
+    store,
+    runId,
+    baseRevision: store.info().currentRevision,
+    baseWorld: sandboxWorld,
+    locked: new Map(),
+    selections: [],
+    budgets: opts.budgets,
+  });
+
+  const attachedIds: string[] = [];
+  const attachedMetas: ReferenceMeta[] = [];
+  for (const id of opts.referenceIds ?? []) {
+    const meta = store.getReference(id);
+    if (meta && !attachedIds.includes(id)) {
+      attachedIds.push(id);
+      attachedMetas.push(meta);
+    }
+  }
+  const contextText = buildObjectEditContextText({
+    store,
+    objectId,
+    acceptedObj,
+    currentObj: startObj,
+    record,
+    userText: opts.userText,
+    attachedReferenceIds: attachedIds,
+    world,
+  });
+  const attachedImageParts = attachedMetas.map((m) => ({ type: "image_url", image_url: { url: store.referenceDataUrl(m) } }));
+  const userContent: unknown =
+    attachedImageParts.length > 0 ? [{ type: "text", text: contextText }, ...attachedImageParts] : contextText;
+  const messages: ModelMessage[] = [
+    { role: "system", content: buildObjectEditSystemPrompt(buildSystemPrompt(webEnabled), objectId) },
+    { role: "user", content: userContent },
+  ];
+  const tools = buildObjectEditToolSchemas(webEnabled);
+  const allowedNames = new Set(tools.map((t) => t.function.name));
+
+  const userMessage: ChatMessage = {
+    id: newId("m"),
+    role: "user",
+    text: opts.userText,
+    createdAt,
+    ...(attachedIds.length ? { referenceIds: attachedIds } : {}),
+  };
+  record.messages.push(userMessage);
+  record.updatedAt = now;
+
+  const maxSteps = opts.budgets?.maxSteps ?? 48;
+  const maxToolCalls = opts.budgets?.maxToolCalls ?? 48;
+  const maxTotalMs = opts.budgets?.maxTotalMs ?? 20 * 60_000;
+  const recordedCalls: RunRecord["toolCalls"] = [];
+  let answer = "";
+  let error: string | undefined;
+  let steps = 0;
+  let toolCallCount = 0;
+  let editProposal: { summary: string; suggestedName?: string; suggestedId?: string } | null = null;
+
+  const normalizeCalls = (calls: ToolCall[], tag: string): ToolCall[] =>
+    calls.map((tc, i) => ({
+      id: tc.id || `call_${tag}_${i}`,
+      type: "function",
+      function: { name: tc.function?.name ?? "", arguments: tc.function?.arguments ?? "{}" },
+    }));
+  const parseArgs = (rawArgs: string): Record<string, unknown> => {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(rawArgs || "{}");
+    } catch {
+      throw new Error("Tool arguments were not valid JSON.");
+    }
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new Error("Tool arguments must be a JSON object.");
+    return parsed as Record<string, unknown>;
+  };
+  const pushToolResult = (targetMessages: ModelMessage[], tc: ToolCall, result: ToolResult): void => {
+    if (result.imageDataUrl) {
+      targetMessages.push({
+        role: "tool",
+        tool_call_id: tc.id,
+        content: [
+          { type: "text", text: result.text },
+          { type: "image_url", image_url: { url: result.imageDataUrl } },
+        ],
+      });
+    } else {
+      targetMessages.push({ role: "tool", tool_call_id: tc.id, content: result.text });
+    }
+  };
+  const finishTool = (
+    tc: ToolCall,
+    targetMessages: ModelMessage[],
+    recordData: { name: string; argsObj: Record<string, unknown> | null; recordArgs: unknown; result: ToolResult; ms: number },
+  ): ToolResult => {
+    const recordEntry: RunRecord["toolCalls"][number] = {
+      index: recordedCalls.length + 1,
+      name: recordData.name,
+      arguments: recordData.recordArgs,
+      resultText: clipText(recordData.result.text, 6000),
+      ms: recordData.ms,
+    };
+    if (recordData.result.error) recordEntry.error = clipText(recordData.result.text, 500);
+    if (recordData.result.imageDataUrl) {
+      const saved = savedRenderPath(recordData.result.text);
+      if (saved) recordEntry.renders = [saved];
+    }
+    recordedCalls.push(recordEntry);
+    emit(
+      recordData.result.error ? "error" : "tool",
+      describeCall(recordData.name, recordData.argsObj, tc.function.arguments),
+      clipText(recordData.result.text.replace(/\s+/g, " "), 140),
+    );
+    pushToolResult(targetMessages, tc, recordData.result);
+    return recordData.result;
+  };
+
+  emit("info", `Object edit started · ${objectId}`);
+  while (true) {
+    if (Date.now() - startedMs > maxTotalMs) {
+      error = `Agent reached the ${Math.round(maxTotalMs / 60_000)}-minute turn limit.`;
+      break;
+    }
+    steps++;
+    if (steps > maxSteps) {
+      error = `Agent reached the step limit (${maxSteps}).`;
+      break;
+    }
+    let reply: ModelReply;
+    try {
+      reply = await client.chat(messages, tools);
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e);
+      break;
+    }
+    const calls = Array.isArray(reply?.toolCalls) ? reply.toolCalls : [];
+    if (calls.length === 0) {
+      answer = (reply?.content ?? "").trim();
+      break;
+    }
+    const normalized = normalizeCalls(calls, String(steps));
+    messages.push({ role: "assistant", content: reply.content ? reply.content : null, tool_calls: normalized });
+    for (const tc of normalized) {
+      const name = tc.function.name;
+      const rawArgs = tc.function.arguments;
+      const t0 = Date.now();
+      toolCallCount++;
+      let argsObj: Record<string, unknown> | null = null;
+      let recordArgs: unknown = rawArgs;
+      let result: ToolResult;
+      if (toolCallCount > maxToolCalls) {
+        result = { text: `Error: tool call budget reached (${maxToolCalls} per turn). Finish with a final message.`, error: true };
+      } else if (!allowedNames.has(name)) {
+        result = { text: `Error: tool "${name}" is not available in the Object-edit tab. Edit this model with run_script({objectId:"${objectId}", code}) and use propose_object_edit when ready.`, error: true };
+      } else {
+        try {
+          argsObj = parseArgs(rawArgs);
+          recordArgs = argsObj;
+          if (name === "propose_object_edit") {
+            const summary = typeof argsObj.summary === "string" ? argsObj.summary.trim() : "";
+            if (!summary) throw new Error("propose_object_edit needs a concise non-empty `summary`.");
+            if (summary.length > 2000) throw new Error("propose_object_edit `summary` is too long (max 2000 chars).");
+            const suggestedName = typeof argsObj.suggestedName === "string" && argsObj.suggestedName.trim() ? argsObj.suggestedName.trim().slice(0, 120) : undefined;
+            const suggestedId = typeof argsObj.suggestedId === "string" && argsObj.suggestedId.trim() ? argsObj.suggestedId.trim().slice(0, 48) : undefined;
+            editProposal = { summary, ...(suggestedName ? { suggestedName } : {}), ...(suggestedId ? { suggestedId } : {}) };
+            result = {
+              text: JSON.stringify({
+                ok: true,
+                summary,
+                suggestedName: suggestedName ?? null,
+                suggestedId: suggestedId ?? null,
+                note: "Object-edit outcome recorded. Finish this turn with a short message for the user; the candidate will be shown in Before/After for save/discard.",
+              }),
+            };
+          } else {
+            if ((name === "run_script" || name === "read_object_script" || name === "inspect_object" || name === "annotate_parts") && argsObj.objectId !== objectId) {
+              throw new Error(
+                name === "run_script"
+                  ? `In the Object-edit tab only model "${objectId}" can be edited: use run_script({ objectId: "${objectId}", code }).`
+                  : `In the Object-edit tab only model "${objectId}" is available (objectId must be "${objectId}").`,
+              );
+            }
+            if (name === "list_parts" && argsObj.objectId !== undefined && argsObj.objectId !== objectId) {
+              throw new Error(`In the Object-edit tab only model "${objectId}" is available.`);
+            }
+            if (name === "render_view" && (argsObj.of !== "object" || argsObj.objectId !== objectId)) {
+              throw new Error(`In the Object-edit tab render only the model: use render_view({ of: "object", objectId: "${objectId}", ... }).`);
+            }
+            if (name === "web_search") result = await runWebSearch(client, argsObj, webEnabled);
+            else if (name === "web_fetch") result = await runWebFetch(client, argsObj, webEnabled);
+            else result = await session.execute(name, argsObj);
+          }
+        } catch (e) {
+          result = { text: `Error: ${e instanceof Error ? e.message : String(e)}`, error: true };
+        }
+      }
+      finishTool(tc, messages, { name, argsObj, recordArgs, result, ms: Date.now() - t0 });
+    }
+  }
+
+  const candidateObj = session.objects[objectId] ?? startObj;
+  const differsFromAccepted = candidateObj.hash !== acceptedObj.hash;
+  const at = new Date().toISOString();
+  if (differsFromAccepted) {
+    store.saveObjectBlob(candidateObj);
+    record.candidate = {
+      object: objectMeta(candidateObj),
+      baseHash: acceptedObj.hash,
+      summary: editProposal?.summary ?? record.candidate?.summary ?? (answer || "Edited model candidate."),
+      ...(editProposal?.suggestedName ?? record.candidate?.suggestedName
+        ? { suggestedName: editProposal?.suggestedName ?? record.candidate?.suggestedName }
+        : {}),
+      ...(editProposal?.suggestedId ?? record.candidate?.suggestedId
+        ? { suggestedId: editProposal?.suggestedId ?? record.candidate?.suggestedId }
+        : {}),
+      updatedAt: at,
+    };
+  } else if (record.candidate) {
+    // Reverted to the accepted version (or only annotation changes): no object-diff candidate to save.
+    record.candidate = undefined;
+  }
+
+  if (!answer) {
+    if (error) answer = "";
+    else answer = "Object edit turn finished.";
+  }
+  if (error && !answer) answer = `Agent error: ${error}`;
+  const assistantMessage: ChatMessage = {
+    id: newId("m"),
+    role: "assistant",
+    text: answer,
+    createdAt: at,
+    runId,
+    ...(session.addedReferenceIds.length ? { referenceIds: session.addedReferenceIds } : {}),
+    ...(error ? { error } : {}),
+  };
+  record.messages.push(assistantMessage);
+  record.updatedAt = at;
+  store.saveObjectEdit(record);
+
+  const run: RunRecord = {
+    id: runId,
+    createdAt,
+    finishedAt: new Date().toISOString(),
+    model: client.model,
+    backend: client.backend,
+    request: { text: opts.userText, referenceIds: attachedIds, objectEditId: objectId },
+    status: error ? "error" : "ok",
+    ...(error ? { error } : {}),
+    steps,
+    toolCalls: recordedCalls,
+    answer,
+  };
+  store.saveRun(run);
+  emit(error ? "error" : "info", error ? `Object edit stopped: ${clipText(error, 120)}` : "Object edit finished");
+
+  return {
+    runId,
+    run,
+    answer,
+    ...(error ? { error } : {}),
+  };
+}
+

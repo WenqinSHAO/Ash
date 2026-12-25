@@ -1,0 +1,413 @@
+// Tool schemas offered to the model, plus the DeepSeek web tools.
+
+import type { AgentClient, SearchItem } from "./deepseek.ts";
+import type { ToolResult } from "./session.ts";
+
+export interface OpenAITool {
+  type: "function";
+  function: {
+    name: string;
+    description: string;
+    parameters: Record<string, unknown>;
+  };
+}
+
+const SEARCH_LIMIT = 12000;
+const FETCH_LIMIT = 12000;
+
+function fn(name: string, description: string, parameters: Record<string, unknown>): OpenAITool {
+  return { type: "function", function: { name, description, parameters } };
+}
+
+export function buildToolSchemas(webEnabled: boolean): OpenAITool[] {
+  const tools: OpenAITool[] = [
+    fn(
+      "run_script",
+      "Create a new object, or replace an existing object, by running a JavaScript script in the deterministic sandbox. " +
+        "The script body must `return s;` where `s = stack({ w, d, h })` is the object builder (coordinates are voxels; use the `DENSITY` global, voxels per metre, to lay out from metres: voxels = round(metres × DENSITY)). " +
+        "Use `name` for a new object or `objectId` to replace an existing object (all its instances use the new version in the draft). " +
+        "Choose density per object: 10 for building shells, 20 default for rooms/furniture (5 cm voxels), 40 for detailed hero rooms, 80–160 for tabletop props. Read the DSL reference in the system prompt.",
+      {
+        type: "object",
+        additionalProperties: false,
+        required: ["code"],
+        properties: {
+          code: { type: "string", description: "JavaScript function body ending with `return s;`" },
+          name: { type: "string", description: "New object id (short slug). Omit when replacing via objectId." },
+          objectId: { type: "string", description: "Existing object id to replace with a new version." },
+          seed: { type: "integer", description: "Deterministic seed (default 0, or the replaced object's seed)." },
+          density: {
+            type: "number",
+            description: "Voxels per metre for this object (default 20, or the replaced object's density).",
+          },
+        },
+      },
+    ),
+    fn(
+      "render_view",
+      "Render an image you can see: `of:\"draft\"` (default, the working world), `of:\"base\"` (accepted world) or `of:\"object\"` with `objectId` (one object alone, transparent background). " +
+        "Presets: iso, front, back, left, right, top; or explicit yaw/elevation degrees. For world renders, `target` is [x,y,z] in metres and `clip` is [z0,z1] metres (only show geometry below z1) — use clip to inspect rooms without ceilings. For object renders, target is local voxels and clip is [z0,z1] layer indices. " +
+        "Returns a PNG (default 480×360; max 640×640) plus metadata. Budget: 12 renders per turn.",
+      {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          of: { type: "string", enum: ["draft", "base", "object"] },
+          objectId: { type: "string" },
+          view: { type: "string", enum: ["iso", "front", "back", "left", "right", "top"] },
+          yaw: { type: "number" },
+          elevation: { type: "number" },
+          target: { type: "array", items: { type: "number" }, minItems: 3, maxItems: 3 },
+          clip: { type: "array", items: { type: "number" }, minItems: 2, maxItems: 2 },
+          size: { type: "array", items: { type: "integer" }, minItems: 2, maxItems: 2 },
+          selection: {
+            type: "string",
+            description: 'Optional selection id or label (e.g. "sel-1" or "area 1"). Frames the camera tightly on that selection for world renders.',
+          },
+        },
+      },
+    ),
+    fn(
+      "inspect_object",
+      "Read exact data about an object in the draft: voxel dims, density, physical metres, voxel/colour counts. " +
+        "Pass `layer` (and optional `region` [x0,y0,x1,y1]) to get an ASCII map of one horizontal layer. Read-only; use when renders are not enough.",
+      {
+        type: "object",
+        additionalProperties: false,
+        required: ["objectId"],
+        properties: {
+          objectId: { type: "string" },
+          layer: { type: "integer" },
+          region: { type: "array", items: { type: "integer" }, minItems: 4, maxItems: 4 },
+        },
+      },
+    ),
+    fn(
+      "annotate_parts",
+      "Record or update semantic parts for an object version so the user and you can select and refer to meaningful pieces (rooms, corridor, walls, doors, windows, furniture…). " +
+        "Geometry is exact inclusive local voxel boxes [x0,y0,z0,x1,y1,z1] in the object's current draft version; use one or more tight boxes per part (a room volume can be a box spanning the room). " +
+        "Parts are stored keyed by the object's voxel hash (so annotate the new version after replacing an object) and go stale when the voxels change. " +
+        "Upserts by id unless replace:true. Record parts even if the user did not ask explicitly — at least the main rooms/walls/doors/windows when working on buildings/interiors, and whatever the request refers to (e.g. after moving a door, update its part boxes).",
+      {
+        type: "object",
+        additionalProperties: false,
+        required: ["objectId", "parts"],
+        properties: {
+          objectId: { type: "string" },
+          replace: { type: "boolean", description: "Replace all existing agent parts of this object version instead of upserting." },
+          parts: {
+            type: "array",
+            minItems: 1,
+            items: {
+              type: "object",
+              required: ["id", "kind", "boxes"],
+              additionalProperties: false,
+              properties: {
+                id: { type: "string", description: "Stable part slug, e.g. door:bathroom or room:corridor" },
+                kind: { type: "string", description: "Lowercase kind: room, wall, door, window, furniture, …" },
+                label: { type: "string", description: "Human label shown to the user, e.g. 'Bathroom door'" },
+                parentId: { type: "string" },
+                boxes: {
+                  type: "array",
+                  minItems: 1,
+                  items: {
+                    type: "array",
+                    items: { type: "integer" },
+                    minItems: 6,
+                    maxItems: 6,
+                    description: "[x0,y0,z0,x1,y1,z1] inclusive local voxel coordinates",
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    ),
+    fn(
+      "list_parts",
+      "List semantic parts known for the draft object(s): ids, kinds, labels, parents, local voxel boxes and box volumes. Use it before selecting or moving a named piece.",
+      {
+        type: "object",
+        additionalProperties: false,
+        properties: { objectId: { type: "string" } },
+      },
+    ),
+    fn(
+      "inspect_selection",
+      "Inspect a selection group attached to this message (by id like \"sel-1\" or label like \"area 1\"): returns its exact world bounds, per-instance local voxel bounds and visible voxel counts against the accepted base world. " +
+        "Pass `layer` (and optional `instanceId` / `region` [x0,y0,x1,y1]) to print an ASCII map of the selected voxels on one layer of one instance (pin/area selections only).",
+      {
+        type: "object",
+        additionalProperties: false,
+        required: ["selection"],
+        properties: {
+          selection: { type: "string" },
+          instanceId: { type: "string" },
+          layer: { type: "integer" },
+          region: { type: "array", items: { type: "integer" }, minItems: 4, maxItems: 4 },
+        },
+      },
+    ),
+    fn(
+      "read_object_script",
+      "Read the current script source (plus dimensions, density, seed) of an object in the draft. Use it before making precise edits to an existing generated object: change the code minimally and resubmit it with run_script(objectId).",
+      {
+        type: "object",
+        additionalProperties: false,
+        required: ["objectId"],
+        properties: { objectId: { type: "string" } },
+      },
+    ),
+    fn(
+      "edit_scene",
+      "Apply placement operations to the draft atomically. Each op is one of: " +
+        "`{op:\"place\", objectId, at:[x,y,z] metres, yaw?:0|90|180|270, anchor?:\"ground-center\"|\"origin\" (default ground-center), id?}`; " +
+        "`{op:\"move\", instanceId, at:[x,y,z] metres, yaw?}`; `{op:\"remove\", instanceId}`. " +
+        "`at` is in metres; ground-center puts the rotated footprint's bottom centre at (x, y, z), so z is the floor height. All ops must succeed or none are applied.",
+      {
+        type: "object",
+        additionalProperties: false,
+        required: ["ops"],
+        properties: {
+          ops: {
+            type: "array",
+            minItems: 1,
+            items: {
+              type: "object",
+              required: ["op"],
+              properties: {
+                op: { type: "string", enum: ["place", "move", "remove"] },
+                objectId: { type: "string" },
+                instanceId: { type: "string" },
+                id: { type: "string" },
+                at: { type: "array", items: { type: "number" }, minItems: 3, maxItems: 3 },
+                yaw: { type: "integer", enum: [0, 90, 180, 270] },
+                anchor: { type: "string", enum: ["ground-center", "origin"] },
+              },
+            },
+          },
+        },
+      },
+    ),
+    fn(
+      "read_reference",
+      "View stored project reference images (user uploads and web references). With `id` returns that image; without it lists references. Use to study an attached reference image again.",
+      {
+        type: "object",
+        additionalProperties: false,
+        properties: { id: { type: "string" } },
+      },
+    ),
+    fn(
+      "add_reference",
+      "Download a direct image URL (PNG/JPEG/WebP/GIF, ≤5 MB) and add it to the project references, shown to the user in the chat and References panel. " +
+        "Returns the image to you too. Use after web_search/web_fetch when the user asks for visual references. Direct image URLs only. Budget: 6 per turn.",
+      {
+        type: "object",
+        additionalProperties: false,
+        required: ["url"],
+        properties: {
+          url: { type: "string" },
+          title: { type: "string" },
+          caption: { type: "string" },
+        },
+      },
+    ),
+  ];
+  if (webEnabled) {
+    tools.push(
+      fn(
+        "web_search",
+        "Search the web with DeepSeek Search for references, styles, dimensions or facts the user asks for. Keep private project/draft content out of queries. Returns titles, URLs, snippets/summaries.",
+        {
+          type: "object",
+          additionalProperties: false,
+          required: ["query"],
+          properties: {
+            query: { type: "string" },
+            count: { type: "integer", minimum: 1, maximum: 10 },
+          },
+        },
+      ),
+      fn(
+        "web_fetch",
+        "Fetch a web page as Markdown with DeepSeek Fetch. Use after web_search when the snippet is insufficient or to find direct image URLs for add_reference.",
+        {
+          type: "object",
+          additionalProperties: false,
+          required: ["url"],
+          properties: { url: { type: "string" } },
+        },
+      ),
+    );
+  }
+  tools.push(
+    fn(
+      "plan_tasks",
+      "Propose a step-by-step plan for USER VALIDATION — use ADAPTIVELY only for genuinely large or multi-part tasks; simple single-object edits, questions and small follow-ups should be done directly without planning. Calling plan_tasks does NOT execute anything: it validates and saves a pending plan (goal + 2–6 small ordered subtasks; hard cap 12) for the user to approve, reject, or request changes in the UI. " +
+        "After the user approves, the subtasks run one at a time as separate focused turns, each producing its own proposal that the user accepts or rejects before the next step runs. " +
+        "Use this for large or multi-part requests (many objects or furniture pieces, a whole room/building/terrain/scene, multiple references, anything that would need a huge reply or long script) before building anything; do not call it for single-object edits, small fixes, questions or reference lookups — handle those directly. " +
+        "Call plan_tasks alone, before any edits, then finish the turn with a short message describing the plan and asking the user to approve, reject or request changes — do not start building or submit a proposal in the same turn. " +
+        "Make each subtask self-contained and detailed (up to 6000 characters: exact dimensions, positions, colors, semantic parts), and group 2–3 related objects/elements per subtask rather than one per tiny object. " +
+        "If a step should see a specific reference image, mention its id (e.g. ref-0005) in that subtask's instruction — the harness attaches that image to the step's context when it runs.",
+      {
+        type: "object",
+        additionalProperties: false,
+        required: ["goal", "subtasks"],
+        properties: {
+          goal: { type: "string", maxLength: 2000, description: "One-line goal of the whole plan." },
+          subtasks: {
+            type: "array",
+            minItems: 1,
+            maxItems: 12,
+            items: {
+              type: "object",
+              additionalProperties: false,
+              required: ["title", "instruction"],
+              properties: {
+                id: { type: "string", description: "Optional short id (e.g. sofa or t1); auto-assigned when omitted." },
+                title: { type: "string", maxLength: 200, description: "Short human-readable task title." },
+                instruction: {
+                  type: "string",
+                  maxLength: 6000,
+                  description:
+                    "Self-contained instruction for the step (up to 6000 chars): what to build/place/annotate, exact sizes/positions/colors, which reference ids to attach, what to check.",
+                },
+                doneWhen: { type: "string", maxLength: 600, description: "Optional completion criterion." },
+              },
+            },
+          },
+        },
+      },
+    ),
+    fn(
+      "submit_proposal",
+      "Turn the current draft diff into a pending proposal for human review. Before/after previews are generated automatically. " +
+        "Each change (new/replaced object, placed/moved/removed instance) becomes a review card the user can accept or reject; nothing changes in the accepted world until accepted. " +
+        "Call at most once, then finish the turn with a short final message.",
+      {
+        type: "object",
+        additionalProperties: false,
+        required: ["summary"],
+        properties: {
+          summary: { type: "string", description: "One short paragraph explaining the proposal, assumptions and dimensions to the user." },
+        },
+      },
+    ),
+  );
+  return tools;
+}
+
+const OBJECT_EDIT_TOOL_NAMES = new Set([
+  "run_script",
+  "render_view",
+  "inspect_object",
+  "annotate_parts",
+  "list_parts",
+  "read_object_script",
+  "read_reference",
+  "add_reference",
+  "web_search",
+  "web_fetch",
+]);
+
+/** Tool subset for the sandboxed Object-edit tab: model edits only, plus propose_object_edit. */
+export function buildObjectEditToolSchemas(webEnabled: boolean): OpenAITool[] {
+  const tools = buildToolSchemas(webEnabled).filter((t) => OBJECT_EDIT_TOOL_NAMES.has(t.function.name));
+  tools.push(
+    fn(
+      "propose_object_edit",
+      "Record the outcome of this object-edit turn for the review panel: write a concise summary of the candidate change, and suggest a human name and id for saving the candidate as a NEW object (the user can still choose to update the current model for all its placements instead). " +
+        "The candidate version is whatever run_script(objectId) produced in this object-edit sandbox; call this once when the candidate is ready for the user to review.",
+      {
+        type: "object",
+        additionalProperties: false,
+        required: ["summary"],
+        properties: {
+          summary: { type: "string", maxLength: 2000, description: "One short paragraph describing what changed in the model and any assumptions." },
+          suggestedName: { type: "string", maxLength: 120, description: "Human-friendly name for saving as a new object, e.g. 'Low oak bed'." },
+          suggestedId: { type: "string", maxLength: 48, description: "Short slug id for saving as a new object, e.g. bed-low." },
+        },
+      },
+    ),
+  );
+  return tools;
+}
+
+export async function runWebSearch(
+  client: AgentClient,
+  args: Record<string, unknown>,
+  enabled: boolean,
+): Promise<ToolResult> {
+  if (!enabled) return { text: "Error: Web search is disabled for this session.", error: true };
+  if (!client.search) return { text: "Error: this backend has no web search.", error: true };
+  const query = args.query;
+  if (typeof query !== "string" || !query.trim() || query.length > 10000) {
+    return { text: "Error: web_search needs a non-empty `query` string.", error: true };
+  }
+  const count = args.count === undefined ? 5 : args.count;
+  if (typeof count !== "number" || !Number.isInteger(count) || count < 1 || count > 10) {
+    return { text: "Error: web_search `count` must be an integer between 1 and 10.", error: true };
+  }
+  let items: SearchItem[];
+  try {
+    items = await client.search(query.trim(), count);
+  } catch (e) {
+    return { text: `Error: web search failed: ${e instanceof Error ? e.message : String(e)}`, error: true };
+  }
+  const cleaned: Array<Record<string, unknown>> = [];
+  for (const item of items.slice(0, count)) {
+    if (typeof item !== "object" || item === null) continue;
+    const entry: Record<string, unknown> = {};
+    for (const key of ["title", "url", "snippet", "summary", "date", "site_name", "rerank_score", "authority"]) {
+      const v = item[key];
+      if (v !== undefined && v !== null && v !== "") entry[key] = v;
+    }
+    if (typeof entry.summary === "string") entry.summary = entry.summary.slice(0, 1500);
+    if (typeof entry.snippet === "string") entry.snippet = entry.snippet.slice(0, 500);
+    cleaned.push(entry);
+  }
+  const result: Record<string, unknown> = { query, results: cleaned };
+  while (cleaned.length > 0 && JSON.stringify(result).length > SEARCH_LIMIT) {
+    cleaned.pop();
+    result.truncated = true;
+  }
+  return { text: JSON.stringify(result) };
+}
+
+export async function runWebFetch(
+  client: AgentClient,
+  args: Record<string, unknown>,
+  enabled: boolean,
+): Promise<ToolResult> {
+  if (!enabled) return { text: "Error: Web fetch is disabled for this session.", error: true };
+  if (!client.fetchPage) return { text: "Error: this backend has no web fetch.", error: true };
+  const raw = args.url;
+  if (typeof raw !== "string" || raw.length > 8192) {
+    return { text: "Error: web_fetch needs an http/https `url`.", error: true };
+  }
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return { text: "Error: invalid URL.", error: true };
+  }
+  if ((url.protocol !== "http:" && url.protocol !== "https:") || !url.hostname || url.username || url.password) {
+    return { text: "Error: use an http/https URL without credentials.", error: true };
+  }
+  try {
+    const page = await client.fetchPage(url.toString());
+    const content = page.content.slice(0, FETCH_LIMIT);
+    const result: Record<string, unknown> = {
+      url: raw,
+      title: page.title,
+      content,
+      length: page.content.length,
+    };
+    if (page.content.length > FETCH_LIMIT) result.truncated = true;
+    return { text: JSON.stringify(result) };
+  } catch (e) {
+    return { text: `Error: web fetch failed: ${e instanceof Error ? e.message : String(e)}`, error: true };
+  }
+}

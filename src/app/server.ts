@@ -1,0 +1,1296 @@
+// M1 app server: serves the browser app, project state, chat, review actions,
+// uploads, preview/reference images and live viewport renders.
+
+import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { applyChangeToWorld, buildPreviewWorld, pendingLockMap, type ProposalChange, type ProposalRecord } from "../agent/changes.ts";
+import {
+  DeepSeekClient,
+  DEFAULT_DEEPSEEK_MODEL,
+  configuredDeepSeekModel,
+  modelSupportsVision,
+  webToolsEnabledFromEnv,
+  type AgentClient,
+} from "../agent/deepseek.ts";
+import { runAgentTurn, type ActivityEntry } from "../agent/harness.ts";
+import { isResolvedStepStatus, planView, type PlanRecord, type PlanStepState } from "../agent/plan.ts";
+import { MockDeepSeekClient } from "../agent/mock.ts";
+import {
+  acceptAllRemaining,
+  acceptChange,
+  acceptChanges,
+  rejectAllRemaining,
+  rejectChange,
+  rejectChanges,
+} from "../agent/review.ts";
+import { cameraMetresToWorld, resolveSelection, validateCameraMetres, type SelectionGroup } from "../agent/selection.ts";
+import type { CameraSpec, Vec3 } from "../core/camera.ts";
+import { instanceScale, rotatedDims, type ObjectVersion, type World } from "../core/model.ts";
+import { encodePng } from "../core/png.ts";
+import { pickRegion, renderWorld } from "../core/render.ts";
+import { partContainsVoxel, partVolume } from "../core/semantic.ts";
+import { ProjectStore, newId, objectMeta, sniffImageMime, type ReferenceMeta } from "../store/project.ts";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const INDEX_HTML_PATH = path.join(HERE, "index.html");
+
+export interface AppServerOptions {
+  projectDir: string;
+  port?: number;
+  host?: string;
+  /** Use the scripted mock agent instead of DeepSeek (keyless demo/tests). */
+  mock?: boolean;
+  /** Optional injected client factory (tests). */
+  makeClient?: () => AgentClient;
+}
+
+export interface AppServerHandle {
+  server: http.Server;
+  port: number;
+  url: string;
+  store: ProjectStore;
+  close(): Promise<void>;
+}
+
+class HttpError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function sendJson(res: http.ServerResponse, status: number, body: unknown): void {
+  const text = JSON.stringify(body);
+  res.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Content-Length": String(Buffer.byteLength(text)),
+    "Cache-Control": "no-store",
+  });
+  res.end(text);
+}
+
+function sendText(res: http.ServerResponse, status: number, text: string): void {
+  res.writeHead(status, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
+  res.end(text);
+}
+
+async function readBody(req: http.IncomingMessage, limit: number): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    req.on("data", (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > limit) {
+        reject(new HttpError(413, "Request body is too large."));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks)));
+    req.on("error", (err) => reject(err));
+  });
+}
+
+async function readJsonBody(req: http.IncomingMessage, limit = 512 * 1024): Promise<Record<string, unknown>> {
+  const buf = await readBody(req, limit);
+  if (buf.length === 0) return {};
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(buf.toString("utf8"));
+  } catch {
+    throw new HttpError(400, "Invalid JSON body.");
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    throw new HttpError(400, "JSON body must be an object.");
+  }
+  return parsed as Record<string, unknown>;
+}
+
+function floatParam(url: URL, key: string): number | undefined {
+  const raw = url.searchParams.get(key);
+  if (raw === null || raw === "") return undefined;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) throw new HttpError(400, `invalid ${key}`);
+  return n;
+}
+
+function intParam(url: URL, key: string, fallback: number): number {
+  const raw = url.searchParams.get(key);
+  if (raw === null || raw === "") return fallback;
+  const n = Number(raw);
+  if (!Number.isInteger(n)) throw new HttpError(400, `invalid ${key}`);
+  return n;
+}
+
+function tripleParam(url: URL, key: string): Vec3 | undefined {
+  const raw = url.searchParams.get(key);
+  if (raw === null || raw === "") return undefined;
+  const parts = raw.split(",").map((p) => Number(p.trim()));
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) throw new HttpError(400, `invalid ${key}`);
+  return [parts[0], parts[1], parts[2]];
+}
+
+function clipParam(url: URL, key: string): [number, number] | undefined {
+  const raw = url.searchParams.get(key);
+  if (raw === null || raw === "") return undefined;
+  const parts = raw.split(",").map((p) => Number(p.trim()));
+  if (parts.length !== 2 || parts.some((n) => !Number.isFinite(n))) throw new HttpError(400, `invalid ${key}`);
+  if (parts[0] >= parts[1]) throw new HttpError(400, "clip range is empty");
+  return [parts[0], parts[1]];
+}
+
+function contentTypeFor(file: string): string {
+  const ext = path.extname(file).toLowerCase();
+  if (ext === ".png") return "image/png";
+  if (ext === ".jpg" || ext === ".jpeg") return "image/jpeg";
+  if (ext === ".webp") return "image/webp";
+  if (ext === ".gif") return "image/gif";
+  return "application/octet-stream";
+}
+
+function headerDecoded(req: http.IncomingMessage, name: string): string | undefined {
+  const raw = req.headers[name];
+  if (typeof raw !== "string" || !raw) return undefined;
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
+export async function startAppServer(options: AppServerOptions): Promise<AppServerHandle> {
+  const host = options.host ?? "127.0.0.1";
+  const portWanted = options.port ?? 4400;
+  if (!Number.isInteger(portWanted) || portWanted < 0 || portWanted > 65535) {
+    throw new Error(`invalid port ${portWanted}`);
+  }
+  const projectDir = path.resolve(options.projectDir);
+  const store = ProjectStore.open(projectDir, { createIfMissing: true, name: path.basename(projectDir) });
+  const mock = options.mock === true;
+  const model = mock ? "mock-apartment" : configuredDeepSeekModel();
+  const visionCapable = mock ? true : modelSupportsVision(model);
+  const webEnabled = webToolsEnabledFromEnv();
+  const indexHtml = fs.readFileSync(INDEX_HTML_PATH, "utf8");
+  const makeClient = options.makeClient ?? ((): AgentClient => (mock ? new MockDeepSeekClient() : new DeepSeekClient()));
+
+  let activeRun: { id: string; startedAt: string; request: string; activity: ActivityEntry[]; planId?: string; subtaskId?: string; objectEditId?: string } | null = null;
+
+  function buildState(): Record<string, unknown> {
+    const info = store.info();
+    const world = store.loadCurrentWorld();
+    const mpu = world.metersPerUnit ?? 1;
+    const objects = Object.values(world.objects)
+      .sort((a, b) => a.id.localeCompare(b.id))
+      .map((o) => ({
+        id: o.id,
+        name: o.name,
+        w: o.w,
+        d: o.d,
+        h: o.h,
+        density: o.density,
+        metres: [o.w / o.density, o.d / o.density, o.h / o.density],
+        voxels: o.stats.voxels,
+        colors: o.stats.colors,
+        hash: o.hash,
+        seed: o.seed,
+        parts: (o.parts ?? []).map((p) => ({
+          id: p.id,
+          kind: p.kind,
+          label: p.label,
+          parentId: p.parentId,
+          source: p.source,
+        })),
+      }));
+    let maxHeightM = 0;
+    const instances = world.instances.map((inst) => {
+      const obj = world.objects[inst.objectId];
+      if (!obj) {
+        return {
+          id: inst.id,
+          objectId: inst.objectId,
+          yaw: inst.yaw,
+          centreMetres: [0, 0, 0],
+          footprintMetres: [0, 0],
+          heightMetres: 0,
+          missing: true,
+        };
+      }
+      const { rw, rd } = rotatedDims(obj, inst.yaw);
+      const scale = instanceScale(obj, world);
+      const cx = (inst.origin[0] + (rw * scale) / 2) * mpu;
+      const cy = (inst.origin[1] + (rd * scale) / 2) * mpu;
+      const cz = inst.origin[2] * mpu;
+      const heightM = obj.h * scale * mpu;
+      maxHeightM = Math.max(maxHeightM, cz + heightM);
+      return {
+        id: inst.id,
+        objectId: inst.objectId,
+        yaw: inst.yaw,
+        originMetres: [inst.origin[0] * mpu, inst.origin[1] * mpu, inst.origin[2] * mpu],
+        centreMetres: [cx, cy, cz],
+        footprintMetres: [rw * scale * mpu, rd * scale * mpu],
+        heightMetres: heightM,
+      };
+    });
+    const proposals = (store.listProposals() as unknown as ProposalRecord[])
+      .slice()
+      .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+    const references = store.listReferences().map((r) => ({ ...r, url: `/references/${r.filename}` }));
+    const chat = store.loadChat();
+    const proposalStatusById = new Map(proposals.map((p) => [p.id, p.status]));
+    const plans = store
+      .listPlans()
+      .slice()
+      .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
+      .map((plan) => planView(plan, proposalStatusById));
+    const objectEdits: Record<string, unknown> = {};
+    for (const rec of store.listObjectEdits()) objectEdits[rec.objectId] = rec;
+    return {
+      project: {
+        name: info.name,
+        metersPerUnit: mpu,
+        defaultDensity: info.defaultDensity,
+        currentRevision: info.currentRevision,
+        maxRevision: info.maxRevision,
+      },
+      revision: { current: info.currentRevision, max: info.maxRevision, revisions: store.listRevisions() },
+      world: { metersPerUnit: mpu, objects, instances, maxHeightM },
+      proposals,
+      plans,
+      objectEdits,
+      chat: chat.messages,
+      references,
+      activeRun,
+      mock,
+      model,
+      defaultModel: DEFAULT_DEEPSEEK_MODEL,
+      visionCapable,
+      webEnabled,
+    };
+  }
+
+  function renderForUI(url: URL): { png: Buffer; meta: Record<string, unknown> } {
+    const view = url.searchParams.get("view") ?? "accepted";
+    if (view !== "accepted" && view !== "proposal" && view !== "object") {
+      throw new HttpError(400, "view must be accepted, proposal or object");
+    }
+    const w = intParam(url, "w", 800);
+    const h = intParam(url, "h", 600);
+    if (w < 64 || w > 1024 || h < 64 || h > 1024) throw new HttpError(400, "size must be 64..1024 per side");
+    const accepted = store.loadCurrentWorld();
+    let world: World;
+    let proposalId: string | null = null;
+    let objectId: string | null = null;
+    let variant: string | null = null;
+    if (view === "proposal") {
+      proposalId = url.searchParams.get("proposalId") ?? "";
+      const raw = store.getProposal(proposalId);
+      if (!raw) throw new HttpError(404, "proposal not found");
+      const proposal = raw as unknown as ProposalRecord;
+      if (!Array.isArray(proposal.changes)) proposal.changes = [];
+      world = buildPreviewWorld(accepted, proposal, (meta) => store.loadObjectVersion(meta));
+    } else if (view === "object") {
+      objectId = url.searchParams.get("objectId") ?? "";
+      variant = url.searchParams.get("variant") ?? "accepted";
+      if (!objectId) throw new HttpError(400, "view=object needs objectId");
+      if (variant !== "accepted" && variant !== "candidate") throw new HttpError(400, "variant must be accepted or candidate");
+      let obj: ObjectVersion | undefined;
+      if (variant === "candidate") {
+        const rec = store.getObjectEdit(objectId);
+        if (!rec?.candidate) throw new HttpError(404, "no candidate for this object");
+        obj = store.loadObjectVersion(rec.candidate.object);
+      } else {
+        obj = accepted.objects[objectId];
+      }
+      if (!obj) throw new HttpError(404, "object not found");
+      const mpu = accepted.metersPerUnit ?? 1;
+      world = {
+        ...(accepted.metersPerUnit !== undefined ? { metersPerUnit: mpu } : {}),
+        palette: accepted.palette,
+        objects: { [objectId]: obj },
+        instances: [{ id: "__object_preview__", objectId, origin: [0, 0, 0], yaw: 0 }],
+      };
+    } else {
+      world = accepted;
+    }
+    if (view !== "object" && world.instances.length === 0) {
+      throw new HttpError(400, "No placed geometry yet — ask the agent to build and place something first.");
+    }
+    const mpu = world.metersPerUnit ?? 1;
+    const camera: CameraSpec = {};
+    const yaw = floatParam(url, "yaw");
+    const elevation = floatParam(url, "elevation");
+    const center = tripleParam(url, "center");
+    const scalePerM = floatParam(url, "scale");
+    const clipM = clipParam(url, "clip");
+    if (yaw !== undefined) camera.yaw = yaw;
+    if (elevation !== undefined) camera.elevation = elevation;
+    if (center) camera.target = [center[0] / mpu, center[1] / mpu, center[2] / mpu];
+    if (scalePerM !== undefined) {
+      if (scalePerM <= 0) throw new HttpError(400, "scale must be > 0");
+      camera.scale = scalePerM * mpu;
+    }
+    const clip: [number, number] | undefined = clipM ? [clipM[0] / mpu, clipM[1] / mpu] : undefined;
+    const t0 = performance.now();
+    let img;
+    try {
+      img = renderWorld(world, { camera, size: [w, h], clip, exactFit: true });
+    } catch (e) {
+      throw new HttpError(400, e instanceof Error ? e.message : String(e));
+    }
+    const ms = performance.now() - t0;
+    const png = encodePng(img);
+    const meta = {
+      view,
+      proposalId,
+      ...(objectId ? { objectId, variant } : {}),
+      width: img.width,
+      height: img.height,
+      yaw: img.meta.yaw,
+      elevation: img.meta.elevation,
+      scale: img.meta.scale / mpu,
+      center: img.meta.target.map((v) => v * mpu),
+      opaquePixels: img.meta.opaquePixels,
+      ms: Math.round(ms),
+    };
+    return { png, meta };
+  }
+
+  function previewWorldFor(proposalId: string): World {
+    const raw = store.getProposal(proposalId);
+    if (!raw) throw new HttpError(404, "proposal not found");
+    const proposal = raw as unknown as ProposalRecord;
+    if (!Array.isArray(proposal.changes)) proposal.changes = [];
+    const accepted = store.loadCurrentWorld();
+    return buildPreviewWorld(accepted, proposal, (meta) => store.loadObjectVersion(meta));
+  }
+
+  function proposalStatusMap(): Map<string, string> {
+    const map = new Map<string, string>();
+    for (const p of store.listProposals() as unknown as ProposalRecord[]) map.set(p.id, p.status);
+    return map;
+  }
+
+  function planViewFor(plan: PlanRecord): PlanRecord {
+    return planView(plan, proposalStatusMap());
+  }
+
+  function clipServer(text: string, max: number): string {
+    return text.length <= max ? text : text.slice(0, max) + "…";
+  }
+
+  function launchPlanStep(plan: PlanRecord, index: number): string {
+    const now = new Date().toISOString();
+    const prev = plan.steps[index] ?? { status: "pending" as const };
+    plan.steps[index] = {
+      ...prev,
+      status: "running",
+      startedAt: now,
+      finishedAt: undefined,
+      error: undefined,
+      proposalId: undefined,
+      summary: undefined,
+      runId: undefined,
+    };
+    plan.updatedAt = now;
+    store.savePlan(plan);
+    const runId = newId("run");
+    const client = makeClient();
+    activeRun = {
+      id: runId,
+      startedAt: now,
+      request: `Plan ${plan.id} step ${index + 1}: ${plan.subtasks[index].title}`.slice(0, 300),
+      activity: [],
+      planId: plan.id,
+      subtaskId: plan.subtasks[index].id,
+    };
+    const myActive = activeRun;
+    const finishStep = (patch: Partial<PlanStepState>): void => {
+      const fresh = store.getPlan(plan.id);
+      if (!fresh || !fresh.steps[index]) return;
+      const at = new Date().toISOString();
+      fresh.steps[index] = { ...fresh.steps[index], ...patch, runId, finishedAt: at };
+      fresh.updatedAt = at;
+      store.savePlan(fresh);
+    };
+    void runAgentTurn({
+      store,
+      runId,
+      userText: plan.request.text,
+      planStep: { planId: plan.id, index },
+      client,
+      webEnabled,
+      onActivity: (entry) => {
+        if (activeRun && activeRun.id === runId) activeRun.activity.push(entry);
+      },
+    })
+      .then((result) => {
+        const proposal = result.proposalId
+          ? (store.getProposal(result.proposalId) as unknown as ProposalRecord | null)
+          : null;
+        if (result.error) {
+          finishStep({
+            status: "failed",
+            error: clipServer(result.error, 500),
+            ...(result.proposalId ? { proposalId: result.proposalId } : {}),
+            ...(result.answer ? { summary: clipServer(result.answer, 500) } : {}),
+          });
+        } else if (result.proposalId) {
+          finishStep({
+            status: "awaiting_review",
+            proposalId: result.proposalId,
+            summary: clipServer(proposal?.summary ?? result.answer ?? "", 500),
+          });
+        } else {
+          finishStep({ status: "done", summary: clipServer(result.answer ?? "", 500) });
+        }
+      })
+      .catch((err: unknown) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        finishStep({ status: "failed", error: clipServer(msg, 500) });
+        store.appendChatMessage({
+          id: newId("m"),
+          role: "assistant",
+          text: `Agent error: ${msg}`,
+          createdAt: new Date().toISOString(),
+          runId,
+          planId: plan.id,
+          planSubtaskId: plan.subtasks[index].id,
+          planStepIndex: index,
+          error: msg,
+        });
+        store.saveRun({
+          id: runId,
+          createdAt: myActive.startedAt,
+          finishedAt: new Date().toISOString(),
+          model: client.model,
+          backend: client.backend,
+          request: { text: plan.request.text, referenceIds: [], planId: plan.id, subtaskId: plan.subtasks[index].id },
+          status: "error",
+          error: msg,
+          steps: 0,
+          toolCalls: [],
+          planId: plan.id,
+        });
+      })
+      .finally(() => {
+        if (activeRun && activeRun.id === runId) activeRun = null;
+      });
+    return runId;
+  }
+
+  function objectEditLockMessage(objectId: string): string | null {
+    const pending = pendingLockMap(store.listProposals() as unknown as ProposalRecord[]);
+    const world = store.loadCurrentWorld();
+    const instIds = new Set(world.instances.filter((i) => i.objectId === objectId).map((i) => i.id));
+    for (const [key, holder] of pending.entries()) {
+      if (key === `object:${objectId}`) {
+        return `Model "${objectId}" is locked by pending change ${holder.changeId} in proposal ${holder.proposalId}.`;
+      }
+      if (key.startsWith("instance:")) {
+        const iid = key.slice("instance:".length);
+        if (instIds.has(iid)) {
+          return `Placement "${iid}" is locked by pending change ${holder.changeId} in proposal ${holder.proposalId}; resolve it before updating the model.`;
+        }
+      }
+    }
+    return null;
+  }
+
+  function clearObjectEditCandidate(objectId: string): void {
+    const rec = store.getObjectEdit(objectId);
+    if (!rec) return;
+    rec.candidate = undefined;
+    rec.updatedAt = new Date().toISOString();
+    store.saveObjectEdit(rec);
+  }
+
+  function slugifyObjectId(raw: string, fallback: string): string {
+    let slug = String(raw || "")
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 40);
+    if (!slug || !/^[a-z0-9]/.test(slug)) slug = fallback;
+    if (!slug || !/^[a-z0-9]/.test(slug)) slug = "model-variant";
+    return slug;
+  }
+
+  function objectEditSaveUpdate(objectId: string): Record<string, unknown> {
+    const rec = store.getObjectEdit(objectId);
+    const cand = rec?.candidate;
+    if (!cand) throw new HttpError(400, "No candidate to save.");
+    const lockMsg = objectEditLockMessage(objectId);
+    if (lockMsg) throw new HttpError(409, lockMsg);
+    const world = store.loadCurrentWorld();
+    const current = world.objects[objectId];
+    if (!current) throw new HttpError(404, `model "${objectId}" no longer exists in the accepted world`);
+    if (cand.object.hash === current.hash) throw new HttpError(400, "Candidate matches the current model version; nothing to save.");
+    const candidateObj = store.loadObjectVersion(cand.object);
+    store.saveObjectBlob(candidateObj);
+    const change = {
+      id: "object-edit-update",
+      kind: "replace_object" as const,
+      summary: cand.summary || `Update model ${objectId}`,
+      lock: { type: "object" as const, id: objectId },
+      status: "pending" as const,
+      baseObject: objectMeta(current),
+      object: cand.object,
+      previews: {},
+    } as ProposalChange;
+    const res = applyChangeToWorld(world, change, (meta) => store.loadObjectVersion(meta));
+    if (!res.ok) throw new HttpError(400, res.reason);
+    const revision = store.addRevision(world, {
+      reason: `Update model ${objectId}: ${clipServer(cand.summary || "saved object edit", 200)}`,
+    });
+    clearObjectEditCandidate(objectId);
+    return { ok: true, objectId, revision };
+  }
+
+  function objectEditSaveNew(objectId: string, body: Record<string, unknown>): Record<string, unknown> {
+    const rec = store.getObjectEdit(objectId);
+    const cand = rec?.candidate;
+    if (!cand) throw new HttpError(400, "No candidate to save.");
+    const world = store.loadCurrentWorld();
+    const rawName = typeof body.name === "string" && body.name.trim()
+      ? body.name.trim()
+      : cand.suggestedName || `${objectId} variant`;
+    const name = rawName.slice(0, 80) || `${objectId} variant`;
+    const baseId = slugifyObjectId(
+      typeof body.id === "string" && body.id.trim() ? body.id.trim() : cand.suggestedId || (cand.suggestedName ? slugifyObjectId(cand.suggestedName, `${objectId}-variant`) : `${objectId}-variant`),
+      `${objectId}-variant`,
+    );
+    let newId = baseId;
+    let n = 2;
+    while (world.objects[newId]) {
+      const suffix = `-${n}`;
+      newId = baseId.slice(0, 48 - suffix.length) + suffix;
+      n += 1;
+    }
+    const candidateObj = store.loadObjectVersion(cand.object);
+    const newObj: ObjectVersion = { ...candidateObj, id: newId, name };
+    store.saveObjectBlob(newObj);
+    const change = {
+      id: "object-edit-new",
+      kind: "add_object" as const,
+      summary: `Save new object "${newId}" (${name})`,
+      lock: { type: "object" as const, id: newId },
+      status: "pending" as const,
+      object: objectMeta(newObj),
+      previews: {},
+    } as ProposalChange;
+    const res = applyChangeToWorld(world, change, (meta) => store.loadObjectVersion(meta));
+    if (!res.ok) throw new HttpError(400, res.reason);
+    const revision = store.addRevision(world, {
+      reason: `Save as new object "${newId}" (from ${objectId})`,
+    });
+    clearObjectEditCandidate(objectId);
+    return { ok: true, objectId: newId, name, revision, sourceObjectId: objectId };
+  }
+
+  async function handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    const url = new URL(req.url ?? "/", `http://${req.headers.host ?? host}`);
+    const method = req.method ?? "GET";
+
+    if (method === "GET" || method === "HEAD") {
+      if (url.pathname === "/" || url.pathname === "/index.html") {
+        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
+        res.end(indexHtml);
+        return;
+      }
+      if (url.pathname === "/favicon.ico") {
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+      if (url.pathname === "/api/state") {
+        sendJson(res, 200, buildState());
+        return;
+      }
+      if (url.pathname === "/api/render") {
+        const { png, meta } = renderForUI(url);
+        res.writeHead(200, {
+          "Content-Type": "image/png",
+          "Content-Length": String(png.length),
+          "Cache-Control": "no-store",
+          "X-Ash-Meta": JSON.stringify(meta),
+        });
+        res.end(png);
+        return;
+      }
+      const staticPrefixes = ["previews/", "renders/", "references/"];
+      const rel = decodeURIComponent(url.pathname.replace(/^\/+/, ""));
+      const prefix = staticPrefixes.find((p) => rel.startsWith(p));
+      if (prefix) {
+        const segments = rel.split("/");
+        const badSegment = segments.some((seg) => seg === "" || seg === "." || seg === "..");
+        const full = badSegment ? null : store.resolveProjectFile(rel);
+        const baseDir = path.resolve(store.root, prefix);
+        if (
+          !full ||
+          !(full === baseDir || full.startsWith(baseDir + path.sep)) ||
+          !fs.existsSync(full) ||
+          !fs.statSync(full).isFile()
+        ) {
+          sendText(res, 404, "not found");
+          return;
+        }
+        const bytes = fs.readFileSync(full);
+        res.writeHead(200, {
+          "Content-Type": contentTypeFor(full),
+          "Content-Length": String(bytes.length),
+          "Cache-Control": "no-store",
+        });
+        res.end(bytes);
+        return;
+      }
+      sendText(res, 404, "not found");
+      return;
+    }
+
+    if (method !== "POST") {
+      sendText(res, 405, "method not allowed");
+      return;
+    }
+
+    if (url.pathname === "/api/upload") {
+      const bytes = await readBody(req, 8 * 1024 * 1024);
+      if (bytes.length === 0) throw new HttpError(400, "empty upload");
+      const mime = sniffImageMime(bytes);
+      if (!mime) throw new HttpError(400, "only PNG, JPEG, WebP or GIF images are supported");
+      const rawName = headerDecoded(req, "x-filename") ?? "upload";
+      const caption = headerDecoded(req, "x-caption");
+      const meta = store.addReference({
+        bytes,
+        mime,
+        kind: "upload",
+        filename: path.basename(rawName).slice(0, 120),
+        ...(caption ? { caption: caption.slice(0, 500) } : {}),
+      });
+      const info: ReferenceMeta & { url: string } = { ...meta, url: `/references/${meta.filename}` };
+      sendJson(res, 200, { ok: true, reference: info });
+      return;
+    }
+
+    if (url.pathname === "/api/select") {
+      const body = await readJsonBody(req);
+      const proposalId = typeof body.proposalId === "string" && body.proposalId.trim() ? body.proposalId.trim() : undefined;
+      const world = proposalId ? previewWorldFor(proposalId) : store.loadCurrentWorld();
+      const index = typeof body.index === "number" && Number.isInteger(body.index) && body.index >= 1 ? body.index : 1;
+      const seed = body.seed !== undefined ? body.seed : body;
+      try {
+        const selection = {
+          ...resolveSelection(world, seed, index, store.info().currentRevision),
+          ...(proposalId ? { view: "proposal" as const, proposalId } : {}),
+        };
+        sendJson(res, 200, { ok: true, selection });
+      } catch (e) {
+        throw new HttpError(400, e instanceof Error ? e.message : String(e));
+      }
+      return;
+    }
+
+    if (url.pathname === "/api/pick") {
+      const body = await readJsonBody(req);
+      const camera = validateCameraMetres(body.camera);
+      if (!Array.isArray(body.pixel) || body.pixel.length !== 2) throw new HttpError(400, "pixel must be [x, y]");
+      const px = Math.round(Number(body.pixel[0]));
+      const py = Math.round(Number(body.pixel[1]));
+      if (!Number.isFinite(px) || !Number.isFinite(py)) throw new HttpError(400, "pixel must be numbers");
+      if (px < 0 || py < 0 || px >= camera.width || py >= camera.height) throw new HttpError(400, "pixel is outside the image");
+      const proposalId = typeof body.proposalId === "string" && body.proposalId.trim() ? body.proposalId.trim() : undefined;
+      const world = proposalId ? previewWorldFor(proposalId) : store.loadCurrentWorld();
+      if (world.instances.length === 0) {
+        sendJson(res, 200, { ok: true, hit: null });
+        return;
+      }
+      const mpu = world.metersPerUnit ?? 1;
+      try {
+        const picks = pickRegion(world, cameraMetresToWorld(camera, mpu), [px, py, px, py], { step: 1 });
+        if (picks.length === 0) {
+          sendJson(res, 200, { ok: true, hit: null });
+          return;
+        }
+        const pick = picks[0];
+        const hitObj = world.objects[pick.objectId];
+        let part: Record<string, unknown> | null = null;
+        if (hitObj && hitObj.parts && hitObj.parts.length > 0) {
+          let best: { part: (typeof hitObj.parts)[number]; volume: number } | null = null;
+          for (const p of hitObj.parts) {
+            if (!partContainsVoxel(p, pick.local)) continue;
+            const volume = partVolume(p);
+            if (!best || volume < best.volume) best = { part: p, volume };
+          }
+          if (best) {
+            part = {
+              objectId: pick.objectId,
+              instanceId: pick.instanceId,
+              objectHash: hitObj.hash,
+              partId: best.part.id,
+              kind: best.part.kind,
+              ...(best.part.label ? { label: best.part.label } : {}),
+            };
+          }
+        }
+        sendJson(res, 200, {
+          ok: true,
+          hit: {
+            instanceId: pick.instanceId,
+            objectId: pick.objectId,
+            localVoxel: pick.local,
+            worldMetres: [pick.world[0] * mpu, pick.world[1] * mpu, pick.world[2] * mpu],
+            ...(part ? { part } : {}),
+          },
+        });
+      } catch (e) {
+        throw new HttpError(400, e instanceof Error ? e.message : String(e));
+      }
+      return;
+    }
+
+    if (url.pathname === "/api/chat") {
+      if (activeRun) throw new HttpError(409, "The agent is already working on a request. Wait for it to finish.");
+      const body = await readJsonBody(req);
+      const text = typeof body.text === "string" ? body.text.trim() : "";
+      if (!text) throw new HttpError(400, "Write a request first.");
+      if (text.length > 12000) throw new HttpError(400, "Request is too long.");
+      const refIds: string[] = [];
+      if (body.referenceIds !== undefined) {
+        if (!Array.isArray(body.referenceIds) || !body.referenceIds.every((r) => typeof r === "string")) {
+          throw new HttpError(400, "referenceIds must be an array of strings");
+        }
+        for (const id of body.referenceIds as string[]) {
+          if (store.getReference(id)) refIds.push(id);
+        }
+      }
+      let selection: { instanceId?: string; objectId?: string } | undefined;
+      if (typeof body.selection === "object" && body.selection !== null) {
+        const sel = body.selection as Record<string, unknown>;
+        const next: { instanceId?: string; objectId?: string } = {};
+        if (typeof sel.instanceId === "string" && sel.instanceId) next.instanceId = sel.instanceId;
+        if (typeof sel.objectId === "string" && sel.objectId) next.objectId = sel.objectId;
+        if (next.instanceId || next.objectId) selection = next;
+      }
+      let modelRefs: string[] = [];
+      if (body.modelRefs !== undefined) {
+        if (!Array.isArray(body.modelRefs) || body.modelRefs.length > 8) {
+          throw new HttpError(400, "modelRefs must be an array of at most 8 object ids");
+        }
+        const world = store.loadCurrentWorld();
+        for (const rawId of body.modelRefs) {
+          if (typeof rawId !== "string" || !rawId.trim()) throw new HttpError(400, "modelRefs must be object id strings");
+          const id = rawId.trim();
+          if (!world.objects[id]) throw new HttpError(400, `modelRef "${id}" does not exist in the accepted world`);
+          if (!modelRefs.includes(id)) modelRefs.push(id);
+        }
+      }
+      let selectionGroups: SelectionGroup[] = [];
+      if (body.selections !== undefined) {
+        if (!Array.isArray(body.selections) || body.selections.length > 8) {
+          throw new HttpError(400, "selections must be an array of at most 8 selection groups");
+        }
+        if (body.selections.length > 0) {
+          const world = store.loadCurrentWorld();
+          const rev = store.info().currentRevision;
+          for (let i = 0; i < body.selections.length; i++) {
+            try {
+              selectionGroups.push(resolveSelection(world, body.selections[i], i + 1, rev));
+            } catch (e) {
+              throw new HttpError(400, `selection ${i + 1}: ${e instanceof Error ? e.message : String(e)}`);
+            }
+          }
+        }
+      }
+      const runId = newId("run");
+      const client = makeClient();
+      activeRun = { id: runId, startedAt: new Date().toISOString(), request: text.slice(0, 300), activity: [] };
+      const myActive = activeRun;
+      void runAgentTurn({
+        store,
+        runId,
+        userText: text,
+        referenceIds: refIds,
+        ...(selection ? { selection } : {}),
+        ...(selectionGroups.length ? { selections: selectionGroups } : {}),
+        ...(modelRefs.length ? { modelRefs } : {}),
+        client,
+        webEnabled,
+        onActivity: (entry) => {
+          if (activeRun && activeRun.id === runId) activeRun.activity.push(entry);
+        },
+      })
+        .catch((err: unknown) => {
+          const msg = err instanceof Error ? err.message : String(err);
+          store.appendChatMessage({
+            id: newId("m"),
+            role: "assistant",
+            text: `Agent error: ${msg}`,
+            createdAt: new Date().toISOString(),
+            runId,
+            error: msg,
+          });
+          store.saveRun({
+            id: runId,
+            createdAt: myActive.startedAt,
+            finishedAt: new Date().toISOString(),
+            model: client.model,
+            backend: client.backend,
+            request: {
+              text,
+              referenceIds: refIds,
+              ...(selection ? { selection } : {}),
+              ...(selectionGroups.length ? { selections: selectionGroups } : {}),
+              ...(modelRefs.length ? { modelRefs } : {}),
+            },
+            status: "error",
+            error: msg,
+            steps: 0,
+            toolCalls: [],
+          });
+        })
+        .finally(() => {
+          if (activeRun && activeRun.id === runId) activeRun = null;
+        });
+      sendJson(res, 200, { ok: true, runId });
+      return;
+    }
+
+    if (url.pathname === "/api/undo" || url.pathname === "/api/redo") {
+      if (activeRun) throw new HttpError(409, "Wait for the agent to finish before changing revisions.");
+      if (url.pathname === "/api/undo") store.undo();
+      else store.redo();
+      sendJson(res, 200, { ok: true, revision: store.info() });
+      return;
+    }
+
+    const objectEditRoute = /^\/api\/object-edits\/([A-Za-z0-9_-]+)\/(chat|save-update|save-new|discard)$/.exec(url.pathname);
+    if (objectEditRoute) {
+      if (activeRun) throw new HttpError(409, "The agent is already working on a request. Wait for it to finish.");
+      const [, objectId, action] = objectEditRoute;
+      const body = await readJsonBody(req);
+      if (action === "chat") {
+        const world = store.loadCurrentWorld();
+        if (!world.objects[objectId]) throw new HttpError(404, "model not found in the accepted world");
+        const text = typeof body.text === "string" ? body.text.trim() : "";
+        if (!text) throw new HttpError(400, "Write a request first.");
+        if (text.length > 8000) throw new HttpError(400, "Request is too long.");
+        const refIds: string[] = [];
+        if (body.referenceIds !== undefined) {
+          if (!Array.isArray(body.referenceIds) || !body.referenceIds.every((r) => typeof r === "string")) {
+            throw new HttpError(400, "referenceIds must be an array of strings");
+          }
+          for (const id of body.referenceIds as string[]) if (store.getReference(id)) refIds.push(id);
+        }
+        const runId = newId("run");
+        const client = makeClient();
+        activeRun = {
+          id: runId,
+          startedAt: new Date().toISOString(),
+          request: `Edit model ${objectId}: ${text.slice(0, 220)}`,
+          activity: [],
+          objectEditId: objectId,
+        };
+        const myActive = activeRun;
+        void runAgentTurn({
+          store,
+          runId,
+          userText: text,
+          referenceIds: refIds,
+          objectEdit: { objectId },
+          client,
+          webEnabled,
+          onActivity: (entry) => {
+            if (activeRun && activeRun.id === runId) activeRun.activity.push(entry);
+          },
+        })
+          .catch((err: unknown) => {
+            const msg = err instanceof Error ? err.message : String(err);
+            const at = new Date().toISOString();
+            const rec = store.getObjectEdit(objectId) ?? { objectId, createdAt: at, updatedAt: at, messages: [] };
+            if (!Array.isArray(rec.messages)) rec.messages = [];
+            rec.messages.push({ id: newId("m"), role: "assistant", text: `Agent error: ${msg}`, createdAt: at, runId, error: msg });
+            rec.updatedAt = at;
+            store.saveObjectEdit(rec);
+            store.saveRun({
+              id: runId,
+              createdAt: myActive.startedAt,
+              finishedAt: at,
+              model: client.model,
+              backend: client.backend,
+              request: { text, referenceIds: refIds, objectEditId: objectId },
+              status: "error",
+              error: msg,
+              steps: 0,
+              toolCalls: [],
+            });
+          })
+          .finally(() => {
+            if (activeRun && activeRun.id === runId) activeRun = null;
+          });
+        sendJson(res, 200, { ok: true, runId });
+        return;
+      }
+      if (action === "save-update") {
+        sendJson(res, 200, objectEditSaveUpdate(objectId));
+        return;
+      }
+      if (action === "save-new") {
+        sendJson(res, 200, objectEditSaveNew(objectId, body));
+        return;
+      }
+      if (action === "discard") {
+        clearObjectEditCandidate(objectId);
+        sendJson(res, 200, { ok: true, objectId });
+        return;
+      }
+    }
+
+    const planRoute = /^\/api\/plans\/([A-Za-z0-9_-]+)\/(approve|reject|run-step|skip-step|cancel|comment)$/.exec(url.pathname);
+    if (planRoute) {
+      if (activeRun) throw new HttpError(409, "The agent is already working on a request. Wait for it to finish.");
+      const [, planId, action] = planRoute;
+      const raw = store.getPlan(planId);
+      if (!raw) throw new HttpError(404, "plan not found");
+      const body = await readJsonBody(req);
+      if (action === "approve") {
+        if (raw.status !== "pending_approval") throw new HttpError(400, "plan is not awaiting approval");
+        raw.status = "approved";
+        raw.updatedAt = new Date().toISOString();
+        const runId = launchPlanStep(raw, 0);
+        sendJson(res, 200, { ok: true, planId, runId, index: 0 });
+        return;
+      }
+      if (action === "reject") {
+        if (raw.status !== "pending_approval") throw new HttpError(400, "plan is not awaiting approval");
+        raw.status = "rejected";
+        raw.updatedAt = new Date().toISOString();
+        store.savePlan(raw);
+        sendJson(res, 200, { ok: true, planId });
+        return;
+      }
+      if (action === "cancel") {
+        if (raw.status !== "pending_approval" && raw.status !== "approved") {
+          throw new HttpError(400, "plan cannot be cancelled in its current state");
+        }
+        const now = new Date().toISOString();
+        for (const step of raw.steps) {
+          if (step.status === "pending" || step.status === "failed") {
+            step.status = "skipped";
+            step.summary = "Plan cancelled";
+            step.finishedAt = now;
+          }
+        }
+        raw.status = "cancelled";
+        raw.updatedAt = now;
+        store.savePlan(raw);
+        sendJson(res, 200, { ok: true, planId });
+        return;
+      }
+      if (action === "run-step") {
+        if (raw.status === "pending_approval") throw new HttpError(400, "approve the plan before running steps");
+        if (raw.status !== "approved") throw new HttpError(400, `plan is ${planViewFor(raw).status}`);
+        const eff = planViewFor(raw);
+        let target: number | undefined;
+        if (body.index !== undefined) {
+          if (typeof body.index !== "number" || !Number.isInteger(body.index) || body.index < 0 || body.index >= raw.subtasks.length) {
+            throw new HttpError(400, "invalid step index");
+          }
+          target = body.index;
+        }
+        if (target === undefined) {
+          for (let i = 0; i < eff.steps.length; i++) {
+            const st = eff.steps[i].status;
+            if (st === "pending" || st === "failed") {
+              target = i;
+              break;
+            }
+            if (st !== "running" && !isResolvedStepStatus(st)) {
+              throw new HttpError(
+                409,
+                st === "awaiting_review"
+                  ? `Review and accept or reject the proposal for step ${i + 1} before running the next step.`
+                  : `Step ${i + 1} is not ready (${st}).`,
+              );
+            }
+            if (st === "running") throw new HttpError(409, `Step ${i + 1} is already running.`);
+          }
+          if (target === undefined) throw new HttpError(400, "All plan steps are complete.");
+        } else {
+          for (let i = 0; i < target; i++) {
+            const prev = eff.steps[i].status;
+            if (!isResolvedStepStatus(prev)) {
+              throw new HttpError(
+                409,
+                prev === "awaiting_review"
+                  ? `Review and accept or reject the proposal for step ${i + 1} before running step ${target + 1}.`
+                  : prev === "failed"
+                    ? `Retry or skip step ${i + 1} before running step ${target + 1}.`
+                    : `Step ${i + 1} is not resolved yet (${prev}).`,
+              );
+            }
+          }
+          const st = eff.steps[target].status;
+          if (st === "running") throw new HttpError(409, `Step ${target + 1} is already running.`);
+          if (st === "awaiting_review") throw new HttpError(400, `Review the pending proposal for step ${target + 1} first.`);
+          if (isResolvedStepStatus(st)) throw new HttpError(400, `Step ${target + 1} is already complete (${st}).`);
+          if (st !== "pending" && st !== "failed") throw new HttpError(400, `Step ${target + 1} cannot run (${st}).`);
+        }
+        const runId = launchPlanStep(raw, target);
+        sendJson(res, 200, { ok: true, planId, runId, index: target });
+        return;
+      }
+      if (action === "skip-step") {
+        if (raw.status !== "approved") throw new HttpError(400, "plan is not approved");
+        const eff = planViewFor(raw);
+        let target: number | undefined;
+        if (body.index !== undefined) {
+          if (typeof body.index !== "number" || !Number.isInteger(body.index) || body.index < 0 || body.index >= raw.subtasks.length) {
+            throw new HttpError(400, "invalid step index");
+          }
+          target = body.index;
+        } else {
+          for (let i = 0; i < eff.steps.length; i++) {
+            const st = eff.steps[i].status;
+            if (st === "pending" || st === "failed") {
+              target = i;
+              break;
+            }
+            if (!isResolvedStepStatus(st)) {
+              throw new HttpError(409, st === "awaiting_review" ? `Review the proposal for step ${i + 1} before skipping later steps.` : `Step ${i + 1} is ${st}.`);
+            }
+          }
+          if (target === undefined) throw new HttpError(400, "No pending step to skip.");
+        }
+        for (let i = 0; i < target; i++) {
+          if (!isResolvedStepStatus(eff.steps[i].status)) throw new HttpError(409, `Finish step ${i + 1} first.`);
+        }
+        const st = eff.steps[target].status;
+        if (st !== "pending" && st !== "failed") throw new HttpError(400, `Step ${target + 1} cannot be skipped (${st}).`);
+        const now = new Date().toISOString();
+        raw.steps[target] = { ...raw.steps[target], status: "skipped", summary: "Skipped by user", finishedAt: now };
+        raw.updatedAt = now;
+        store.savePlan(raw);
+        sendJson(res, 200, { ok: true, planId, index: target });
+        return;
+      }
+      if (action === "comment") {
+        if (raw.status !== "pending_approval") throw new HttpError(400, "only plans awaiting approval can be revised");
+        const text = typeof body.text === "string" ? body.text.trim() : "";
+        if (!text) throw new HttpError(400, "Write a comment first.");
+        if (text.length > 4000) throw new HttpError(400, "Comment is too long (max 4000 characters).");
+        const runId = newId("run");
+        const client = makeClient();
+        activeRun = { id: runId, startedAt: new Date().toISOString(), request: `Revise plan ${planId}: ${text.slice(0, 240)}`, activity: [] };
+        const myActive = activeRun;
+        void runAgentTurn({
+          store,
+          runId,
+          userText: text,
+          referenceIds: [],
+          revisingPlanId: planId,
+          client,
+          webEnabled,
+          onActivity: (entry) => {
+            if (activeRun && activeRun.id === runId) activeRun.activity.push(entry);
+          },
+        })
+          .catch((err: unknown) => {
+            const msg = err instanceof Error ? err.message : String(err);
+            store.appendChatMessage({
+              id: newId("m"),
+              role: "assistant",
+              text: `Agent error: ${msg}`,
+              createdAt: new Date().toISOString(),
+              runId,
+              error: msg,
+            });
+            store.saveRun({
+              id: runId,
+              createdAt: myActive.startedAt,
+              finishedAt: new Date().toISOString(),
+              model: client.model,
+              backend: client.backend,
+              request: { text, referenceIds: [], revisesPlanId: planId },
+              status: "error",
+              error: msg,
+              steps: 0,
+              toolCalls: [],
+            });
+          })
+          .finally(() => {
+            if (activeRun && activeRun.id === runId) activeRun = null;
+          });
+        sendJson(res, 200, { ok: true, runId });
+        return;
+      }
+    }
+
+    const comment = /^\/api\/proposals\/([A-Za-z0-9_-]+)\/comment$/.exec(url.pathname);
+    if (comment) {
+      if (activeRun) throw new HttpError(409, "The agent is already working on a request. Wait for it to finish.");
+      const proposalId = comment[1];
+      const raw = store.getProposal(proposalId);
+      if (!raw) throw new HttpError(404, "proposal not found");
+      const proposal = raw as unknown as ProposalRecord;
+      if (proposal.status !== "pending") throw new HttpError(400, "only pending proposals can be revised");
+      const body = await readJsonBody(req);
+      const text = typeof body.text === "string" ? body.text.trim() : "";
+      if (!text) throw new HttpError(400, "Write a comment first.");
+      if (text.length > 4000) throw new HttpError(400, "Comment is too long (max 4000 characters).");
+      const commentSelections: SelectionGroup[] = [];
+      if (body.selections !== undefined) {
+        if (!Array.isArray(body.selections) || body.selections.length > 8) {
+          throw new HttpError(400, "selections must be an array of at most 8 selection groups");
+        }
+        if (body.selections.length > 0) {
+          const previewWorld = previewWorldFor(proposalId);
+          const rev = store.info().currentRevision;
+          for (let i = 0; i < body.selections.length; i++) {
+            try {
+              const group = resolveSelection(previewWorld, body.selections[i], i + 1, rev);
+              commentSelections.push({ ...group, view: "proposal", proposalId });
+            } catch (e) {
+              throw new HttpError(400, `selection ${i + 1}: ${e instanceof Error ? e.message : String(e)}`);
+            }
+          }
+        }
+      }
+      const runId = newId("run");
+      const client = makeClient();
+      activeRun = { id: runId, startedAt: new Date().toISOString(), request: `Revise ${proposalId}: ${text.slice(0, 240)}`, activity: [] };
+      const myActive = activeRun;
+      void runAgentTurn({
+        store,
+        runId,
+        userText: text,
+        referenceIds: [],
+        revisingProposalId: proposalId,
+        ...(commentSelections.length ? { selections: commentSelections } : {}),
+        client,
+        webEnabled,
+        onActivity: (entry) => {
+          if (activeRun && activeRun.id === runId) activeRun.activity.push(entry);
+        },
+      })
+        .catch((err: unknown) => {
+          const msg = err instanceof Error ? err.message : String(err);
+          store.appendChatMessage({
+            id: newId("m"),
+            role: "assistant",
+            text: `Agent error: ${msg}`,
+            createdAt: new Date().toISOString(),
+            runId,
+            error: msg,
+          });
+          store.saveRun({
+            id: runId,
+            createdAt: myActive.startedAt,
+            finishedAt: new Date().toISOString(),
+            model: client.model,
+            backend: client.backend,
+            request: {
+              text,
+              referenceIds: [],
+              revisesProposalId: proposalId,
+              ...(commentSelections.length ? { selections: commentSelections } : {}),
+            },
+            status: "error",
+            error: msg,
+            steps: 0,
+            toolCalls: [],
+          });
+        })
+        .finally(() => {
+          if (activeRun && activeRun.id === runId) activeRun = null;
+        });
+      sendJson(res, 200, { ok: true, runId });
+      return;
+    }
+
+    const single = /^\/api\/proposals\/([A-Za-z0-9_-]+)\/changes\/([A-Za-z0-9_-]+)\/(accept|reject)$/.exec(url.pathname);
+    if (single) {
+      if (activeRun) throw new HttpError(409, "Wait for the agent to finish before reviewing changes.");
+      const body = await readJsonBody(req);
+      const note = typeof body.note === "string" && body.note.trim() ? body.note.trim().slice(0, 500) : undefined;
+      const [, proposalId, changeId, action] = single;
+      const result = action === "accept"
+        ? acceptChange(store, proposalId, changeId, note ? { note } : {})
+        : rejectChange(store, proposalId, changeId, note ? { note } : {});
+      sendJson(res, 200, result);
+      return;
+    }
+    const multi = /^\/api\/proposals\/([A-Za-z0-9_-]+)\/(accept-changes|reject-changes)$/.exec(url.pathname);
+    if (multi) {
+      if (activeRun) throw new HttpError(409, "Wait for the agent to finish before reviewing changes.");
+      const body = await readJsonBody(req);
+      const ids = body.changeIds;
+      if (!Array.isArray(ids) || ids.length === 0 || !ids.every((id) => typeof id === "string")) {
+        throw new HttpError(400, "changeIds must be a non-empty array of change ids");
+      }
+      const note = typeof body.note === "string" && body.note.trim() ? body.note.trim().slice(0, 500) : undefined;
+      const [, proposalId, action] = multi;
+      const result =
+        action === "accept-changes"
+          ? acceptChanges(store, proposalId, ids as string[], note ? { note } : {})
+          : rejectChanges(store, proposalId, ids as string[], note ? { note } : {});
+      sendJson(res, 200, result);
+      return;
+    }
+    const batch = /^\/api\/proposals\/([A-Za-z0-9_-]+)\/(accept-all|reject-all)$/.exec(url.pathname);
+    if (batch) {
+      if (activeRun) throw new HttpError(409, "Wait for the agent to finish before reviewing changes.");
+      const [, proposalId, action] = batch;
+      const result = action === "accept-all" ? acceptAllRemaining(store, proposalId) : rejectAllRemaining(store, proposalId);
+      sendJson(res, 200, result);
+      return;
+    }
+
+    sendText(res, 404, "not found");
+  }
+
+  const server = http.createServer((req, res) => {
+    handle(req, res).catch((err: unknown) => {
+      const status = err instanceof HttpError ? err.status : 500;
+      const message = err instanceof Error ? err.message : String(err);
+      if (!res.headersSent) {
+        sendText(res, status, message);
+      } else {
+        res.end();
+      }
+    });
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    const onError = (err: Error): void => {
+      server.off("listening", onListening);
+      reject(err);
+    };
+    const onListening = (): void => {
+      server.off("error", onError);
+      resolve();
+    };
+    server.once("error", onError);
+    server.once("listening", onListening);
+    server.listen(portWanted, host);
+  });
+
+  const address = server.address();
+  const port = typeof address === "object" && address !== null ? address.port : portWanted;
+  const urlHost = host.includes(":") ? `[${host}]` : host;
+  return {
+    server,
+    port,
+    url: `http://${urlHost}:${port}`,
+    store,
+    close(): Promise<void> {
+      return new Promise((resolve) => {
+        server.closeAllConnections?.();
+        server.close(() => resolve());
+      });
+    },
+  };
+}

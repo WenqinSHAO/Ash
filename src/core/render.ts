@@ -150,6 +150,9 @@ function intersectAABB(
 interface VoxelHit {
   color: number;
   t: number;
+  cx: number;
+  cy: number;
+  cz: number;
 }
 
 /** DDA through the local voxel grid; returns the first opaque voxel hit. */
@@ -215,7 +218,7 @@ function firstOpaque(
     const wz = zOrigin + zScale * cz;
     if (clip === undefined || (wz >= clip[0] && wz < clip[1])) {
       const c = voxels[cx + w * (cy + d * cz)];
-      if (c !== 0) return { color: c, t };
+      if (c !== 0) return { color: c, t, cx, cy, cz };
     }
     if (tMaxX <= tMaxY && tMaxX <= tMaxZ) {
       if (stepX === 0) return null;
@@ -411,4 +414,199 @@ export function renderWorld(world: World, options: RenderOptions = {}): RenderRe
     };
   });
   return renderItems(items, options);
+}
+
+// --- picking -----------------------------------------------------------------
+
+export interface PickCamera {
+  yaw: number;
+  elevation: number;
+  /** Look-at point in world units. */
+  target: Vec3;
+  /** Output pixels per world unit. */
+  scale: number;
+  width: number;
+  height: number;
+}
+
+export interface VoxelPick {
+  instanceId: string;
+  objectId: string;
+  /** Local voxel coordinates of the hit cell. */
+  local: [number, number, number];
+  /** Centre of the hit voxel cell in world units. */
+  world: [number, number, number];
+  color: number;
+}
+
+export interface PickOptions {
+  /** World z range [z0, z1) in world units; voxels outside are ignored. */
+  zRange?: [number, number];
+  /** Pixel sampling step; default 1, automatically coarsened for big areas. */
+  step?: number;
+  /** Cap on sampled pixels for area picks (default 25000). */
+  maxSamples?: number;
+}
+
+/**
+ * Cast the same orthographic rays the renderer uses and return the unique
+ * visible voxels for every sampled pixel in `pixelRect` (inclusive pixel
+ * coordinates; defaults to the whole image).
+ */
+export function pickRegion(
+  world: World,
+  camera: PickCamera,
+  pixelRect?: [number, number, number, number],
+  options: PickOptions = {},
+): VoxelPick[] {
+  if (world.instances.length === 0) return [];
+  const { yaw, elevation, target, scale, width: W, height: H } = camera;
+  if (!Number.isFinite(yaw) || !Number.isFinite(elevation)) throw new Error("invalid pick camera angles");
+  if (!Number.isFinite(scale) || scale <= 0) throw new Error("pick camera scale must be > 0");
+  if (!Number.isInteger(W) || !Number.isInteger(H) || W < 1 || H < 1 || W > 8192 || H > 8192) {
+    throw new Error("pick camera size must be positive integers within 8192");
+  }
+  if (!Array.isArray(target) || target.length !== 3 || !target.every((n) => Number.isFinite(n))) {
+    throw new Error("pick camera target must be [x, y, z] numbers");
+  }
+
+  interface PickItem {
+    object: ObjectVersion;
+    origin: [number, number, number];
+    yaw: Yaw;
+    scale: number;
+    aabb: AABB;
+    instanceId: string;
+    objectId: string;
+  }
+  const items: PickItem[] = world.instances.map((inst) => {
+    const object = world.objects[inst.objectId];
+    if (!object) throw new Error(`instance "${inst.id}" references unknown object "${inst.objectId}"`);
+    const scaleItem = instanceScale(object, world);
+    return {
+      object,
+      origin: inst.origin,
+      yaw: inst.yaw,
+      scale: scaleItem,
+      aabb: instanceAABB(object, inst, scaleItem),
+      instanceId: inst.id,
+      objectId: inst.objectId,
+    };
+  });
+
+  let rect = pixelRect ?? [0, 0, W - 1, H - 1];
+  let x0 = Math.max(0, Math.round(Math.min(rect[0], rect[2])));
+  let y0 = Math.max(0, Math.round(Math.min(rect[1], rect[3])));
+  let x1 = Math.min(W - 1, Math.round(Math.max(rect[0], rect[2])));
+  let y1 = Math.min(H - 1, Math.round(Math.max(rect[1], rect[3])));
+  if (x0 > x1 || y0 > y1) return [];
+
+  const sampleCount = (x1 - x0 + 1) * (y1 - y0 + 1);
+  const maxSamples = Math.max(1, options.maxSamples ?? 25000);
+  let step = options.step ?? 1;
+  if (!Number.isInteger(step) || step < 1) throw new Error("pick step must be a positive integer");
+  if (options.step === undefined && sampleCount > maxSamples) {
+    step = Math.max(1, Math.ceil(Math.sqrt(sampleCount / maxSamples)));
+  }
+
+  let clip: [number, number] | undefined;
+  if (options.zRange !== undefined) {
+    const [z0, z1] = options.zRange;
+    if (!Number.isFinite(z0) || !Number.isFinite(z1) || z0 >= z1) throw new Error("pick zRange must be [z0, z1] with z0 < z1");
+    clip = [z0, z1];
+  }
+
+  const basis = cameraBasis(yaw, elevation);
+  const { forward: f, right: r, up: u } = basis;
+  let backDist = 8;
+  for (const item of items) {
+    for (const c of aabbCorners(item.aabb)) {
+      const px = c[0] - target[0];
+      const py = c[1] - target[1];
+      const pz = c[2] - target[2];
+      const along = -(px * f[0] + py * f[1] + pz * f[2]);
+      if (along + 4 > backDist) backDist = along + 4;
+    }
+  }
+
+  const n = items.length;
+  const hitIndex = new Int32Array(n);
+  const hitEnter = new Float64Array(n);
+  const hitExit = new Float64Array(n);
+  const seen = new Set<string>();
+  const picks: VoxelPick[] = [];
+  const halfW = W / 2;
+  const halfH = H / 2;
+
+  for (let py = y0; py <= y1; py += step) {
+    const v = (halfH - (py + 0.5)) / scale;
+    for (let px = x0; px <= x1; px += step) {
+      const uu = (px + 0.5 - halfW) / scale;
+      const ox = target[0] + r[0] * uu + u[0] * v - f[0] * backDist;
+      const oy = target[1] + r[1] * uu + u[1] * v - f[1] * backDist;
+      const oz = target[2] + r[2] * uu + u[2] * v - f[2] * backDist;
+
+      let count = 0;
+      for (let i = 0; i < n; i++) {
+        const aabb = items[i].aabb;
+        const hit = intersectAABB(ox, oy, oz, f[0], f[1], f[2], aabb.min, aabb.max);
+        if (hit === null) continue;
+        let k = count;
+        while (k > 0 && hitEnter[k - 1] > hit[0]) {
+          hitIndex[k] = hitIndex[k - 1];
+          hitEnter[k] = hitEnter[k - 1];
+          hitExit[k] = hitExit[k - 1];
+          k--;
+        }
+        hitIndex[k] = i;
+        hitEnter[k] = hit[0];
+        hitExit[k] = hit[1];
+        count++;
+      }
+      if (count === 0) continue;
+
+      let bestT = Infinity;
+      let foundColor = 0;
+      let foundCell: [number, number, number] | null = null;
+      let foundItem: PickItem | null = null;
+      for (let k = 0; k < count; k++) {
+        const te = hitEnter[k];
+        if (te >= bestT) break;
+        const item = items[hitIndex[k]];
+        const obj = item.object;
+        const s = item.scale;
+        const rx = (ox - item.origin[0]) / s;
+        const ry = (oy - item.origin[1]) / s;
+        const rz = (oz - item.origin[2]) / s;
+        const [lx, ly] = worldToLocalPoint(rx, ry, obj.w, obj.d, item.yaw);
+        const [ldx0, ldy0] = worldToLocalVector(f[0], f[1], item.yaw);
+        const found = firstOpaque(obj, lx, ly, rz, ldx0 / s, ldy0 / s, f[2] / s, te, hitExit[k], item.origin[2], s, clip, bestT);
+        if (found !== null && found.t < bestT) {
+          bestT = found.t;
+          foundColor = found.color;
+          foundCell = [found.cx, found.cy, found.cz];
+          foundItem = item;
+        }
+      }
+      if (foundItem && foundCell) {
+        const key = `${foundItem.instanceId}:${foundCell[0]},${foundCell[1]},${foundCell[2]}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          const s = foundItem.scale;
+          picks.push({
+            instanceId: foundItem.instanceId,
+            objectId: foundItem.objectId,
+            local: foundCell,
+            world: [
+              foundItem.origin[0] + s * (foundCell[0] + 0.5),
+              foundItem.origin[1] + s * (foundCell[1] + 0.5),
+              foundItem.origin[2] + s * (foundCell[2] + 0.5),
+            ],
+            color: foundColor,
+          });
+        }
+      }
+    }
+  }
+  return picks;
 }

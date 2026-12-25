@@ -1,0 +1,91 @@
+// Start the Ash M1 local app (browser UI + agent turn loop + project storage).
+//
+//   npm run app
+//   npm run app -- --project projects/myworld --port 4400
+//   npm run app -- --mock            # keyless scripted demo (bedroom + bed)
+//   DEEPSEEK_API_KEY=... npm run app  # real DeepSeek thin harness (+ web tools)
+
+import path from "node:path";
+import { startAppServer } from "../app/server.ts";
+import { configuredDeepSeekModel, modelSupportsVision } from "../agent/deepseek.ts";
+
+function parseArgs(argv: string[]): { project: string; port: number; mock: boolean } {
+  let project = "projects/default";
+  let port = 4400;
+  let mock = process.env.ASH_MOCK === "1";
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "--project" || a === "-p") {
+      const v = argv[++i];
+      if (!v) throw new Error("--project needs a folder path");
+      project = v;
+    } else if (a === "--port") {
+      const v = Number(argv[++i]);
+      if (!Number.isInteger(v) || v < 0 || v > 65535) throw new Error("--port must be an integer 0..65535");
+      port = v;
+    } else if (a === "--mock") {
+      mock = true;
+    } else if (a === "--help" || a === "-h") {
+      console.log(
+        [
+          "Usage: npm run app -- [--project <folder>] [--port N] [--mock]",
+          "",
+          "  --project <folder>   project folder (default projects/default; created if missing)",
+          "  --port N             local port (default 4400)",
+          "  --mock               use the scripted demo agent (no API key needed)",
+          "",
+          "Environment (real backend): DEEPSEEK_API_KEY (required), DEEPSEEK_MODEL (default deepseek-flash —",
+          "  vision-capable, so the agent can see reference images and its own renders; text-only models such as",
+          "  deepseek-v4-pro ignore images), DEEPSEEK_BASE_URL (default https://api.deepseek.com),",
+          "  DEEPSEEK_WEB_TOOLS (default on; set 0 to disable).",
+        ].join("\n"),
+      );
+      process.exit(0);
+    } else {
+      throw new Error(`unknown argument "${a}" (try --help)`);
+    }
+  }
+  return { project, port, mock };
+}
+
+let args: { project: string; port: number; mock: boolean };
+try {
+  args = parseArgs(process.argv.slice(2));
+} catch (err) {
+  console.error(err instanceof Error ? err.message : String(err));
+  process.exit(1);
+}
+
+try {
+  const app = await startAppServer({ projectDir: args.project, port: args.port, mock: args.mock });
+  const model = configuredDeepSeekModel();
+  const backend = args.mock
+    ? "mock demo (scripted bedroom + bed; no model calls)"
+    : `DeepSeek thin harness (model ${model})`;
+  console.log(`Ash M1 app: ${app.url}`);
+  console.log(`project: ${path.resolve(args.project)}`);
+  console.log(`backend: ${backend}`);
+  if (!args.mock && !process.env.DEEPSEEK_API_KEY) {
+    console.warn("DEEPSEEK_API_KEY is not set — agent requests will fail until you export it (or run with --mock).");
+  }
+  if (!args.mock && !modelSupportsVision(model)) {
+    console.warn(
+      `Warning: model "${model}" is text-only. Attached reference images and render_view images will be ignored by the model. ` +
+        `DeepSeek vision requires deepseek-flash — set DEEPSEEK_MODEL=deepseek-flash (or unset it to use the default).`,
+    );
+  }
+  const stop = async (): Promise<void> => {
+    await app.close();
+    process.exit(0);
+  };
+  process.on("SIGINT", () => void stop());
+  process.on("SIGTERM", () => void stop());
+} catch (err) {
+  const e = err as NodeJS.ErrnoException;
+  if (e && e.code === "EADDRINUSE") {
+    console.error(`port ${args.port} is already in use — try: npm run app -- --port ${args.port + 1}`);
+  } else {
+    console.error(err instanceof Error ? err.message : String(err));
+  }
+  process.exit(1);
+}

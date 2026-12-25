@@ -1,0 +1,3383 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Ash · M1</title>
+<style>
+  :root {
+    --bg: #14161a;
+    --panel: #1c1f24;
+    --panel-2: #24282f;
+    --panel-3: #2c313a;
+    --line: #323842;
+    --text: #e7e9ee;
+    --muted: #9aa2ae;
+    --accent: #7fb7c9;
+    --green: #8fce9a;
+    --amber: #e6c07a;
+    --red: #ef9a9a;
+    --purple: #b9a6e8;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font: 13px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    overflow: hidden;
+  }
+  button, select, textarea, input { font: inherit; color: inherit; }
+  button {
+    background: var(--panel-2);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 5px 9px;
+    cursor: pointer;
+  }
+  button:hover:not(:disabled) { background: var(--panel-3); border-color: #4a5260; }
+  button:disabled { opacity: 0.45; cursor: default; }
+  button.primary { background: #223038; border-color: var(--accent); color: #dff3fa; }
+  button.accept { border-color: #4e7a59; color: var(--green); }
+  button.reject { border-color: #7a4e4e; color: var(--red); }
+  button.active { background: #223038; border-color: var(--accent); color: #dff3fa; }
+  .badge {
+    display: inline-block;
+    border-radius: 999px;
+    padding: 1px 8px;
+    font-size: 11px;
+    border: 1px solid var(--line);
+    color: var(--muted);
+    vertical-align: middle;
+  }
+  .badge.pending { color: var(--amber); border-color: #6b5733; }
+  .badge.accepted { color: var(--green); border-color: #3e6247; }
+  .badge.rejected { color: var(--red); border-color: #6b3f3f; }
+  .badge.partial { color: var(--amber); border-color: #6b5733; }
+  .badge.conflict { color: var(--red); border-color: #6b3f3f; }
+
+  #app { display: flex; flex-direction: column; height: 100%; }
+  header.top {
+    display: flex; align-items: center; gap: 14px;
+    padding: 8px 14px; background: var(--panel); border-bottom: 1px solid var(--line);
+    flex-wrap: wrap;
+  }
+  .brand { font-weight: 680; letter-spacing: 0.02em; white-space: nowrap; }
+  .brand small { color: var(--muted); font-weight: 500; margin-left: 5px; }
+  .top .spacer { flex: 1; }
+  .top .meta { color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .top .pill { color: var(--muted); white-space: nowrap; }
+  .layout { flex: 1; min-height: 0; display: grid; grid-template-columns: 270px minmax(0, 1fr) 410px; }
+  aside.left, section.chat { min-height: 0; display: flex; flex-direction: column; background: var(--panel); }
+  aside.left { border-right: 1px solid var(--line); }
+  section.chat { border-left: 1px solid var(--line); }
+  .tabs { display: flex; border-bottom: 1px solid var(--line); }
+  .tabs button { flex: 1; border: 0; border-radius: 0; background: transparent; padding: 9px 4px; color: var(--muted); border-bottom: 2px solid transparent; }
+  .tabs button.active { color: var(--text); border-bottom-color: var(--accent); background: var(--panel-2); }
+  .tab-body { flex: 1; overflow: auto; padding: 8px; }
+  .list-item { padding: 7px 8px; border: 1px solid transparent; border-radius: 6px; cursor: pointer; margin-bottom: 4px; }
+  .list-item:hover { background: var(--panel-2); }
+  .list-item.selected { background: #223038; border-color: #3d5d68; }
+  .list-item .title { font-weight: 600; word-break: break-word; }
+  .list-item .sub { color: var(--muted); font-size: 12px; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .empty-note { color: var(--muted); padding: 10px 6px; font-size: 12px; }
+  .ref-item { display: flex; gap: 8px; align-items: flex-start; padding: 6px; border-radius: 6px; cursor: pointer; }
+  .ref-item:hover { background: var(--panel-2); }
+  .ref-item img { width: 64px; height: 64px; object-fit: cover; border-radius: 5px; border: 1px solid var(--line); background: #22252b; flex: none; }
+  .ref-item .sub { color: var(--muted); font-size: 12px; word-break: break-word; }
+
+  .center { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+  .viewport-toolbar {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px;
+    padding: 7px 12px; background: var(--panel); border-bottom: 1px solid var(--line);
+  }
+  .seg { display: flex; gap: 4px; flex-wrap: wrap; }
+  .seg button { padding: 4px 8px; }
+  .viewport-toolbar label { color: var(--muted); display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .viewport-toolbar input[type="range"] { width: 105px; accent-color: var(--accent); }
+  #vpStats { color: var(--muted); margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; font-size: 12px; }
+  .tab-hint { font-size: 11px; color: var(--muted); padding: 2px 2px 8px; line-height: 1.35; }
+  .hist-section { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); padding: 4px 2px 2px; }
+  .list-item .sub { line-height: 1.4; }
+  .chip.target { border-color: #7a6330; background: #262319; color: #ecdcb4; }
+  .chip.target .target-tag { font-weight: 600; }
+  .chip.target button { margin-left: 2px; }
+  .review-panel {
+    background: #1c242b; border-bottom: 1px solid var(--line);
+    padding: 7px 12px; display: flex; flex-direction: column; gap: 6px;
+  }
+  .review-panel[hidden] { display: none; }
+  .review-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .review-title { font-weight: 600; white-space: nowrap; }
+  .review-pid { color: var(--muted); font-weight: 400; font-size: 11px; }
+  .review-summary { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 230px; }
+  .review-spacer { flex: 1; }
+  .review-changes { display: flex; flex-wrap: nowrap; overflow-x: auto; gap: 6px; align-items: center; padding-bottom: 2px; }
+  .review-change {
+    display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--line);
+    border-radius: 999px; padding: 2px 4px 2px 9px; background: var(--panel); font-size: 12px; max-width: 100%; flex: none;
+  }
+  .review-change .rc-kind { color: var(--accent); font-size: 11px; }
+  .review-change .rc-sum { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 260px; }
+  .review-change button { padding: 2px 7px; font-size: 11px; }
+  .review-change .badge { border-radius: 999px; }
+  .review-change.accepted { border-color: #3e6247; }
+  .review-change.rejected { border-color: #5a3a3a; opacity: 0.8; }
+  .review-change.conflict { border-color: #6b3f3f; }
+  .comment-row input {
+    flex: 1; min-width: 200px; background: var(--panel-2); border: 1px solid var(--line);
+    border-radius: 6px; padding: 6px 9px; color: var(--text);
+  }
+  .comment-row input:focus { outline: none; border-color: #4a5b68; }
+  .inst-parts { margin-top: 6px; display: flex; flex-direction: column; gap: 3px; padding-left: 2px; }
+  .inst-part-row { display: flex; }
+  .inst-parts-empty { font-size: 11px; color: var(--muted); margin-top: 4px; }
+  .part-chip {
+    font-size: 11px; padding: 2px 7px; border-radius: 999px;
+    background: var(--panel-2); border: 1px solid var(--line); cursor: pointer; color: var(--text);
+  }
+  .part-chip:hover { background: var(--panel-3); }
+  .part-chip.selected { border-color: var(--accent); color: #dff3fa; background: #223038; }
+  .part-chip .pkind { color: var(--muted); margin-right: 3px; }
+  .part-chip.selected .pkind { color: var(--accent); }
+  .center.reviewing .canvas-wrap { width: min(100%, 800px, calc((100vh - 352px) * 4 / 3)); }
+  .viewport-body {
+    flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center;
+    padding: 12px; background: radial-gradient(circle at 50% 40%, #20242b 0%, #14161a 70%);
+  }
+  .canvas-wrap {
+    position: relative;
+    width: min(100%, 800px, calc((100vh - 210px) * 4 / 3));
+  }
+  #vpCanvas {
+    display: block; width: 100%; height: auto; aspect-ratio: 4 / 3;
+    background: #22252b; border: 1px solid var(--line); border-radius: 8px;
+    image-rendering: pixelated; cursor: grab; touch-action: none;
+    box-shadow: 0 16px 44px rgba(0, 0, 0, 0.35);
+  }
+  #vpCanvas.dragging { cursor: grabbing; }
+  #vpOverlay {
+    position: absolute; inset: 0; width: 100%; height: auto; aspect-ratio: 4 / 3;
+    pointer-events: none; border-radius: 8px;
+  }
+  #vpMessage {
+    position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
+    text-align: center; padding: 24px; color: var(--muted); pointer-events: none;
+    background: rgba(34, 37, 43, 0.86); border-radius: 8px;
+  }
+  #vpMessage.on { display: flex; }
+  #vpMessage { z-index: 2; }
+
+  .edit-mode-banner {
+    display: flex; align-items: center; gap: 8px; padding: 6px 12px;
+    background: #2a2039; border-bottom: 1px solid #604a86; color: #e6d8ff; font-size: 12px;
+  }
+  .edit-mode-banner[hidden] { display: none; }
+  .edit-mode-banner b { color: #fff; }
+  .edit-mode-banner .spacer { flex: 1; }
+  .edit-mode-banner button { padding: 3px 9px; font-size: 12px; border-color: #6f57a0; background: #3a2c52; color: #f0e8ff; }
+  body.object-edit-mode .chat { box-shadow: inset 0 0 0 2px #604a86; }
+  body.object-edit-mode .chat-head { background: #261f34; }
+  body.object-edit-mode .composer { background: #241e31; border-top-color: #604a86; }
+  body.object-edit-mode #selectModes,
+  body.object-edit-mode #clearSelections,
+  body.object-edit-mode .clip-control { display: none !important; }
+  .inspector-thumb {
+    display: block; width: 100%; max-height: 170px; object-fit: contain; background: #22252b;
+    border: 1px solid var(--line); border-radius: 6px; margin: 6px 0 4px; image-rendering: pixelated; cursor: zoom-in;
+  }
+  .chat-tabs { display: flex; gap: 4px; padding: 5px 8px; border-bottom: 1px solid var(--line); background: #1b2026; flex-wrap: wrap; }
+  .chat-tabs[hidden] { display: none; }
+  .chat-tab { padding: 3px 9px; border-radius: 6px; font-size: 12px; background: var(--panel-2); border: 1px solid var(--line); color: var(--text); cursor: pointer; display: inline-flex; align-items: center; gap: 5px; }
+  .chat-tab.active { border-color: #4a6070; background: #26323b; }
+  .chat-tab .x { color: var(--muted); font-size: 12px; padding: 0 2px; }
+  .chat-tab .x:hover { color: var(--red); }
+  .model-chip { border-color: #4b6b7a; background: #1d2a32; }
+  .inspector-head { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+  .inspector-head .title { flex: 1; font-weight: 600; }
+  .inspector-actions { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
+  .inspector-actions button { padding: 4px 9px; font-size: 12px; }
+  .inspector-section { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin: 8px 0 3px; }
+  .inspector-row { font-size: 12px; padding: 2px 0; color: #c8d0da; overflow-wrap: anywhere; }
+  .inspector-row.clickable { cursor: pointer; }
+  .inspector-row.clickable:hover { color: var(--accent); }
+  .plans-panel {
+    border-bottom: 1px solid var(--line); background: #1a2026; padding: 8px 10px;
+    display: flex; flex-direction: column; gap: 8px; max-height: 46vh; overflow-y: auto;
+  }
+  .plans-panel[hidden] { display: none; }
+  .plan-card { border: 1px solid var(--line); border-radius: 8px; background: var(--panel); padding: 8px 9px; }
+  .plan-card.resolved { opacity: 0.9; }
+  .plan-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
+  .plan-head .plan-goal { font-weight: 600; flex: 1; min-width: 120px; }
+  .plan-head .pid { color: var(--muted); font-size: 11px; }
+  .plan-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 5px; }
+  .plan-step { border: 1px solid var(--line); border-radius: 6px; background: var(--panel-2); padding: 5px 7px; }
+  .plan-step.current { border-color: #4a6070; }
+  .plan-step.status-accepted, .plan-step.status-done { border-color: #3e6247; }
+  .plan-step.status-rejected, .plan-step.status-failed { border-color: #5a3a3a; }
+  .plan-step.status-awaiting_review { border-color: #7a6330; }
+  .step-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .step-num {
+    display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px;
+    border-radius: 50%; background: #2d3742; color: #cfd5de; font-size: 11px; flex: none;
+  }
+  .step-title { font-size: 12px; font-weight: 600; flex: 1; min-width: 100px; overflow-wrap: anywhere; }
+  .step-row button { padding: 2px 7px; font-size: 11px; }
+  .step-detail { margin-top: 3px; }
+  .step-detail summary { cursor: pointer; color: var(--muted); font-size: 11px; }
+  .step-instruction { font-size: 12px; color: #c6ced8; white-space: pre-wrap; margin-top: 3px; overflow-wrap: anywhere; }
+  .step-done { font-size: 11px; color: var(--muted); margin-top: 3px; }
+  .step-summary { font-size: 11px; color: var(--muted); margin-top: 3px; overflow-wrap: anywhere; }
+  .step-error { font-size: 11px; color: var(--red); margin-top: 3px; overflow-wrap: anywhere; }
+  .plan-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 7px; }
+  .plan-actions button { padding: 4px 9px; font-size: 12px; }
+  .plan-hint { color: var(--muted); font-size: 12px; display: inline-flex; align-items: center; gap: 5px; }
+  .plan-comment-row { display: flex; gap: 6px; margin-top: 6px; }
+  .plan-comment-row input {
+    flex: 1; min-width: 120px; background: var(--panel-2); border: 1px solid var(--line);
+    border-radius: 6px; padding: 5px 8px; color: var(--text); font-size: 12px;
+  }
+  .plan-comment-row input:focus { outline: none; border-color: #4a5b68; }
+  .plan-comment-row button { padding: 4px 8px; font-size: 12px; }
+  .plan-history summary { cursor: pointer; color: var(--muted); font-size: 12px; padding: 2px 0; }
+  .plan-history-group .plan-card { margin-top: 6px; }
+  .chat-head { padding: 9px 12px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 8px; }
+  .chat-head strong { font-size: 13px; }
+  .chat-head .status { color: var(--muted); margin-left: auto; font-size: 12px; white-space: nowrap; }
+  #messages { flex: 1; overflow: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 10px; }
+  .msg { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--panel-2); }
+  .msg.user { background: #1f242b; }
+  .msg.error { border-color: #6b3f3f; }
+  .msg-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 4px; color: var(--muted); font-size: 11px; }
+  .msg-head strong { color: var(--text); font-size: 12px; }
+  .msg-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .msg-text a { color: var(--accent); }
+  .msg-images { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
+  .msg-images img { max-width: 120px; max-height: 90px; border-radius: 5px; border: 1px solid var(--line); cursor: zoom-in; background: #22252b; }
+  .ref-card { border: 1px solid var(--line); border-radius: 6px; overflow: hidden; width: 150px; background: var(--panel); cursor: zoom-in; }
+  .ref-card img { width: 150px; height: 100px; object-fit: cover; display: block; background: #22252b; }
+  .ref-card .cap { padding: 4px 6px; font-size: 11px; color: var(--muted); word-break: break-word; }
+
+  .proposal { margin-top: 9px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--panel); }
+  .proposal-head { display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: #21262d; border-bottom: 1px solid var(--line); }
+  .proposal-head .pid { color: var(--muted); font-size: 11px; margin-left: auto; }
+  .proposal-head .review-in-viewport { padding: 2px 7px; font-size: 11px; }
+  .proposal-summary { padding: 8px 10px; color: #cfd5de; border-bottom: 1px solid var(--line); white-space: pre-wrap; }
+  .changes { display: flex; flex-direction: column; gap: 8px; padding: 8px; }
+  .change { border: 1px solid var(--line); border-radius: 6px; padding: 7px 8px; background: var(--panel-2); }
+  .change.accepted { border-color: #3e6247; }
+  .change.rejected { border-color: #5a3a3a; opacity: 0.78; }
+  .change.conflict { border-color: #6b3f3f; }
+  .change-head { display: flex; align-items: center; gap: 6px; margin-bottom: 3px; }
+  .change-head .cid { color: var(--muted); font-size: 11px; }
+  .change-head .kind { font-size: 11px; color: var(--accent); }
+  .change-head .status { margin-left: auto; }
+  .change-summary { color: #d9dee6; overflow-wrap: anywhere; }
+  .subchange { color: var(--muted); font-size: 12px; margin-top: 2px; overflow-wrap: anywhere; }
+  .actions { display: flex; gap: 6px; margin-top: 7px; flex-wrap: wrap; }
+  .conflict-note { color: var(--red); font-size: 12px; margin-top: 5px; }
+  .proposal-actions { display: flex; gap: 6px; padding: 0 8px 8px; flex-wrap: wrap; }
+  .decision-note { color: var(--muted); font-size: 11px; margin-top: 4px; }
+
+  .activity { border: 1px dashed #3b4656; border-radius: 8px; padding: 8px 10px; background: #1a2027; }
+  .activity-title { display: flex; align-items: center; gap: 8px; color: var(--accent); margin-bottom: 4px; }
+  .spinner { width: 11px; height: 11px; border: 2px solid #3b4656; border-top-color: var(--accent); border-radius: 50%; animation: spin 0.9s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .activity ul { list-style: none; margin: 0; padding: 0; max-height: 150px; overflow: auto; }
+  .activity li { font-size: 12px; color: var(--muted); padding: 1px 0; overflow-wrap: anywhere; }
+  .activity li b { color: #cdd5df; font-weight: 600; }
+  .activity li.err b { color: var(--red); }
+
+  .composer { border-top: 1px solid var(--line); padding: 8px 10px; background: var(--panel); display: flex; flex-direction: column; gap: 6px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { display: inline-flex; align-items: center; gap: 5px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 999px; padding: 2px 8px; font-size: 12px; }
+  .chip img { width: 26px; height: 26px; object-fit: cover; border-radius: 50%; }
+  .chip.context { border-color: #3d5d68; color: #cfe7ef; }
+  .chip button { border: 0; background: transparent; padding: 0 2px; color: var(--muted); }
+  .chip .num, .sel-chip .num {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 17px; height: 17px; border-radius: 50%; font-size: 10px; font-weight: 700;
+    color: #15171b; flex: none;
+  }
+  .chip.sel { padding-left: 4px; max-width: 100%; }
+  .chip.sel > span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .msg-selections { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
+  .sel-chip {
+    display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--line);
+    border-radius: 999px; padding: 2px 8px 2px 4px; background: var(--panel); font-size: 11px; max-width: 100%;
+  }
+  .sel-chip .txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 300px; color: var(--muted); }
+  .sel-chip .txt b { color: var(--text); font-weight: 600; }
+  .composer-row { display: flex; gap: 6px; align-items: flex-end; }
+  #chatInput {
+    flex: 1; resize: none; min-height: 46px; max-height: 160px;
+    background: var(--panel-2); border: 1px solid var(--line); border-radius: 7px; padding: 7px 9px;
+  }
+  #chatInput:focus { outline: none; border-color: #4a5b68; }
+  .hint { color: var(--muted); font-size: 11px; }
+  .send-btn { padding: 8px 13px; }
+
+  #toast {
+    position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%);
+    background: #2d333d; border: 1px solid #4a5260; color: var(--text);
+    padding: 8px 14px; border-radius: 8px; box-shadow: 0 12px 34px rgba(0,0,0,0.45);
+    opacity: 0; pointer-events: none; transition: opacity 0.18s ease; max-width: 70vw; z-index: 60;
+  }
+  #toast.on { opacity: 1; }
+  #toast.err { border-color: #7a4e4e; color: #ffd5d5; }
+
+  #lightbox {
+    position: fixed; inset: 0; background: rgba(8, 10, 13, 0.86);
+    display: none; align-items: center; justify-content: center; z-index: 70; cursor: zoom-out; padding: 24px;
+  }
+  #lightbox.on { display: flex; }
+  #lightbox img { max-width: 94vw; max-height: 90vh; border-radius: 8px; border: 1px solid var(--line); background: #22252b; image-rendering: pixelated; }
+
+  @media (max-width: 1120px) {
+    .layout { grid-template-columns: 220px minmax(0, 1fr) 340px; }
+  }
+  @media (max-width: 880px) {
+    body { overflow: auto; }
+    #app { height: auto; min-height: 100%; }
+    .layout { display: flex; flex-direction: column; }
+    aside.left { max-height: 240px; border-right: 0; border-bottom: 1px solid var(--line); }
+    .center { min-height: 420px; }
+    section.chat { border-left: 0; border-top: 1px solid var(--line); max-height: 70vh; }
+    .canvas-wrap { width: min(100%, 640px); }
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <header class="top">
+    <div class="brand">Ash <small>M1</small></div>
+    <span class="meta" id="projectMeta">loading…</span>
+    <span class="spacer"></span>
+    <button id="undoBtn" type="button" title="Undo accepted change">Undo</button>
+    <button id="redoBtn" type="button" title="Redo">Redo</button>
+    <span class="pill" id="pendingPill"></span>
+    <span class="pill" id="backendPill"></span>
+  </header>
+
+  <div class="layout">
+    <aside class="left">
+      <div class="tabs" id="tabs">
+        <button type="button" data-tab="instances" class="active">Instances</button>
+        <button type="button" data-tab="objects">Objects</button>
+        <button type="button" data-tab="references">References</button>
+        <button type="button" data-tab="history">History</button>
+      </div>
+      <div class="tab-body" id="tabBody"></div>
+    </aside>
+
+    <section class="center">
+      <div id="editModeBanner" class="edit-mode-banner" hidden>
+        <span>Object edit · <b id="editModeName"></b> — sandboxed model edit</span>
+        <span class="spacer"></span>
+        <button id="backToSceneBtn" type="button">← Back to Scene</button>
+      </div>
+      <div class="viewport-toolbar">
+        <div class="seg" id="viewModes"></div>
+        <div class="seg" id="presets"></div>
+        <button id="resetView" type="button" title="Reset camera">Reset</button>
+        <div class="seg" id="selectModes"></div>
+        <button id="clearSelections" type="button" title="Clear all selections">Clear selection</button>
+        <label class="clip-control">clip top
+          <input id="clipRange" type="range" min="0.05" max="3" step="0.05" value="3" />
+          <span id="clipVal">off</span>
+        </label>
+        <span id="vpStats"></span>
+      </div>
+      <div id="reviewPanel" class="review-panel" hidden>
+        <div class="review-row">
+          <span class="review-title">Review <span class="badge pending" id="reviewStatus"></span> <span class="review-pid" id="reviewPid"></span></span>
+          <div class="seg" id="reviewToggle">
+            <button id="reviewBefore" type="button" title="Show the accepted world (Before)">Before</button>
+            <button id="reviewAfter" type="button" class="active" title="Show the proposed world (After)">After</button>
+          </div>
+          <span class="review-summary" id="reviewSummary"></span>
+          <span class="review-spacer"></span>
+          <button class="accept" id="reviewAcceptAll" type="button">Accept all</button>
+          <button class="reject" id="reviewRejectAll" type="button">Reject all</button>
+        </div>
+        <div class="review-changes" id="reviewChanges"></div>
+        <div class="review-row comment-row">
+          <span class="plan-hint">Select objects/parts in the After view if useful, then comment on this proposal in the chat box below.</span>
+          <button id="reviewCommentBtn" type="button">Comment in chat…</button>
+        </div>
+      </div>
+      <div class="viewport-body">
+        <div class="canvas-wrap">
+          <canvas id="vpCanvas" width="800" height="600"></canvas>
+          <canvas id="vpOverlay" width="800" height="600"></canvas>
+          <div id="vpMessage">Nothing here yet.<br />Describe what you want to build in the chat — attach reference images if you have them.</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="chat">
+      <div class="chat-head">
+        <strong>Assistant</strong>
+        <span class="status" id="chatStatus"></span>
+      </div>
+      <div class="chat-tabs" id="chatTabs" hidden></div>
+      <div id="plansPanel" class="plans-panel" hidden></div>
+      <div id="messages"></div>
+      <div class="composer">
+        <div class="chips" id="composerChips"></div>
+        <div class="composer-row">
+          <button id="attachBtn" type="button" title="Attach a reference image (sketch, floor plan, photo, concept art…)">＋ Image</button>
+          <input type="file" id="fileInput" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden />
+          <textarea id="chatInput" rows="2" placeholder="Describe what you want to build or change… a prop, a piece of furniture, a room, a building, a landscape, a scene. Attach reference images if you have them."></textarea>
+          <button id="sendBtn" type="button" class="primary send-btn">Send</button>
+        </div>
+        <div class="hint" id="composerHint">Enter sends · Shift+Enter newline · the agent works on a private draft and proposes changes for you to accept.</div>
+      </div>
+    </section>
+  </div>
+</div>
+<div id="toast"></div>
+<div id="lightbox"><img id="lightboxImg" alt="" /></div>
+
+<script>
+(() => {
+  "use strict";
+
+  const $ = (id) => document.getElementById(id);
+  const ISO = { yaw: 45, elevation: 35.264389682754654 };
+  const PRESETS = [
+    ["iso", "Iso", 45, 35.264389682754654],
+    ["front", "Front", 0, 0],
+    ["right", "Right", 90, 0],
+    ["top", "Top", 0, 90],
+    ["back", "Back", 180, 0],
+    ["left", "Left", 270, 0],
+  ];
+  const FULL = { w: 800, h: 600 };
+  const FAST = { w: 400, h: 300 };
+
+  const SELECTION_COLORS = ["#e6c07a", "#7fb7c9", "#b9a6e8", "#8fce9a", "#ef9a9a", "#e6a56b", "#8fd3d0", "#d7a6d0"];
+  function selectionKindWord(kind) {
+    return { instances: "instances", object: "object", pin: "pin", area: "area" }[kind] || kind;
+  }
+  const clipText = (text, n) => (text.length > n ? text.slice(0, Math.max(0, n - 1)) + "…" : text);
+  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+  const fmtM = (n, d = 2) => Number(Number(n).toFixed(d)).toString();
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const fmtTime = (iso) => {
+    try { return new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }); } catch { return ""; }
+  };
+  function renderText(text) {
+    let out = esc(text);
+    out = out.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+    out = out.replace(/(https?:\/\/[^\s<]+[^\s<.,;:)\]])/g, '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>');
+    return out;
+  }
+
+  const state = {
+    data: null,
+    tab: "instances",
+    selections: [], // local selection groups resolved via /api/select
+    selectMode: "object", // object | pin | area
+    marquee: null, // {x0,y0,x1,y1} in render pixels while dragging an area
+    pendingRefs: [], // {id, meta}
+    uploading: false,
+    activePoll: null,
+    seenPending: null, // Set of proposal ids seen as pending (for auto-switch on new proposals)
+    reviewProposalId: null, // pending proposal currently under review (Before/After toggle)
+    composerTarget: null, // { type: "proposal" | "plan", id } — routes the single chat composer to a review/plan comment
+    planStepOpen: new Set(), // expanded instruction <details> keys planId:stepIndex
+    inspectedObjectId: null, // library model shown in the Object Inspector
+    chatTab: "scene", // "scene" or an object id (sandboxed object-edit tab)
+    openObjectTabs: [], // object ids with open Object-edit tabs
+    modelRefs: [], // library model references attached to the Scene composer (objectIds)
+    lastSceneMode: "accepted",
+    toastTimer: 0,
+    viewSig: "",
+  };
+
+  const vp = {
+    nav: null, // { yaw, elevation, center: [m,m,m]|null, scale: pxPerM|null, framed }
+    meta: null,
+    mode: "accepted",
+    proposalId: null,
+    objectId: null, // view=object: inspected/edited model id
+    objectVariant: "accepted", // view=object: accepted | candidate
+    clipM: null,
+    maxH: 0,
+    dragging: null,
+    inFlight: false,
+    pending: false,
+    pendingFast: false,
+    settleTimer: 0,
+    hasImage: false,
+    errorMsg: "",
+    preset: "iso",
+  };
+
+  function toast(message, isError) {
+    const el = $("toast");
+    el.textContent = message;
+    el.classList.toggle("err", !!isError);
+    el.classList.add("on");
+    clearTimeout(state.toastTimer);
+    state.toastTimer = setTimeout(() => el.classList.remove("on"), isError ? 5000 : 2600);
+  }
+
+  function openLightbox(src, alt) {
+    $("lightboxImg").src = src;
+    $("lightboxImg").alt = alt || "";
+    $("lightbox").classList.add("on");
+  }
+  $("lightbox").addEventListener("click", () => $("lightbox").classList.remove("on"));
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      $("lightbox").classList.remove("on");
+      return;
+    }
+    const target = e.target;
+    if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT")) return;
+    if (e.key === "r" || e.key === "R") resetCamera();
+  });
+
+  // ------------------------------------------------------------------ state
+
+  async function fetchJson(url, options) {
+    const res = await fetch(url, Object.assign({ cache: "no-store" }, options || {}));
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      throw new Error(text || "HTTP " + res.status);
+    }
+    return res.json();
+  }
+
+  async function refreshState() {
+    let data;
+    try {
+      data = await fetchJson("/api/state");
+    } catch (err) {
+      toast("Could not load project state: " + (err.message || err), true);
+      return;
+    }
+    applyState(data);
+  }
+
+  function pendingProposals(data) {
+    return (data.proposals || []).filter((p) => p.status === "pending");
+  }
+
+  function applyState(data) {
+    const prev = state.data;
+    state.data = data;
+    document.title = "Ash · " + data.project.name;
+
+    // Viewport mode validity + auto-follow a newly arrived pending proposal.
+    const pending = pendingProposals(data);
+    const pendingIds = pending.map((p) => p.id);
+    if (state.reviewProposalId && !pendingIds.includes(state.reviewProposalId)) {
+      state.reviewProposalId = null;
+    }
+    if (state.composerTarget) {
+      const t = state.composerTarget;
+      const stillValid =
+        t.type === "proposal"
+          ? pendingIds.includes(t.id)
+          : data.plans.some((p) => p.id === t.id && p.status === "pending_approval");
+      if (!stillValid) state.composerTarget = null;
+    }
+    if (state.selections.some((g) => g.view === "proposal" && (!g.proposalId || !pendingIds.includes(g.proposalId)))) {
+      state.selections = state.selections.filter(
+        (g) => !(g.view === "proposal" && (!g.proposalId || !pendingIds.includes(g.proposalId))),
+      );
+    }
+    if (vp.mode === "proposal" && !pendingIds.includes(vp.proposalId)) {
+      vp.mode = "accepted";
+      vp.proposalId = null;
+      vp.nav = null;
+    } else if (vp.mode === "proposal" && vp.proposalId) {
+      state.reviewProposalId = vp.proposalId;
+    }
+    if (vp.mode === "object") {
+      const editRec = vp.objectId ? data.objectEdits?.[vp.objectId] : null;
+      const exists = vp.objectId && (data.world.objects.some((o) => o.id === vp.objectId) || editRec?.candidate);
+      if (!exists) {
+        renderSceneViewportForTab();
+        state.inspectedObjectId = null;
+        state.chatTab = "scene";
+        vp.nav = null;
+      } else if (vp.objectVariant === "candidate" && !editRec?.candidate) {
+        vp.objectVariant = "accepted";
+      }
+    }
+    // When a new candidate appears in the active Object-edit tab, show it in the viewport; when cleared, return to current.
+    if (state.chatTab !== "scene") {
+      const prevCandHash = prev?.objectEdits?.[state.chatTab]?.candidate?.object?.hash;
+      const nowCandHash = data.objectEdits?.[state.chatTab]?.candidate?.object?.hash;
+      if (nowCandHash && nowCandHash !== prevCandHash) {
+        if (vp.mode !== "object" || vp.objectId !== state.chatTab) {
+          vp.mode = "object";
+          vp.objectId = state.chatTab;
+        }
+        vp.objectVariant = "candidate";
+        vp.nav = null;
+      } else if (!nowCandHash && prevCandHash && vp.mode === "object" && vp.objectId === state.chatTab) {
+        vp.objectVariant = "accepted";
+      }
+    }
+    if (state.seenPending === null) {
+      state.seenPending = new Set(pendingIds);
+      if (pending.length > 0 && !state.reviewProposalId && state.chatTab === "scene") {
+        const p0 = pending[0];
+        state.reviewProposalId = p0.id;
+        vp.mode = "proposal";
+        vp.proposalId = p0.id;
+        vp.preset = "iso";
+        vp.nav = p0.focusBounds ? frameNavOnBounds(p0.focusBounds, ISO.yaw, ISO.elevation) : null;
+        setPresetActive("iso");
+        state.composerTarget = { type: "proposal", id: p0.id };
+      }
+    } else {
+      const fresh = pending.filter((p) => !state.seenPending.has(p.id));
+      for (const id of pendingIds) state.seenPending.add(id);
+      if (fresh.length > 0 && !data.activeRun && state.chatTab === "scene" && vp.mode !== "object") {
+        const targetP = fresh[fresh.length - 1];
+        state.reviewProposalId = targetP.id;
+        vp.mode = "proposal";
+        vp.proposalId = targetP.id;
+        vp.preset = "iso";
+        vp.nav = targetP.focusBounds ? frameNavOnBounds(targetP.focusBounds, ISO.yaw, ISO.elevation) : null;
+        setPresetActive("iso");
+        state.composerTarget = { type: "proposal", id: targetP.id };
+      }
+    }
+    // Selections refer to a specific accepted revision; clear them when the world changes.
+    if (prev && prev.revision.current !== data.revision.current && state.selections.length) {
+      state.selections = [];
+    }
+
+    renderHeader();
+    renderChatTabs();
+    renderSidebar();
+    renderComposer();
+    renderPlans();
+    renderChat();
+    renderViewModeButtons();
+    renderReviewPanel();
+    syncClipRange();
+    drawOverlay();
+
+    const activeEditRec = state.chatTab !== "scene" ? data.objectEdits?.[state.chatTab] : null;
+    const sig = JSON.stringify([
+      data.revision.current,
+      data.proposals.map((p) => [p.id, p.status, p.changes.map((c) => [c.id, c.status])]),
+      vp.mode,
+      vp.proposalId,
+      vp.objectId,
+      vp.objectVariant,
+      state.chatTab,
+      activeEditRec?.candidate?.object?.hash || null,
+      (data.world.instances || []).length,
+    ]);
+    const changed = sig !== state.viewSig;
+    if (changed) {
+      state.viewSig = sig;
+      ensureViewportAfterState();
+    }
+    if (data.activeRun) startPolling();
+    else stopPolling();
+    if (prev && prev.activeRun && !data.activeRun) {
+      // turn just finished
+      renderChatScrollToBottom();
+    }
+  }
+
+  function renderHeader() {
+    const d = state.data;
+    const info = d.project;
+    $("projectMeta").textContent = `${info.name} · revision ${d.revision.current}/${d.revision.max} · ${fmtM(info.defaultDensity, 0)} vox/m default`;
+    $("undoBtn").disabled = !!d.activeRun || d.revision.current <= 1;
+    $("redoBtn").disabled = !!d.activeRun || d.revision.current >= d.revision.max;
+    const pending = pendingProposals(d);
+    const pendingItems = pending.reduce(
+      (n, p) => n + groupChanges(p).filter((g) => g.changes.some((c) => c.status === "pending")).length,
+      0,
+    );
+    $("pendingPill").textContent = pendingItems ? `${pendingItems} review item${pendingItems === 1 ? "" : "s"} awaiting review` : "no pending changes";
+    $("pendingPill").style.color = pendingItems ? "var(--amber)" : "";
+    if (d.mock) {
+      $("backendPill").textContent = "mock demo backend";
+      $("backendPill").style.color = "";
+    } else if (d.visionCapable === false) {
+      $("backendPill").textContent = `${d.model || "text-only model"} — text-only: images ignored (use ${d.defaultModel || "deepseek-flash"})`;
+      $("backendPill").style.color = "var(--amber)";
+    } else {
+      $("backendPill").textContent = `DeepSeek · ${d.model || d.defaultModel || "deepseek-flash"}` + (d.webEnabled ? " + web" : "");
+      $("backendPill").style.color = "";
+    }
+  }
+
+  // --------------------------------------------------------------- sidebar
+
+  $("tabs").addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-tab]");
+    if (!btn) return;
+    state.tab = btn.dataset.tab;
+    for (const b of $("tabs").querySelectorAll("button")) b.classList.toggle("active", b === btn);
+    renderSidebar();
+  });
+
+  function friendlyText(text, max = 110) {
+    const clean = String(text || "")
+      .replace(/`/g, "")
+      .replace(/\*\*/g, "")
+      .replace(/^[#>*\-\s]+/gm, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (!clean) return "";
+    const sentences = clean.split(/(?<=[.!?])\s+/);
+    let out = "";
+    for (const sentence of sentences) {
+      const next = out ? out + " " + sentence : sentence;
+      if (next.length <= max) out = next;
+      else {
+        if (!out) out = sentence;
+        break;
+      }
+    }
+    return out.length > max ? clipText(out, max) : out;
+  }
+
+  function friendlyRevisionReason(reason) {
+    let t = String(reason || "").trim();
+    t = t
+      .replace(/^Accept all:\s*/i, "Accepted all — ")
+      .replace(/^Accept group \([^)]*\):\s*/i, "Accepted group — ")
+      .replace(/^Accept:\s*/i, "Accepted — ")
+      .replace(/^Reject:\s*/i, "Rejected — ");
+    return friendlyText(t || "Revision", 95);
+  }
+
+  function proposalChangeSummary(p) {
+    const changes = p.changes || [];
+    const accepted = changes.filter((c) => c.status === "accepted").length;
+    const rejected = changes.filter((c) => c.status === "rejected").length;
+    const pending = changes.filter((c) => c.status === "pending").length;
+    const parts = [];
+    if (accepted) parts.push(`${accepted} accepted`);
+    if (pending) parts.push(`${pending} pending`);
+    if (rejected) parts.push(`${rejected} rejected`);
+    return `${changes.length} change${changes.length === 1 ? "" : "s"}${parts.length ? ` · ${parts.join(", ")}` : ""}`;
+  }
+
+  function planStepSummary(plan) {
+    const steps = plan.steps || [];
+    const counts = {};
+    for (const st of steps) counts[st.status] = (counts[st.status] || 0) + 1;
+    const parts = [];
+    for (const st of ["accepted", "partial", "rejected", "done", "awaiting_review", "running", "failed", "skipped", "pending"]) {
+      if (counts[st]) parts.push(`${counts[st]} ${planStatusLabel(st)}`);
+    }
+    return `${steps.length} step${steps.length === 1 ? "" : "s"}${parts.length ? ` · ${parts.join(", ")}` : ""}`;
+  }
+
+  function updateComposerMode() {
+    const target = state.composerTarget;
+    const input = $("chatInput");
+    const btn = $("sendBtn");
+    const hint = $("composerHint");
+    if (state.chatTab !== "scene") {
+      input.placeholder = `Describe changes to model “${state.chatTab}” (shape, colours, proportions, parts)…`;
+      btn.textContent = "Send";
+      hint.textContent = "Object-edit tab · sandboxed to this model · candidate can update all placements or become a new object.";
+      return;
+    }
+    if (target && target.type === "proposal") {
+      input.placeholder = "What's still wrong with the After? Select objects in the viewport if useful, then describe it here — the agent will revise this proposal…";
+      btn.textContent = "Send comment";
+      hint.textContent = "Commenting on the proposal — Enter sends · remove the target chip above to chat normally instead.";
+    } else if (target && target.type === "plan") {
+      input.placeholder = "How should the plan change? Add, remove, reorder or rewrite steps — the agent will propose a revised plan…";
+      btn.textContent = "Request changes";
+      hint.textContent = "Requesting plan changes — Enter sends · remove the target chip above to chat normally instead.";
+    } else {
+      input.placeholder = "Describe what you want to build or change… a prop, a piece of furniture, a room, a building, a landscape, a scene. Attach reference images if you have them.";
+      btn.textContent = "Send";
+      hint.textContent = "Enter sends · Shift+Enter newline · the agent works on a private draft and proposes changes for you to accept.";
+    }
+  }
+
+  function renderSidebar() {
+    const d = state.data;
+    if (!d) return;
+    const body = $("tabBody");
+    const counts = {
+      instances: d.world.instances.length,
+      objects: d.world.objects.length,
+      references: d.references.length,
+      history: d.revision.revisions.length,
+    };
+    const tabTitles = {
+      instances: "Placements of objects in the world (position + rotation). The same object can be placed many times.",
+      objects: "Reusable voxel models: scripts, geometry, density and semantic parts. Place them as instances to put them in the scene.",
+      references: "Reference images uploaded or fetched for the agent.",
+      history: "Concise summary of recent accepted revisions, proposals and plans.",
+    };
+    for (const b of $("tabs").querySelectorAll("button")) {
+      const tab = b.dataset.tab;
+      const base = { instances: "Instances", objects: "Objects", references: "References", history: "History" }[tab];
+      b.textContent = base + (counts[tab] !== undefined ? " (" + counts[tab] + ")" : "");
+      b.title = tabTitles[tab] || "";
+      b.classList.toggle("active", tab === state.tab);
+    }
+    if (state.tab === "instances") {
+      body.innerHTML = "";
+      const hint = document.createElement("div");
+      hint.className = "tab-hint";
+      hint.textContent = "Instances are placements in the scene (position + rotation). Select a placement, or pick a semantic part under it to target that part on this specific instance.";
+      body.appendChild(hint);
+      if (d.world.instances.length === 0) {
+        const note = document.createElement("div");
+        note.className = "empty-note";
+        note.textContent = "Nothing placed yet. Build an object and place it with the agent — it will show up here.";
+        body.appendChild(note);
+        return;
+      }
+      const selectedInstanceIds = new Set();
+      for (const g of state.selections) {
+        if (g.kind === "instances" && g.raw && g.raw.kind === "instances") for (const id of g.raw.instanceIds) selectedInstanceIds.add(id);
+      }
+      for (const inst of d.world.instances) {
+        const div = document.createElement("div");
+        div.className = "list-item" + (selectedInstanceIds.has(inst.id) ? " selected" : "");
+        const c = inst.centreMetres || [0, 0, 0];
+        const f = inst.footprintMetres || [0, 0];
+        div.innerHTML =
+          `<div class="title">${esc(inst.id)}</div>` +
+          `<div class="sub">${esc(inst.objectId)} · yaw ${inst.yaw}°<br />centre ${fmtM(c[0])}, ${fmtM(c[1])}, ${fmtM(c[2])} m<br />footprint ${fmtM(f[0])}×${fmtM(f[1])} m · h ${fmtM(inst.heightMetres)} m</div>`;
+        div.addEventListener("click", () => {
+          void toggleInstanceSelection(inst.id);
+        });
+        const obj = d.world.objects.find((o) => o.id === inst.objectId);
+        if (obj) {
+          const parts = obj.parts || [];
+          if (parts.length > 0) {
+            const tree = document.createElement("div");
+            tree.className = "inst-parts";
+            tree.addEventListener("click", (e) => e.stopPropagation());
+            appendPartTree(tree, parts, { objectId: obj.id, instanceId: inst.id });
+            div.appendChild(tree);
+          } else {
+            const none = document.createElement("div");
+            none.className = "inst-parts-empty";
+            none.textContent = "No semantic parts labelled yet on this object.";
+            div.appendChild(none);
+          }
+        }
+        body.appendChild(div);
+      }
+    } else if (state.tab === "objects") {
+      body.innerHTML = "";
+      const inspected = state.inspectedObjectId ? d.world.objects.find((o) => o.id === state.inspectedObjectId) : null;
+      if (state.inspectedObjectId && inspected) {
+        const o = inspected;
+        const insts = d.world.instances.filter((inst) => inst.objectId === o.id);
+        const editRec = d.objectEdits ? d.objectEdits[o.id] : null;
+        const head = document.createElement("div");
+        head.className = "inspector-head";
+        const back = document.createElement("button");
+        back.type = "button";
+        back.textContent = "← Library";
+        back.addEventListener("click", closeInspector);
+        const title = document.createElement("span");
+        title.className = "title";
+        title.textContent = o.name && o.name !== o.id ? `${o.id} · ${o.name}` : o.id;
+        head.appendChild(back);
+        head.appendChild(title);
+        body.appendChild(head);
+        const thumbUrl = `/api/render?view=object&objectId=${encodeURIComponent(o.id)}&variant=accepted&w=240&h=180&yaw=45&elevation=35.264389682754654`;
+        const thumb = document.createElement("img");
+        thumb.className = "inspector-thumb";
+        thumb.src = thumbUrl;
+        thumb.alt = `${o.id} preview`;
+        thumb.title = "Click to view larger";
+        thumb.addEventListener("click", () => openLightbox(thumbUrl, `${o.id} preview`));
+        body.appendChild(thumb);
+        const stats = document.createElement("div");
+        stats.className = "sub";
+        stats.innerHTML =
+          `${fmtM(o.metres[0])}×${fmtM(o.metres[1])}×${fmtM(o.metres[2])} m · ${o.w}×${o.d}×${o.h} vox @ ${o.density} vox/m<br />` +
+          `${o.voxels} voxels · ${o.colors} colours · ${insts.length} placement${insts.length === 1 ? "" : "s"} · hash ${esc(String(o.hash).slice(0, 10))}`;
+        body.appendChild(stats);
+        if (editRec?.candidate) {
+          const cand = document.createElement("div");
+          cand.className = "sub";
+          cand.style.color = "#ecdcb4";
+          cand.textContent = `Unsaved candidate in Object tab${editRec.candidate.summary ? " — " + friendlyText(editRec.candidate.summary, 80) : ""}`;
+          body.appendChild(cand);
+        }
+        const actions = document.createElement("div");
+        actions.className = "inspector-actions";
+        const placeBtn = document.createElement("button");
+        placeBtn.type = "button";
+        placeBtn.className = "primary";
+        placeBtn.textContent = "Place in scene";
+        placeBtn.title = "Attach this model to the Scene composer, then mark pins/areas and say where to place it";
+        placeBtn.addEventListener("click", () => void placeModelInScene(o.id));
+        const editBtn = document.createElement("button");
+        editBtn.type = "button";
+        editBtn.textContent = editRec?.messages?.length || editRec?.candidate ? "Open Object edit tab" : "Edit object";
+        editBtn.addEventListener("click", () => openObjectEdit(o.id));
+        actions.appendChild(placeBtn);
+        actions.appendChild(editBtn);
+        body.appendChild(actions);
+
+        const pSec = document.createElement("div");
+        pSec.className = "inspector-section";
+        pSec.textContent = `Placements in scene (${insts.length})`;
+        body.appendChild(pSec);
+        if (insts.length === 0) {
+          const none = document.createElement("div");
+          none.className = "inspector-row";
+          none.textContent = "Not placed yet — use “Place in scene”.";
+          body.appendChild(none);
+        } else {
+          for (const inst of insts) {
+            const c = inst.centreMetres || [0, 0, 0];
+            const row = document.createElement("div");
+            row.className = "inspector-row clickable";
+            row.textContent = `${inst.id} · centre ${fmtM(c[0])}, ${fmtM(c[1])}, ${fmtM(c[2])} m · yaw ${inst.yaw}°`;
+            row.title = "Jump to this placement in Instances";
+            row.addEventListener("click", () => goToPlacement(inst.id, o.id));
+            body.appendChild(row);
+          }
+        }
+        const parts = o.parts || [];
+        const partsSec = document.createElement("div");
+        partsSec.className = "inspector-section";
+        partsSec.textContent = `Semantic parts (${parts.length})`;
+        body.appendChild(partsSec);
+        if (parts.length === 0) {
+          const none = document.createElement("div");
+          none.className = "inspector-row";
+          none.textContent = "No semantic parts labelled on this model yet.";
+          body.appendChild(none);
+        } else {
+          const tree = document.createElement("div");
+          tree.className = "inst-parts";
+          appendPartTreeStatic(tree, parts);
+          body.appendChild(tree);
+        }
+        return;
+      }
+      if (state.inspectedObjectId && !inspected) state.inspectedObjectId = null;
+      const hint = document.createElement("div");
+      hint.className = "tab-hint";
+      hint.textContent = "Objects are reusable models (script + geometry + semantic parts). Click a model to inspect it; use Instances for placements and per-instance parts.";
+      body.appendChild(hint);
+      if (d.world.objects.length === 0) {
+        const note = document.createElement("div");
+        note.className = "empty-note";
+        note.textContent = "No objects in the accepted world yet.";
+        body.appendChild(note);
+        return;
+      }
+      const usage = new Map();
+      for (const inst of d.world.instances) usage.set(inst.objectId, (usage.get(inst.objectId) || 0) + 1);
+      for (const o of d.world.objects) {
+        const div = document.createElement("div");
+        div.className = "list-item";
+        const uses = usage.get(o.id) || 0;
+        const editRec = d.objectEdits ? d.objectEdits[o.id] : null;
+        div.innerHTML =
+          `<div class="title">${esc(o.id)}${editRec?.candidate ? ' <span class="badge pending">candidate</span>' : ""}</div>` +
+          `<div class="sub">${fmtM(o.metres[0])}×${fmtM(o.metres[1])}×${fmtM(o.metres[2])} m · ${uses} placement${uses === 1 ? "" : "s"}${(o.parts || []).length ? ` · ${(o.parts || []).length} parts` : ""}<br />${o.w}×${o.d}×${o.h} vox @ ${o.density} vox/m · ${o.voxels} vox · ${o.colors} colours</div>`;
+        div.addEventListener("click", () => openInspector(o.id));
+        body.appendChild(div);
+      }
+    } else if (state.tab === "references") {
+      if (d.references.length === 0) {
+        body.innerHTML = '<div class="empty-note">No references yet. Attach reference images in the chat; the agent can also add web references.</div>';
+        return;
+      }
+      body.innerHTML = "";
+      for (const r of d.references) {
+        const div = document.createElement("div");
+        div.className = "ref-item";
+        div.innerHTML =
+          `<img src="${esc(r.url)}" alt="" loading="lazy" />` +
+          `<div><div class="title">${esc(r.title || r.id)} <span class="badge">${esc(r.kind)}</span></div>` +
+          `<div class="sub">${esc(r.caption || "")}${r.sourceUrl ? `<br />${esc(r.sourceUrl)}` : ""}</div></div>`;
+        div.addEventListener("click", () => openLightbox(r.url, r.title || r.id));
+        body.appendChild(div);
+      }
+    } else if (state.tab === "history") {
+      body.innerHTML = "";
+      const section = (title) => {
+        const h = document.createElement("div");
+        h.className = "hist-section";
+        h.textContent = title;
+        body.appendChild(h);
+      };
+      section("Recent changes");
+      if (d.revision.revisions.length === 0) {
+        const note = document.createElement("div");
+        note.className = "empty-note";
+        note.textContent = "No accepted changes yet.";
+        body.appendChild(note);
+      }
+      const revs = d.revision.revisions.slice().reverse();
+      for (const rev of revs) {
+        const div = document.createElement("div");
+        div.className = "list-item" + (rev.number === d.revision.current ? " selected" : "");
+        div.innerHTML =
+          `<div class="title">Revision ${rev.number}${rev.number === d.revision.current ? " · current" : ""}</div>` +
+          `<div class="sub" title="${esc(rev.reason || "")}">${esc(friendlyRevisionReason(rev.reason))}<br />${fmtTime(rev.createdAt)}</div>`;
+        body.appendChild(div);
+      }
+      if (d.proposals.length > 0) {
+        section("Proposals");
+        for (const p of d.proposals) {
+          const div = document.createElement("div");
+          div.className = "list-item";
+          const pendingCh = (p.changes || []).filter((c) => c.status === "pending").length;
+          div.innerHTML =
+            `<div class="title">Proposal <span class="badge ${esc(p.status)}">${esc(p.status)}</span></div>` +
+            `<div class="sub" title="${esc(p.summary || "")}">${esc(friendlyText(p.summary || "—", 105))}<br />${esc(proposalChangeSummary(p))} · ${fmtTime(p.createdAt)}</div>`;
+          if (pendingCh > 0) {
+            div.addEventListener("click", () => {
+              selectReviewProposal(p, true);
+            });
+            div.style.cursor = "pointer";
+            div.title = "Click to review this proposal in the viewport";
+          }
+          body.appendChild(div);
+        }
+      }
+      if (Array.isArray(d.plans) && d.plans.length > 0) {
+        section("Plans");
+        for (const plan of d.plans) {
+          const div = document.createElement("div");
+          div.className = "list-item";
+          div.innerHTML =
+            `<div class="title">Plan <span class="badge ${esc(plan.status)}">${esc(planStatusLabel(plan.status))}</span></div>` +
+            `<div class="sub" title="${esc(plan.goal || "")}">${esc(friendlyText(plan.goal || "—", 95))}<br />${esc(planStepSummary(plan))}${plan.supersedes ? " · revised" : ""} · ${fmtTime(plan.createdAt)}</div>`;
+          body.appendChild(div);
+        }
+      }
+    }
+  }
+
+  // ------------------------------------------------------------- viewport
+
+  function basis(yawDeg, elevDeg) {
+    const y = (yawDeg * Math.PI) / 180;
+    const e = (elevDeg * Math.PI) / 180;
+    const sy = Math.sin(y), cy = Math.cos(y), se = Math.sin(e), ce = Math.cos(e);
+    const forward = [-sy * ce, -cy * ce, -se];
+    const right = [cy, -sy, 0];
+    const up = [
+      forward[1] * right[2] - forward[2] * right[1],
+      forward[2] * right[0] - forward[0] * right[2],
+      forward[0] * right[1] - forward[1] * right[0],
+    ];
+    return { forward, right, up };
+  }
+
+  function frameNavOnBounds(bounds, yawDeg, elevDeg) {
+    const center = [
+      (bounds.min[0] + bounds.max[0]) / 2,
+      (bounds.min[1] + bounds.max[1]) / 2,
+      (bounds.min[2] + bounds.max[2]) / 2,
+    ];
+    const b = basis(yawDeg, elevDeg);
+    let minSx = Infinity, maxSx = -Infinity, minSy = Infinity, maxSy = -Infinity;
+    for (const x of [bounds.min[0], bounds.max[0]]) {
+      for (const y of [bounds.min[1], bounds.max[1]]) {
+        for (const z of [bounds.min[2], bounds.max[2]]) {
+          const dx = x - center[0], dy = y - center[1], dz = z - center[2];
+          const sx = dx * b.right[0] + dy * b.right[1] + dz * b.right[2];
+          const sy = dx * b.up[0] + dy * b.up[1] + dz * b.up[2];
+          if (sx < minSx) minSx = sx;
+          if (sx > maxSx) maxSx = sx;
+          if (sy < minSy) minSy = sy;
+          if (sy > maxSy) maxSy = sy;
+        }
+      }
+    }
+    const spanX = Math.max(0.1, maxSx - minSx);
+    const spanY = Math.max(0.1, maxSy - minSy);
+    const scale = Math.min((FULL.w * 0.78) / spanX, (FULL.h * 0.78) / spanY);
+    return { yaw: yawDeg, elevation: elevDeg, center, scale, framed: false };
+  }
+
+  function snapshotCameraExplicit() {
+    if (!vp.meta || !vp.nav) return;
+    vp.nav = {
+      yaw: vp.meta.yaw,
+      elevation: vp.meta.elevation,
+      center: vp.meta.center.slice(),
+      scale: vp.meta.scale * (FULL.w / vp.meta.width),
+      framed: false,
+    };
+  }
+
+  function activeReviewProposal() {
+    if (!state.data) return null;
+    const pending = pendingProposals(state.data);
+    if (!pending.length) return null;
+    if (state.reviewProposalId) {
+      const p = pending.find((x) => x.id === state.reviewProposalId);
+      if (p) return p;
+    }
+    if (vp.mode === "proposal" && vp.proposalId) {
+      const p = pending.find((x) => x.id === vp.proposalId);
+      if (p) return p;
+    }
+    return pending[0];
+  }
+
+  function selectReviewProposal(p, frame) {
+    state.reviewProposalId = p.id;
+    state.composerTarget = { type: "proposal", id: p.id };
+    snapshotCameraExplicit();
+    vp.mode = "proposal";
+    vp.proposalId = p.id;
+    if (frame) {
+      if (p.focusBounds) {
+        vp.nav = frameNavOnBounds(p.focusBounds, ISO.yaw, ISO.elevation);
+        vp.preset = "iso";
+        setPresetActive("iso");
+      } else if (!vp.nav) {
+        vp.nav = { yaw: ISO.yaw, elevation: ISO.elevation, center: null, scale: null, framed: true };
+        setPresetActive("iso");
+      }
+    }
+    renderViewModeButtons();
+    renderReviewPanel();
+    renderComposer();
+    drawOverlay();
+    requestViewport(false);
+  }
+
+  function activeObjectEditId() {
+    return state.chatTab && state.chatTab !== "scene" ? state.chatTab : null;
+  }
+
+  function activeObjectEditCandidate() {
+    const id = activeObjectEditId();
+    const rec = id && state.data?.objectEdits ? state.data.objectEdits[id] : null;
+    return rec && rec.candidate ? { objectId: id, candidate: rec.candidate } : null;
+  }
+
+  function suggestObjectId(candidate, fallback) {
+    const raw = candidate?.suggestedId || (candidate?.suggestedName || "").toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "");
+    const slug = String(raw || "").slice(0, 40);
+    return slug && /^[a-z0-9]/.test(slug) ? slug : fallback;
+  }
+
+  async function objectEditAction(objectId, action, btn, body) {
+    if (btn) btn.disabled = true;
+    try {
+      const data = await fetchJson(`/api/object-edits/${encodeURIComponent(objectId)}/${action}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body || {}),
+      });
+      if (!data.ok) throw new Error("object edit request failed");
+      if (action === "save-new" && data.objectId) {
+        state.chatTab = "scene";
+        state.inspectedObjectId = data.objectId;
+        state.tab = "objects";
+        vp.mode = "object";
+        vp.objectId = data.objectId;
+        vp.objectVariant = "accepted";
+        vp.nav = null;
+        toast(`Saved as new object “${data.objectId}”`);
+      } else if (action === "save-update") {
+        vp.mode = "object";
+        vp.objectId = objectId;
+        vp.objectVariant = "accepted";
+        toast("Updated model — all placements use the new version");
+      } else if (action === "discard") {
+        vp.objectVariant = "accepted";
+        toast("Discarded candidate");
+      }
+      await refreshState();
+    } catch (err) {
+      toast(err.message || String(err), true);
+      await refreshState();
+    }
+  }
+
+  function renderReviewPanel() {
+    const panel = $("reviewPanel");
+    const centerCol = panel.parentElement;
+    const editId = activeObjectEditId();
+    const editCand = activeObjectEditCandidate();
+    if (editId && editCand) {
+      panel.hidden = false;
+      if (centerCol) centerCol.classList.add("reviewing");
+      const busy = !!(state.data && state.data.activeRun);
+      const cand = editCand.candidate;
+      if ($("reviewAcceptAll")) $("reviewAcceptAll").style.display = "none";
+      if ($("reviewRejectAll")) $("reviewRejectAll").style.display = "none";
+      if ($("reviewCommentBtn")) $("reviewCommentBtn").style.display = "none";
+      const hintEl = document.querySelector("#reviewPanel .comment-row .plan-hint");
+      if (hintEl) hintEl.style.display = "none";
+      $("reviewStatus").textContent = "candidate";
+      $("reviewStatus").className = "badge pending";
+      $("reviewPid").textContent = `Object · ${editId}`;
+      $("reviewSummary").textContent = friendlyText(cand.summary || "Candidate edit", 150);
+      const newName = cand.suggestedName || `${editId} variant`;
+      const newId = suggestObjectId(cand, `${editId}-variant`);
+      $("reviewSummary").title = `${cand.summary || ""}\nSuggested new object: ${newName} (${newId})`;
+      const afterActive = vp.mode === "object" && vp.objectVariant === "candidate";
+      $("reviewBefore").classList.toggle("active", !afterActive);
+      $("reviewAfter").classList.toggle("active", afterActive);
+      $("reviewBefore").disabled = busy;
+      $("reviewAfter").disabled = busy;
+      const wrap = $("reviewChanges");
+      wrap.innerHTML = "";
+      const placements = (state.data.world.instances || []).filter((i) => i.objectId === editId).length;
+      const updateBtn = document.createElement("button");
+      updateBtn.type = "button";
+      updateBtn.className = "primary";
+      updateBtn.textContent = placements > 0 ? `Update model & ${placements} placement${placements === 1 ? "" : "s"}` : "Update model";
+      updateBtn.title = "Save as a new version of this model; every placement updates";
+      updateBtn.disabled = busy;
+      updateBtn.addEventListener("click", () => void objectEditAction(editId, "save-update", updateBtn));
+      const newBtn = document.createElement("button");
+      newBtn.type = "button";
+      newBtn.className = "accept";
+      newBtn.textContent = `Save as new object “${newName}”`;
+      newBtn.title = `Create a new library model with id "${newId}"; original model and placements stay unchanged`;
+      newBtn.disabled = busy;
+      newBtn.addEventListener("click", () => void objectEditAction(editId, "save-new", newBtn, { name: newName, id: newId }));
+      const discardBtn = document.createElement("button");
+      discardBtn.type = "button";
+      discardBtn.className = "reject";
+      discardBtn.textContent = "Discard";
+      discardBtn.disabled = busy;
+      discardBtn.addEventListener("click", () => void objectEditAction(editId, "discard", discardBtn));
+      wrap.appendChild(updateBtn);
+      wrap.appendChild(newBtn);
+      wrap.appendChild(discardBtn);
+      const nameNote = document.createElement("span");
+      nameNote.className = "plan-hint";
+      nameNote.textContent = `Suggested new id: ${newId}`;
+      wrap.appendChild(nameNote);
+      return;
+    }
+    if ($("reviewAcceptAll")) $("reviewAcceptAll").style.display = "";
+    if ($("reviewRejectAll")) $("reviewRejectAll").style.display = "";
+    if ($("reviewCommentBtn")) $("reviewCommentBtn").style.display = "";
+    const hintEl = document.querySelector("#reviewPanel .comment-row .plan-hint");
+    if (hintEl) hintEl.style.display = "";
+    const proposal = activeReviewProposal();
+    if (!proposal) {
+      panel.hidden = true;
+      if (centerCol) centerCol.classList.remove("reviewing");
+      return;
+    }
+    panel.hidden = false;
+    if (centerCol) centerCol.classList.add("reviewing");
+    const busy = !!(state.data && state.data.activeRun);
+    const pendingCount = proposal.changes.filter((c) => c.status === "pending").length;
+    const statusEl = $("reviewStatus");
+    statusEl.textContent = pendingCount > 0 ? `${pendingCount} pending` : proposal.status;
+    statusEl.className = "badge " + (pendingCount > 0 ? "pending" : proposal.status);
+    $("reviewPid").textContent =
+      proposal.id +
+      (proposal.supersedes ? ` · revises ${proposal.supersedes}` : "") +
+      (proposal.supersededBy ? ` · superseded by ${proposal.supersededBy}` : "");
+    $("reviewSummary").textContent = friendlyText(proposal.summary || "", 150) || "Proposal";
+    $("reviewSummary").title = proposal.summary || "";
+    const afterActive = vp.mode === "proposal" && vp.proposalId === proposal.id;
+    $("reviewBefore").classList.toggle("active", !afterActive);
+    $("reviewAfter").classList.toggle("active", afterActive);
+    $("reviewBefore").disabled = busy;
+    $("reviewAfter").disabled = busy;
+    $("reviewAcceptAll").disabled = busy || pendingCount === 0;
+    $("reviewRejectAll").disabled = busy || pendingCount === 0;
+    $("reviewAcceptAll").textContent = `Accept all (${pendingCount})`;
+    $("reviewRejectAll").textContent = "Reject all";
+    $("reviewCommentBtn").disabled = busy;
+
+    const wrap = $("reviewChanges");
+    wrap.innerHTML = "";
+    for (const c of proposal.changes) {
+      const span = document.createElement("span");
+      span.className = "review-change " + c.status;
+      span.title = c.summary || "";
+      span.innerHTML =
+        `<span class="rc-kind">${esc(changeKindLabel(c.kind))}</span>` +
+        `<span class="rc-sum">${esc(c.summary)}</span>` +
+        `<span class="badge ${esc(c.status)}">${esc(c.status)}</span>`;
+      if (c.status === "pending" && !busy) {
+        const acc = document.createElement("button");
+        acc.type = "button";
+        acc.className = "accept";
+        acc.textContent = "Accept";
+        acc.addEventListener("click", (e) => {
+          e.stopPropagation();
+          reviewChanges(proposal.id, [c.id], "accept", acc);
+        });
+        const rej = document.createElement("button");
+        rej.type = "button";
+        rej.className = "reject";
+        rej.textContent = "Reject";
+        rej.addEventListener("click", (e) => {
+          e.stopPropagation();
+          reviewChanges(proposal.id, [c.id], "reject", rej);
+        });
+        span.appendChild(acc);
+        span.appendChild(rej);
+      }
+      wrap.appendChild(span);
+    }
+  }
+
+  function isPartSelected(objectId, partId, instanceId) {
+    return state.selections.some(
+      (g) =>
+        g.kind === "part" &&
+        g.raw &&
+        g.raw.kind === "part" &&
+        g.raw.objectId === objectId &&
+        g.raw.partId === partId &&
+        (g.raw.instanceId || undefined) === (instanceId || undefined),
+    );
+  }
+
+  function appendPartTree(container, parts, opts) {
+    const { objectId, instanceId } = opts;
+    const ids = new Set(parts.map((p) => p.id));
+    const children = new Map();
+    const roots = [];
+    for (const p of parts) {
+      if (p.parentId && ids.has(p.parentId)) {
+        if (!children.has(p.parentId)) children.set(p.parentId, []);
+        children.get(p.parentId).push(p);
+      } else {
+        roots.push(p);
+      }
+    }
+    const sortParts = (a, b) => String(a.kind).localeCompare(String(b.kind)) || String(a.label || a.id).localeCompare(String(b.label || b.id));
+    roots.sort(sortParts);
+    for (const arr of children.values()) arr.sort(sortParts);
+    const visited = new Set();
+    const renderNode = (part, depth) => {
+      if (visited.has(part.id)) return;
+      visited.add(part.id);
+      const row = document.createElement("div");
+      row.className = "inst-part-row";
+      row.style.paddingLeft = depth * 12 + "px";
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "part-chip" + (isPartSelected(objectId, part.id, instanceId) ? " selected" : "");
+      chip.title = `${part.kind} · ${part.id}${instanceId ? " on " + instanceId : " (all placements)"}`;
+      chip.innerHTML = `<span class="pkind">${esc(part.kind)}</span>${esc(part.label || part.id)}`;
+      chip.addEventListener("click", (e) => {
+        e.stopPropagation();
+        void togglePartSelection(objectId, part.id, instanceId);
+      });
+      row.appendChild(chip);
+      container.appendChild(row);
+      for (const child of children.get(part.id) || []) renderNode(child, depth + 1);
+    };
+    for (const r of roots) renderNode(r, 0);
+    for (const p of parts) if (!visited.has(p.id)) renderNode(p, 0);
+  }
+
+  function appendPartTreeStatic(container, parts) {
+    const ids = new Set(parts.map((p) => p.id));
+    const children = new Map();
+    const roots = [];
+    for (const p of parts) {
+      if (p.parentId && ids.has(p.parentId)) {
+        if (!children.has(p.parentId)) children.set(p.parentId, []);
+        children.get(p.parentId).push(p);
+      } else roots.push(p);
+    }
+    const sortParts = (a, b) => String(a.kind).localeCompare(String(b.kind)) || String(a.label || a.id).localeCompare(String(b.label || b.id));
+    roots.sort(sortParts);
+    for (const arr of children.values()) arr.sort(sortParts);
+    const visited = new Set();
+    const renderNode = (part, depth) => {
+      if (visited.has(part.id)) return;
+      visited.add(part.id);
+      const row = document.createElement("div");
+      row.className = "inst-part-row";
+      row.style.paddingLeft = depth * 12 + "px";
+      const chip = document.createElement("span");
+      chip.className = "part-chip static";
+      chip.style.cursor = "default";
+      chip.title = `${part.kind} · ${part.id}`;
+      chip.innerHTML = `<span class="pkind">${esc(part.kind)}</span>${esc(part.label || part.id)}`;
+      row.appendChild(chip);
+      container.appendChild(row);
+      for (const child of children.get(part.id) || []) renderNode(child, depth + 1);
+    };
+    for (const r of roots) renderNode(r, 0);
+    for (const p of parts) if (!visited.has(p.id)) renderNode(p, 0);
+  }
+
+  async function togglePartSelection(objectId, partId, instanceId) {
+    const idx = state.selections.findIndex(
+      (g) =>
+        g.kind === "part" &&
+        g.raw &&
+        g.raw.kind === "part" &&
+        g.raw.objectId === objectId &&
+        g.raw.partId === partId &&
+        (g.raw.instanceId || undefined) === (instanceId || undefined),
+    );
+    if (idx >= 0) {
+      state.selections.splice(idx, 1);
+      selectionsChanged();
+      return;
+    }
+    if (state.selections.length >= 8) {
+      toast("At most 8 selection groups per message.", true);
+      return;
+    }
+    try {
+      const group = await resolveSelectionSeed(
+        { kind: "part", objectId, partId, ...(instanceId ? { instanceId } : {}) },
+        state.selections.length + 1,
+      );
+      state.selections.push(group);
+      selectionsChanged();
+    } catch (err) {
+      toast(err.message || String(err), true);
+    }
+  }
+
+  function renderViewModeButtons() {
+    const container = $("viewModes");
+    container.innerHTML = "";
+    const d = state.data;
+    if (vp.mode === "object") {
+      const addObj = (label, variant, title) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.textContent = label;
+        b.title = title;
+        b.classList.toggle("active", (vp.objectVariant || "accepted") === variant);
+        b.addEventListener("click", () => {
+          if ((vp.objectVariant || "accepted") === variant) return;
+          snapshotCameraExplicit();
+          vp.objectVariant = variant;
+          renderViewModeButtons();
+          renderReviewPanel();
+          requestViewport(false);
+        });
+        container.appendChild(b);
+      };
+      addObj("Model · current", "accepted", "Current accepted model version");
+      const editRec = d?.objectEdits?.[vp.objectId];
+      if (editRec?.candidate) addObj("Candidate", "candidate", "Candidate version from the Object-edit tab");
+      return;
+    }
+    const add = (label, mode, proposalId, title) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = label;
+      if (title) b.title = title;
+      b.classList.toggle("active", vp.mode === mode && (mode !== "proposal" || vp.proposalId === proposalId));
+      b.addEventListener("click", () => {
+        if (vp.mode === mode && vp.proposalId === proposalId) return;
+        snapshotCameraExplicit();
+        vp.mode = mode;
+        vp.proposalId = proposalId;
+        if (mode === "proposal" && proposalId) state.reviewProposalId = proposalId;
+        renderViewModeButtons();
+        renderReviewPanel();
+        drawOverlay();
+        requestViewport(false);
+      });
+      container.appendChild(b);
+    };
+    add("Accepted world", "accepted", null, "The currently accepted world");
+    if (d) {
+      for (const p of pendingProposals(d)) {
+        const n = groupChanges(p).filter((g) => g.changes.some((c) => c.status === "pending")).length;
+        add(`Proposal preview (${n})`, "proposal", p.id, p.summary || "");
+      }
+    }
+  }
+
+  function renderPresetButtons() {
+    const container = $("presets");
+    for (const [id, label] of PRESETS) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = label;
+      b.dataset.preset = id;
+      b.title = label + " view (auto-fit)";
+      b.addEventListener("click", () => {
+        const p = PRESETS.find((x) => x[0] === id);
+        vp.nav = { yaw: p[2], elevation: p[3], center: null, scale: null, framed: true };
+        vp.preset = id;
+        setPresetActive(id);
+        clearTimeout(vp.settleTimer);
+        requestViewport(false);
+      });
+      container.appendChild(b);
+    }
+  }
+
+  function setPresetActive(id) {
+    for (const b of $("presets").querySelectorAll("button")) b.classList.toggle("active", b.dataset.preset === id);
+  }
+
+  function resetCamera() {
+    vp.nav = { yaw: ISO.yaw, elevation: ISO.elevation, center: null, scale: null, framed: true };
+    vp.preset = "iso";
+    setPresetActive("iso");
+    clearTimeout(vp.settleTimer);
+    requestViewport(false);
+  }
+
+  function syncClipRange() {
+    const d = state.data;
+    const maxH = d ? Math.max(0.05, Math.round((d.world.maxHeightM || 0) * 100) / 100) : 3;
+    vp.maxH = maxH;
+    const range = $("clipRange");
+    range.max = String(maxH);
+    range.step = maxH > 8 ? "0.1" : "0.05";
+    if (vp.clipM !== null && vp.clipM >= maxH - 0.001) vp.clipM = null;
+    range.value = String(vp.clipM === null ? maxH : vp.clipM);
+    $("clipVal").textContent = vp.clipM === null ? "off" : "< " + fmtM(vp.clipM) + " m";
+    const hasGeom = d && d.world.instances.length > 0;
+    range.disabled = !hasGeom || vp.mode === "object";
+  }
+
+  function viewportContextKey() {
+    const rec = vp.mode === "object" && vp.objectId ? state.data?.objectEdits?.[vp.objectId] : null;
+    return [
+      vp.mode,
+      vp.mode === "proposal" ? vp.proposalId || "" : "",
+      vp.mode === "object" ? `${vp.objectId || ""}:${vp.objectVariant || "accepted"}:${rec?.candidate?.object?.hash || ""}` : "",
+      state.data?.revision?.current ?? "",
+    ].join("|");
+  }
+
+  function viewportUrl(fast) {
+    const size = fast ? FAST : FULL;
+    const q = new URLSearchParams();
+    if (vp.mode === "object") q.set("view", "object");
+    else q.set("view", vp.mode);
+    if (vp.mode === "proposal" && vp.proposalId) q.set("proposalId", vp.proposalId);
+    if (vp.mode === "object" && vp.objectId) {
+      q.set("objectId", vp.objectId);
+      q.set("variant", vp.objectVariant || "accepted");
+    }
+    q.set("w", String(size.w));
+    q.set("h", String(size.h));
+    if (vp.nav) {
+      q.set("yaw", String(vp.nav.yaw));
+      q.set("elevation", String(vp.nav.elevation));
+      if (!vp.nav.framed && vp.nav.center && vp.nav.scale) {
+        q.set("center", vp.nav.center.map((v) => v.toFixed(4)).join(","));
+        q.set("scale", (vp.nav.scale * (size.w / FULL.w)).toFixed(5));
+      }
+    }
+    if (vp.clipM !== null && vp.mode !== "object") q.set("clip", "0," + vp.clipM.toFixed(3));
+    return "/api/render?" + q.toString();
+  }
+
+  function requestViewport(fast) {
+    vp.pending = true;
+    vp.pendingFast = fast === true;
+    void pumpViewport();
+  }
+
+  async function pumpViewport() {
+    if (vp.inFlight || !vp.pending) return;
+    vp.inFlight = true;
+    const fast = vp.pendingFast;
+    vp.pending = false;
+    const ctxKey = viewportContextKey();
+    const url = viewportUrl(fast);
+    const canvas = $("vpCanvas");
+    const ctx = canvas.getContext("2d");
+    try {
+      const res = await fetch(url, { cache: "no-store" });
+      if (!res.ok) {
+        const text = await res.text().catch(() => "");
+        throw new Error(text || "HTTP " + res.status);
+      }
+      const metaHeader = res.headers.get("X-Ash-Meta");
+      const meta = metaHeader ? JSON.parse(metaHeader) : null;
+      const bitmap = await createImageBitmap(await res.blob());
+      if (viewportContextKey() !== ctxKey) {
+        // A stale response from a previous viewport context (mode/proposal/object/revision):
+        // discard it; the latest pending request will render the current context.
+        if (bitmap.close) bitmap.close();
+        return;
+      }
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      const overlayCanvas = $("vpOverlay");
+      if (overlayCanvas.width !== bitmap.width || overlayCanvas.height !== bitmap.height) {
+        overlayCanvas.width = bitmap.width;
+        overlayCanvas.height = bitmap.height;
+      }
+      ctx.imageSmoothingEnabled = false;
+      ctx.fillStyle = "#22252b";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(bitmap, 0, 0);
+      if (bitmap.close) bitmap.close();
+      vp.hasImage = true;
+      vp.errorMsg = "";
+      $("vpMessage").classList.remove("on");
+      if (meta) {
+        vp.meta = meta;
+        if (vp.nav && vp.nav.framed && meta.center && Number.isFinite(meta.scale) && meta.scale > 0) {
+          vp.nav.center = meta.center;
+          vp.nav.scale = meta.scale * (FULL.w / meta.width);
+        }
+        updateViewportStats(meta);
+      }
+      drawOverlay();
+    } catch (err) {
+      if (viewportContextKey() !== ctxKey) return;
+      vp.errorMsg = err && err.message ? err.message : String(err);
+      if (vp.errorMsg.includes("No placed geometry") || vp.errorMsg.includes("no placed instances")) {
+        $("vpMessage").innerHTML = "Nothing here yet.<br />Describe what you want to build in the chat — attach reference images if you have them.";
+      } else {
+        $("vpMessage").innerHTML = esc(vp.errorMsg);
+      }
+      $("vpMessage").classList.add("on");
+      $("vpStats").textContent = "";
+    } finally {
+      vp.inFlight = false;
+      if (vp.pending) void pumpViewport();
+    }
+  }
+
+  function updateViewportStats(meta) {
+    if (vp.mode === "object") {
+      const label = `model "${vp.objectId}" · ${vp.objectVariant === "candidate" ? "candidate" : "current"}`;
+      $("vpStats").textContent =
+        `${label} · ${meta.width}×${meta.height} · yaw ${fmtM(meta.yaw, 1)}° elev ${fmtM(meta.elevation, 1)}° · ${fmtM(meta.scale, 1)} px/m · ${Math.round(meta.ms)} ms`;
+      return;
+    }
+    const label = vp.mode === "proposal" ? "proposal preview" : "accepted world";
+    const clip = vp.clipM === null ? "full" : "clip < " + fmtM(vp.clipM) + " m";
+    $("vpStats").textContent =
+      `${label} · ${meta.width}×${meta.height} · yaw ${fmtM(meta.yaw, 1)}° elev ${fmtM(meta.elevation, 1)}° · ${fmtM(meta.scale, 1)} px/m · ${clip} · ${Math.round(meta.ms)} ms`;
+  }
+
+  function ensureViewportAfterState() {
+    const d = state.data;
+    if (!d) return;
+    if (vp.mode === "object") {
+      if (!vp.nav) {
+        vp.nav = { yaw: ISO.yaw, elevation: ISO.elevation, center: null, scale: null, framed: true };
+        setPresetActive("iso");
+      }
+      clearTimeout(vp.settleTimer);
+      requestViewport(false);
+      return;
+    }
+    const hasGeom = d.world.instances.length > 0;
+    if (vp.mode === "accepted" && !hasGeom) {
+      // nothing placed yet; show placeholder (proposal previews may still have geometry)
+      $("vpMessage").innerHTML = "Nothing here yet.<br />Describe what you want to build in the chat — attach reference images if you have them.";
+      $("vpMessage").classList.add("on");
+      $("vpStats").textContent = "";
+      vp.nav = null;
+      vp.hasImage = false;
+      return;
+    }
+    if (!vp.nav) {
+      vp.nav = { yaw: ISO.yaw, elevation: ISO.elevation, center: null, scale: null, framed: true };
+      setPresetActive("iso");
+    }
+    clearTimeout(vp.settleTimer);
+    requestViewport(false);
+  }
+
+  // ------------------------------------------- viewport selection & input
+
+  const canvasEl = $("vpCanvas");
+
+  function cameraForSelection() {
+    const meta = vp.meta;
+    if (!meta) return null;
+    return {
+      yaw: meta.yaw,
+      elevation: meta.elevation,
+      centerMetres: meta.center,
+      scalePxPerM: meta.scale,
+      width: meta.width,
+      height: meta.height,
+    };
+  }
+
+  function pixelFromEvent(e) {
+    const meta = vp.meta;
+    if (!meta) return null;
+    const rect = canvasEl.getBoundingClientRect();
+    const k = rect.width > 0 ? meta.width / rect.width : 1;
+    const px = Math.floor((e.clientX - rect.left) * k);
+    const py = Math.floor((e.clientY - rect.top) * k);
+    return [clamp(px, 0, meta.width - 1), clamp(py, 0, meta.height - 1)];
+  }
+
+  function projectMetres(pt, meta) {
+    const b = basis(meta.yaw, meta.elevation);
+    const dx = pt[0] - meta.center[0];
+    const dy = pt[1] - meta.center[1];
+    const dz = pt[2] - meta.center[2];
+    const sx = meta.width / 2 + (dx * b.right[0] + dy * b.right[1] + dz * b.right[2]) * meta.scale;
+    const sy = meta.height / 2 - (dx * b.up[0] + dy * b.up[1] + dz * b.up[2]) * meta.scale;
+    return [sx, sy];
+  }
+
+  function drawOverlayTag(ctx, text, x, y, color, scaleF) {
+    const fs = Math.max(9, Math.round(13 * scaleF));
+    ctx.font = `${fs}px ui-sans-serif, system-ui, sans-serif`;
+    ctx.textBaseline = "top";
+    const tw = ctx.measureText(text).width;
+    const padX = Math.round(4 * scaleF);
+    const padY = Math.round(2 * scaleF);
+    const tx = clamp(x, 2, Math.max(2, ctx.canvas.width - tw - padX * 2 - 2));
+    const ty = clamp(y, 2, Math.max(2, ctx.canvas.height - fs - padY * 2 - 2));
+    ctx.fillStyle = color;
+    ctx.globalAlpha = 0.92;
+    ctx.fillRect(tx, ty, tw + padX * 2, fs + padY * 2);
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = "#15171b";
+    ctx.fillText(text, tx + padX, ty + padY);
+  }
+
+  function drawSelectionGroup(ctx, g, idx, meta) {
+    const color = SELECTION_COLORS[idx % SELECTION_COLORS.length];
+    const scaleF = Math.max(0.8, meta.width / 800);
+    const lineW = Math.max(1.5, meta.width / 480);
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = lineW;
+    ctx.setLineDash([Math.max(4, 6 * scaleF), Math.max(3, 4 * scaleF)]);
+    let labelPos = null;
+    const b = g.boundsMetres;
+    if (g.kind === "pin" && g.pin) {
+      const [sx, sy] = projectMetres(g.pin.worldMetres, meta);
+      const r = Math.max(4, 6 * scaleF);
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.arc(sx, sy, r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(sx - r * 1.8, sy);
+      ctx.lineTo(sx + r * 1.8, sy);
+      ctx.moveTo(sx, sy - r * 1.8);
+      ctx.lineTo(sx, sy + r * 1.8);
+      ctx.stroke();
+      labelPos = [sx + r + 4, sy - r];
+    } else if ((g.kind === "area" || g.kind === "part") && b) {
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      for (const x of [b.min[0], b.max[0]]) for (const y of [b.min[1], b.max[1]]) for (const z of [b.min[2], b.max[2]]) {
+        const [sx, sy] = projectMetres([x, y, z], meta);
+        if (sx < minX) minX = sx;
+        if (sx > maxX) maxX = sx;
+        if (sy < minY) minY = sy;
+        if (sy > maxY) maxY = sy;
+      }
+      ctx.strokeRect(minX, minY, Math.max(1, maxX - minX), Math.max(1, maxY - minY));
+      labelPos = [minX, minY - 4];
+    } else if ((g.kind === "instances" || g.kind === "object") && state.data) {
+      const wanted = g.kind === "instances" && g.raw && g.raw.kind === "instances" ? new Set(g.raw.instanceIds) : null;
+      const objIds = g.kind === "object" && g.raw && g.raw.kind === "object" ? new Set(g.raw.objectIds) : null;
+      let first = null;
+      let matched = false;
+      if (g.view !== "proposal") {
+        for (const inst of state.data.world.instances || []) {
+          const match = wanted ? wanted.has(inst.id) : objIds && objIds.has(inst.objectId);
+          if (!match || !inst.originMetres || !inst.footprintMetres) continue;
+          matched = true;
+          const o = inst.originMetres;
+          const f = inst.footprintMetres;
+          const h = inst.heightMetres;
+          const corners = [
+            [o[0], o[1], o[2]], [o[0] + f[0], o[1], o[2]], [o[0] + f[0], o[1] + f[1], o[2]], [o[0], o[1] + f[1], o[2]],
+            [o[0], o[1], o[2] + h], [o[0] + f[0], o[1], o[2] + h], [o[0] + f[0], o[1] + f[1], o[2] + h], [o[0], o[1] + f[1], o[2] + h],
+          ].map((pt) => projectMetres(pt, meta));
+          const edges = [[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]];
+          ctx.beginPath();
+          for (const [a, c] of edges) {
+            ctx.moveTo(corners[a][0], corners[a][1]);
+            ctx.lineTo(corners[c][0], corners[c][1]);
+          }
+          ctx.stroke();
+          if (!first) first = corners[0];
+        }
+      }
+      if (!matched && b) {
+        // Proposal-preview selections may refer to instances/objects not in the accepted world yet:
+        // draw the resolved preview bounds instead.
+        const pts = {};
+        for (const xi of [0, 1]) {
+          for (const yi of [0, 1]) {
+            for (const zi of [0, 1]) {
+              pts[`${xi}${yi}${zi}`] = projectMetres([xi ? b.max[0] : b.min[0], yi ? b.max[1] : b.min[1], zi ? b.max[2] : b.min[2]], meta);
+            }
+          }
+        }
+        const pairs = [
+          ["000", "100"], ["100", "110"], ["110", "010"], ["010", "000"],
+          ["001", "101"], ["101", "111"], ["111", "011"], ["011", "001"],
+          ["000", "001"], ["100", "101"], ["110", "111"], ["010", "011"],
+        ];
+        ctx.beginPath();
+        for (const [a, c] of pairs) {
+          ctx.moveTo(pts[a][0], pts[a][1]);
+          ctx.lineTo(pts[c][0], pts[c][1]);
+        }
+        ctx.stroke();
+        first = pts["001"];
+      }
+      if (first) labelPos = [first[0], first[1] - 4];
+    } else if (b) {
+      const [sx, sy] = projectMetres([(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, b.max[2]], meta);
+      labelPos = [sx, sy];
+    }
+    if (labelPos) {
+      const snap = g.snappedParts && g.snappedParts.length > 0 ? g.snappedParts[0] : null;
+      const semantic = snap ? snap.label || snap.kind || snap.partId : null;
+      const labelText = semantic || (g.kind === "part" ? g.label || g.kind : selectionKindWord(g.kind));
+      drawOverlayTag(ctx, `#${idx + 1} ${labelText}`, labelPos[0], labelPos[1], color, scaleF);
+    }
+    ctx.restore();
+  }
+
+  function drawOverlay() {
+    const overlay = $("vpOverlay");
+    if (!overlay) return;
+    const ctx = overlay.getContext("2d");
+    ctx.clearRect(0, 0, overlay.width, overlay.height);
+    const meta = vp.meta;
+    if (!meta || (vp.mode !== "accepted" && vp.mode !== "proposal")) return;
+    const scaleF = Math.max(0.8, meta.width / 800);
+    if (state.marquee) {
+      const m = state.marquee;
+      ctx.save();
+      ctx.fillStyle = "rgba(127, 183, 201, 0.14)";
+      ctx.strokeStyle = "#7fb7c9";
+      ctx.lineWidth = Math.max(1.5, meta.width / 480);
+      ctx.setLineDash([Math.max(4, 6 * scaleF), Math.max(3, 4 * scaleF)]);
+      const x = Math.min(m.x0, m.x1);
+      const y = Math.min(m.y0, m.y1);
+      const w = Math.abs(m.x1 - m.x0);
+      const h = Math.abs(m.y1 - m.y0);
+      ctx.fillRect(x, y, w, h);
+      ctx.strokeRect(x, y, w, h);
+      ctx.restore();
+    }
+    state.selections.forEach((g, idx) => drawSelectionGroup(ctx, g, idx, meta));
+  }
+
+  function currentProposalViewId() {
+    return vp.mode === "proposal" && vp.proposalId ? vp.proposalId : undefined;
+  }
+
+  async function resolveSelectionSeed(seed, index) {
+    const proposalId = currentProposalViewId();
+    const res = await fetchJson("/api/select", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ seed, index, ...(proposalId ? { proposalId } : {}) }),
+    });
+    return res.selection;
+  }
+
+  function selectionsChanged() {
+    renderComposer();
+    renderSidebar();
+    updateSendDisabled();
+    drawOverlay();
+  }
+
+  async function addSelectionSeed(seed) {
+    if (state.selections.length >= 8) {
+      toast("At most 8 selection groups per message.", true);
+      return;
+    }
+    try {
+      const group = await resolveSelectionSeed(seed, state.selections.length + 1);
+      state.selections.push(group);
+      selectionsChanged();
+    } catch (err) {
+      toast(err.message || String(err), true);
+    }
+  }
+
+  function removeSelection(idx) {
+    state.selections.splice(idx, 1);
+    selectionsChanged();
+  }
+
+  function clearSelections() {
+    if (!state.selections.length) return;
+    state.selections = [];
+    selectionsChanged();
+  }
+
+  async function toggleInstanceSelection(id) {
+    const existingIdx = state.selections.findIndex((g) => g.kind === "instances");
+    const existing = existingIdx >= 0 ? state.selections[existingIdx] : null;
+    const currentIds = existing && existing.raw && existing.raw.kind === "instances" ? existing.raw.instanceIds.slice() : [];
+    const nextIds = currentIds.includes(id) ? currentIds.filter((x) => x !== id) : [...currentIds, id];
+    if (nextIds.length === 0) {
+      if (existingIdx >= 0) state.selections.splice(existingIdx, 1);
+      selectionsChanged();
+      return;
+    }
+    try {
+      const index = existingIdx >= 0 ? existingIdx + 1 : state.selections.length + 1;
+      const group = await resolveSelectionSeed({ kind: "instances", instanceIds: nextIds }, index);
+      if (existingIdx >= 0) state.selections[existingIdx] = group;
+      else state.selections.push(group);
+      selectionsChanged();
+    } catch (err) {
+      toast(err.message || String(err), true);
+    }
+  }
+
+  async function toggleObjectSelection(id) {
+    const existingIdx = state.selections.findIndex((g) => g.kind === "object");
+    const existing = existingIdx >= 0 ? state.selections[existingIdx] : null;
+    const currentIds = existing && existing.raw && existing.raw.kind === "object" ? existing.raw.objectIds.slice() : [];
+    const nextIds = currentIds.includes(id) ? currentIds.filter((x) => x !== id) : [...currentIds, id];
+    if (nextIds.length === 0) {
+      if (existingIdx >= 0) state.selections.splice(existingIdx, 1);
+      selectionsChanged();
+      return;
+    }
+    try {
+      const index = existingIdx >= 0 ? existingIdx + 1 : state.selections.length + 1;
+      const group = await resolveSelectionSeed({ kind: "object", objectIds: nextIds }, index);
+      if (existingIdx >= 0) state.selections[existingIdx] = group;
+      else state.selections.push(group);
+      selectionsChanged();
+    } catch (err) {
+      toast(err.message || String(err), true);
+    }
+  }
+
+  function renderSelectModes() {
+    const container = $("selectModes");
+    container.innerHTML = "";
+    const modes = [
+      ["object", "Object", "Object select: click an instance to add/remove it from the instance selection; drag orbits"],
+      ["part", "Part", "Part select: click a point to select the semantic part under it (annotated by the agent); drag orbits"],
+      ["pin", "Pin", "Pin select: click a point on geometry to add a pin selection; drag orbits"],
+      ["area", "Area", "Area select: drag a rectangle to select visible geometry (shift-drag or right-drag pans)"],
+    ];
+    for (const [mode, label, title] of modes) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = label;
+      b.title = title;
+      b.classList.toggle("active", state.selectMode === mode);
+      b.addEventListener("click", () => setSelectMode(mode));
+      container.appendChild(b);
+    }
+  }
+
+  function setSelectMode(mode) {
+    state.selectMode = mode;
+    renderSelectModes();
+    canvasEl.style.cursor = mode === "area" || mode === "pin" ? "crosshair" : "";
+  }
+
+  async function pickAtPixel(pixel) {
+    const camera = cameraForSelection();
+    if (!camera) return null;
+    const proposalId = currentProposalViewId();
+    const data = await fetchJson("/api/pick", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ camera, pixel, ...(proposalId ? { proposalId } : {}) }),
+    });
+    return data.hit || null;
+  }
+
+  async function handleViewportClick(d) {
+    if (vp.mode !== "accepted" && vp.mode !== "proposal") return;
+    const camera = cameraForSelection();
+    if (!camera || !d.startPx) return;
+    const pixel = d.startPx;
+    if (state.selectMode === "object") {
+      try {
+        const hit = await pickAtPixel(pixel);
+        if (!hit) {
+          toast("No object under that point.", true);
+          return;
+        }
+        await toggleInstanceSelection(hit.instanceId);
+      } catch (err) {
+        toast(err.message || String(err), true);
+      }
+    } else if (state.selectMode === "part") {
+      try {
+        const hit = await pickAtPixel(pixel);
+        if (!hit) {
+          toast("No object under that point.", true);
+          return;
+        }
+        if (!hit.part) {
+          toast("No semantic part at that point — ask the agent to label parts, or use Pin/Area for exact voxels.", true);
+          return;
+        }
+        await togglePartSelection(hit.part.objectId, hit.part.partId, hit.instanceId);
+      } catch (err) {
+        toast(err.message || String(err), true);
+      }
+    } else if (state.selectMode === "pin") {
+      await addSelectionSeed({ kind: "pin", camera, pixel: [pixel[0], pixel[1]] });
+    }
+  }
+
+  canvasEl.addEventListener("contextmenu", (e) => e.preventDefault());
+  canvasEl.addEventListener("pointerdown", (e) => {
+    if (!vp.nav || !vp.meta) return;
+    if (e.button !== 0 && e.button !== 1 && e.button !== 2) return;
+    if (state.selectMode === "area" && e.button === 0 && !e.shiftKey) {
+      if (vp.mode !== "accepted" && vp.mode !== "proposal") return;
+      const pStart = pixelFromEvent(e);
+      if (!pStart) return;
+      vp.dragging = {
+        mode: "area",
+        x: e.clientX,
+        y: e.clientY,
+        pointerId: e.pointerId,
+        startPx: pStart,
+        startClientX: e.clientX,
+        startClientY: e.clientY,
+      };
+      try { canvasEl.setPointerCapture(e.pointerId); } catch (_) {}
+      e.preventDefault();
+      return;
+    }
+    const mode = e.button === 0 && !e.shiftKey ? "orbit" : "pan";
+    const pStart = pixelFromEvent(e);
+    vp.dragging = {
+      mode,
+      x: e.clientX,
+      y: e.clientY,
+      pointerId: e.pointerId,
+      startPx: pStart,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      moved: false,
+    };
+    try { canvasEl.setPointerCapture(e.pointerId); } catch (_) {}
+    canvasEl.classList.add("dragging");
+    clearTimeout(vp.settleTimer);
+    e.preventDefault();
+  });
+  canvasEl.addEventListener("pointermove", (e) => {
+    const d = vp.dragging;
+    if (!d || e.pointerId !== d.pointerId) return;
+    if (d.mode === "area") {
+      const cur = pixelFromEvent(e);
+      if (!cur) return;
+      state.marquee = { x0: d.startPx[0], y0: d.startPx[1], x1: cur[0], y1: cur[1] };
+      drawOverlay();
+      return;
+    }
+    const dx = e.clientX - d.x;
+    const dy = e.clientY - d.y;
+    if (dx === 0 && dy === 0) return;
+    d.x = e.clientX;
+    d.y = e.clientY;
+    if (Math.abs(e.clientX - d.startClientX) > 3 || Math.abs(e.clientY - d.startClientY) > 3) d.moved = true;
+    if (!vp.nav || !vp.meta) return;
+    setPresetActive(null);
+    if (d.mode === "orbit") {
+      vp.nav.yaw = (((vp.nav.yaw - dx * 0.45) % 360) + 360) % 360;
+      vp.nav.elevation = clamp(vp.nav.elevation + dy * 0.32, 0, 90);
+    } else {
+      const meta = vp.meta;
+      const rect = canvasEl.getBoundingClientRect();
+      const k = rect.width > 0 ? meta.width / rect.width : 1;
+      const { right, up } = basis(vp.nav.yaw, vp.nav.elevation);
+      const px = dx * k;
+      const py = dy * k;
+      const s = meta.scale; // px per metre of the displayed frame
+      vp.nav.center = [
+        vp.nav.center[0] + (-px * right[0] + py * up[0]) / s,
+        vp.nav.center[1] + (-px * right[1] + py * up[1]) / s,
+        vp.nav.center[2] + (-px * right[2] + py * up[2]) / s,
+      ];
+      vp.nav.framed = false;
+    }
+    requestViewport(true);
+  });
+  function endVpDrag(e) {
+    const d = vp.dragging;
+    if (!d) return;
+    if (e && e.pointerId !== undefined && e.pointerId !== d.pointerId) return;
+    vp.dragging = null;
+    canvasEl.classList.remove("dragging");
+    try { canvasEl.releasePointerCapture(d.pointerId); } catch (_) {}
+    if (d.mode === "area") {
+      const r = state.marquee;
+      state.marquee = null;
+      drawOverlay();
+      if (r && Math.abs(r.x1 - r.x0) >= 4 && Math.abs(r.y1 - r.y0) >= 4) {
+        const camera = cameraForSelection();
+        if (camera) {
+          void addSelectionSeed({
+            kind: "area",
+            camera,
+            rect: [
+              Math.min(r.x0, r.x1),
+              Math.min(r.y0, r.y1),
+              Math.max(r.x0, r.x1),
+              Math.max(r.y0, r.y1),
+            ],
+          });
+        }
+      }
+      return;
+    }
+    if (e && e.type === "pointerup" && !d.moved && (state.selectMode === "object" || state.selectMode === "part" || state.selectMode === "pin")) {
+      clearTimeout(vp.settleTimer);
+      void handleViewportClick(d);
+      return;
+    }
+    clearTimeout(vp.settleTimer);
+    vp.settleTimer = setTimeout(() => requestViewport(false), 50);
+  }
+  canvasEl.addEventListener("pointerup", endVpDrag);
+  canvasEl.addEventListener("pointercancel", endVpDrag);
+
+  let wheelSettle = 0;
+  canvasEl.addEventListener("wheel", (e) => {
+    if (!vp.nav || !vp.meta) return;
+    e.preventDefault();
+    const meta = vp.meta;
+    const rect = canvasEl.getBoundingClientRect();
+    const W = meta.width, H = meta.height;
+    const kPix = rect.width > 0 ? W / rect.width : 1;
+    const px = (e.clientX - rect.left) * kPix;
+    const py = (e.clientY - rect.top) * kPix;
+    const oldOut = meta.scale;
+    const zoom = Math.exp(-e.deltaY * 0.0014);
+    const newRef = clamp(vp.nav.scale * zoom, 2, 30000);
+    if (newRef === vp.nav.scale) return;
+    const newOut = newRef * (W / FULL.w);
+    const { right, up } = basis(vp.nav.yaw, vp.nav.elevation);
+    const uu = (px - W / 2) / oldOut;
+    const vv = (H / 2 - py) / oldOut;
+    const f = 1 - oldOut / newOut;
+    vp.nav.center = [
+      vp.nav.center[0] + (uu * right[0] + vv * up[0]) * f,
+      vp.nav.center[1] + (uu * right[1] + vv * up[1]) * f,
+      vp.nav.center[2] + (uu * right[2] + vv * up[2]) * f,
+    ];
+    vp.nav.scale = newRef;
+    vp.nav.framed = false;
+    setPresetActive(null);
+    requestViewport(true);
+    clearTimeout(wheelSettle);
+    wheelSettle = setTimeout(() => requestViewport(false), 150);
+  }, { passive: false });
+  canvasEl.addEventListener("dblclick", () => resetCamera());
+
+  $("resetView").addEventListener("click", resetCamera);
+  $("backToSceneBtn").addEventListener("click", () => switchChatTab("scene"));
+  $("clearSelections").addEventListener("click", clearSelections);
+  function setObjectViewVariant(objectId, variant) {
+    snapshotCameraExplicit();
+    vp.mode = "object";
+    vp.objectId = objectId;
+    vp.objectVariant = variant;
+    renderViewModeButtons();
+    renderReviewPanel();
+    drawOverlay();
+    requestViewport(false);
+  }
+  $("reviewBefore").addEventListener("click", () => {
+    const editCand = activeObjectEditCandidate();
+    if (editCand) {
+      setObjectViewVariant(editCand.objectId, "accepted");
+      return;
+    }
+    const p = activeReviewProposal();
+    if (!p) return;
+    snapshotCameraExplicit();
+    vp.mode = "accepted";
+    vp.proposalId = null;
+    renderViewModeButtons();
+    renderReviewPanel();
+    drawOverlay();
+    requestViewport(false);
+  });
+  $("reviewAfter").addEventListener("click", () => {
+    const editCand = activeObjectEditCandidate();
+    if (editCand) {
+      setObjectViewVariant(editCand.objectId, "candidate");
+      return;
+    }
+    const p = activeReviewProposal();
+    if (!p) return;
+    snapshotCameraExplicit();
+    vp.mode = "proposal";
+    vp.proposalId = p.id;
+    state.reviewProposalId = p.id;
+    renderViewModeButtons();
+    renderReviewPanel();
+    drawOverlay();
+    requestViewport(false);
+  });
+  $("reviewAcceptAll").addEventListener("click", () => {
+    const p = activeReviewProposal();
+    if (p) reviewBatch(p.id, "accept-all", $("reviewAcceptAll"));
+  });
+  $("reviewRejectAll").addEventListener("click", () => {
+    const p = activeReviewProposal();
+    if (p) reviewBatch(p.id, "reject-all", $("reviewRejectAll"));
+  });
+  $("reviewCommentBtn").addEventListener("click", () => {
+    const p = activeReviewProposal();
+    if (!p) return;
+    state.composerTarget = { type: "proposal", id: p.id };
+    renderComposer();
+    $("chatInput").focus();
+  });
+  $("clipRange").addEventListener("input", () => {
+    const v = Number($("clipRange").value);
+    if (!Number.isFinite(v)) return;
+    vp.clipM = v >= vp.maxH - 0.001 ? null : v;
+    $("clipVal").textContent = vp.clipM === null ? "off" : "< " + fmtM(v) + " m";
+    requestViewport(true);
+    clearTimeout(vp.settleTimer);
+    vp.settleTimer = setTimeout(() => requestViewport(false), 140);
+  });
+  $("clipRange").addEventListener("change", () => {
+    clearTimeout(vp.settleTimer);
+    requestViewport(false);
+  });
+
+  // ------------------------------------------------------------------ chat
+
+  function refById(id) {
+    if (!state.data) return null;
+    return state.data.references.find((r) => r.id === id) || null;
+  }
+
+  function proposalById(id) {
+    if (!state.data) return null;
+    return state.data.proposals.find((p) => p.id === id) || null;
+  }
+
+  function changeKindLabel(kind) {
+    return {
+      add_object: "new object",
+      replace_object: "replace object",
+      remove_object: "remove object",
+      add_instance: "place instance",
+      move_instance: "move instance",
+      remove_instance: "remove instance",
+    }[kind] || kind;
+  }
+
+  function planStatusLabel(status) {
+    const labels = {
+      pending_approval: "awaiting approval",
+      approved: "approved",
+      done: "done",
+      rejected: "rejected",
+      cancelled: "cancelled",
+      pending: "not run",
+      running: "running",
+      awaiting_review: "needs review",
+      accepted: "accepted",
+      partial: "partially accepted",
+      failed: "failed",
+      skipped: "skipped",
+    };
+    return labels[status] || status;
+  }
+
+  function planResolvedStep(status) {
+    return status === "accepted" || status === "partial" || status === "rejected" || status === "done" || status === "skipped";
+  }
+
+  function planNextAction(plan) {
+    for (let i = 0; i < plan.steps.length; i++) {
+      const st = plan.steps[i].status;
+      if (st === "pending" || st === "failed") return { kind: "run", index: i, retry: st === "failed" };
+      if (st === "running") return { kind: "running", index: i };
+      if (st === "awaiting_review") return { kind: "review", index: i };
+      if (!planResolvedStep(st)) return { kind: "blocked", index: i, status: st };
+    }
+    return null;
+  }
+
+  async function planAction(planId, action, body, btn) {
+    if (btn) btn.disabled = true;
+    try {
+      const data = await fetchJson(`/api/plans/${encodeURIComponent(planId)}/${action}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body || {}),
+      });
+      if (!data.ok) throw new Error("plan request failed");
+      await refreshState();
+      if (data.runId) startPolling();
+    } catch (err) {
+      toast(err.message || String(err), true);
+      await refreshState();
+    }
+  }
+
+  function buildPlanCard(plan, busy) {
+    const card = document.createElement("div");
+    card.className = "plan-card" + (plan.status === "pending_approval" || plan.status === "approved" ? "" : " resolved");
+    card.dataset.planId = plan.id;
+
+    const head = document.createElement("div");
+    head.className = "plan-head";
+    head.innerHTML =
+      `<span class="badge">plan</span>` +
+      `<span class="plan-goal">${esc(plan.goal)}</span>` +
+      `<span class="badge ${esc(plan.status)}">${esc(planStatusLabel(plan.status))}</span>` +
+      `<span class="pid">${esc(plan.id)}</span>`;
+    card.appendChild(head);
+    if (plan.supersedes || plan.supersededBy) {
+      const note = document.createElement("div");
+      note.className = "step-summary";
+      note.textContent =
+        (plan.supersedes ? `Revised from ${plan.supersedes}` : "") +
+        (plan.supersedes && plan.supersededBy ? " · " : "") +
+        (plan.supersededBy ? `Superseded by ${plan.supersededBy}` : "");
+      card.appendChild(note);
+    }
+
+    const next = plan.status === "approved" ? planNextAction(plan) : null;
+    const list = document.createElement("ol");
+    list.className = "plan-steps";
+    plan.steps.forEach((step, i) => {
+      const sub = plan.subtasks[i];
+      const li = document.createElement("li");
+      li.className =
+        "plan-step status-" + step.status + (next && (next.kind === "run" || next.kind === "review" || next.kind === "running") && next.index === i ? " current" : "");
+      const row = document.createElement("div");
+      row.className = "step-row";
+      const num = document.createElement("span");
+      num.className = "step-num";
+      num.textContent = String(i + 1);
+      const title = document.createElement("span");
+      title.className = "step-title";
+      title.textContent = sub.title;
+      const status = document.createElement("span");
+      status.className = "badge " + step.status;
+      status.textContent = planStatusLabel(step.status);
+      row.appendChild(num);
+      row.appendChild(title);
+      row.appendChild(status);
+      if (step.status === "awaiting_review" && step.proposalId) {
+        const prop = proposalById(step.proposalId);
+        if (prop && prop.status === "pending") {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "review-step";
+          btn.textContent = "Review proposal";
+          btn.disabled = busy;
+          btn.addEventListener("click", () => selectReviewProposal(prop, true));
+          row.appendChild(btn);
+        }
+      }
+      li.appendChild(row);
+
+      const detail = document.createElement("details");
+      detail.className = "step-detail";
+      const detailKey = plan.id + ":" + i;
+      if (state.planStepOpen.has(detailKey)) detail.open = true;
+      detail.addEventListener("toggle", () => {
+        if (detail.open) state.planStepOpen.add(detailKey);
+        else state.planStepOpen.delete(detailKey);
+      });
+      const sum = document.createElement("summary");
+      sum.textContent = "Instruction";
+      detail.appendChild(sum);
+      const instr = document.createElement("div");
+      instr.className = "step-instruction";
+      instr.textContent = sub.instruction;
+      detail.appendChild(instr);
+      if (sub.doneWhen) {
+        const done = document.createElement("div");
+        done.className = "step-done";
+        done.textContent = "Done when: " + sub.doneWhen;
+        detail.appendChild(done);
+      }
+      li.appendChild(detail);
+      if (step.error) {
+        const err = document.createElement("div");
+        err.className = "step-error";
+        err.textContent = step.error;
+        li.appendChild(err);
+      }
+      if (step.summary && step.status !== "pending" && step.status !== "running") {
+        const sumEl = document.createElement("div");
+        sumEl.className = "step-summary";
+        sumEl.textContent = clipText(step.summary, 260);
+        li.appendChild(sumEl);
+      }
+      list.appendChild(li);
+    });
+    card.appendChild(list);
+
+    if (plan.status === "pending_approval") {
+      const actions = document.createElement("div");
+      actions.className = "plan-actions";
+      const approve = document.createElement("button");
+      approve.type = "button";
+      approve.className = "primary";
+      approve.textContent = plan.steps.length > 0 ? "Approve & run step 1" : "Approve plan";
+      approve.disabled = busy;
+      approve.addEventListener("click", () => void planAction(plan.id, "approve", {}, approve));
+      const reject = document.createElement("button");
+      reject.type = "button";
+      reject.className = "reject";
+      reject.textContent = "Reject plan";
+      reject.disabled = busy;
+      reject.addEventListener("click", () => void planAction(plan.id, "reject", {}, reject));
+      const request = document.createElement("button");
+      request.type = "button";
+      request.textContent = "Request changes…";
+      request.disabled = busy;
+      request.title = "Describe plan changes in the chat box";
+      request.addEventListener("click", () => {
+        state.composerTarget = { type: "plan", id: plan.id };
+        renderComposer();
+        $("chatInput").focus();
+      });
+      actions.appendChild(approve);
+      actions.appendChild(reject);
+      actions.appendChild(request);
+      card.appendChild(actions);
+    } else if (plan.status === "approved") {
+      const actions = document.createElement("div");
+      actions.className = "plan-actions";
+      if (next) {
+        if (next.kind === "running") {
+          const hint = document.createElement("span");
+          hint.className = "plan-hint";
+          hint.innerHTML = `<span class="spinner"></span>Step ${next.index + 1} is running…`;
+          actions.appendChild(hint);
+        } else if (next.kind === "review") {
+          const prop = plan.steps[next.index].proposalId ? proposalById(plan.steps[next.index].proposalId) : null;
+          if (prop && prop.status === "pending") {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "primary";
+            btn.textContent = `Review step ${next.index + 1} proposal`;
+            btn.disabled = busy;
+            btn.addEventListener("click", () => selectReviewProposal(prop, true));
+            actions.appendChild(btn);
+          }
+          const hint = document.createElement("span");
+          hint.className = "plan-hint";
+          hint.textContent = `Accept or reject step ${next.index + 1}'s proposal in the viewport before the next step can run.`;
+          actions.appendChild(hint);
+        } else if (next.kind === "run") {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "primary";
+          btn.textContent = `${next.retry ? "Retry" : "Run"} step ${next.index + 1}: ${clipText(plan.subtasks[next.index].title, 46)}`;
+          btn.disabled = busy;
+          btn.addEventListener("click", () => void planAction(plan.id, "run-step", { index: next.index }, btn));
+          actions.appendChild(btn);
+          if (!next.retry) {
+            const skip = document.createElement("button");
+            skip.type = "button";
+            skip.textContent = `Skip step ${next.index + 1}`;
+            skip.disabled = busy;
+            skip.addEventListener("click", () => void planAction(plan.id, "skip-step", { index: next.index }, skip));
+            actions.appendChild(skip);
+          }
+        } else {
+          const hint = document.createElement("span");
+          hint.className = "plan-hint";
+          hint.textContent = `Waiting on step ${next.index + 1} (${planStatusLabel(next.status)}).`;
+          actions.appendChild(hint);
+        }
+      }
+      const cancel = document.createElement("button");
+      cancel.type = "button";
+      cancel.textContent = "Cancel plan";
+      cancel.disabled = busy;
+      cancel.addEventListener("click", () => void planAction(plan.id, "cancel", {}, cancel));
+      actions.appendChild(cancel);
+      card.appendChild(actions);
+    }
+    return card;
+  }
+
+  function renderPlans() {
+    const panel = $("plansPanel");
+    const d = state.data;
+    if (!d || state.chatTab !== "scene" || !Array.isArray(d.plans) || d.plans.length === 0) {
+      panel.hidden = true;
+      panel.innerHTML = "";
+      return;
+    }
+    panel.hidden = false;
+    panel.innerHTML = "";
+    const busy = !!d.activeRun;
+    const active = d.plans.filter((p) => p.status === "pending_approval" || p.status === "approved");
+    if (active.length === 0) {
+      panel.hidden = true;
+      panel.innerHTML = "";
+      return;
+    }
+    for (const plan of active) panel.appendChild(buildPlanCard(plan, busy));
+  }
+
+  function renderEditModeChrome() {
+    const editId = activeObjectEditId();
+    document.body.classList.toggle("object-edit-mode", !!editId);
+    const banner = $("editModeBanner");
+    if (!banner) return;
+    if (editId) {
+      banner.hidden = false;
+      $("editModeName").textContent = editId;
+    } else {
+      banner.hidden = true;
+    }
+  }
+
+  function renderAllUi() {
+    renderChatTabs();
+    renderSidebar();
+    renderPlans();
+    renderChat();
+    renderComposer();
+    renderViewModeButtons();
+    renderReviewPanel();
+    drawOverlay();
+  }
+
+  function renderChatTabs() {
+    const el = $("chatTabs");
+    el.innerHTML = "";
+    renderEditModeChrome();
+    if (!state.openObjectTabs.length) {
+      el.hidden = true;
+      return;
+    }
+    el.hidden = false;
+    const addTab = (label, tab, closable) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "chat-tab" + (state.chatTab === tab ? " active" : "");
+      b.textContent = label;
+      if (closable) {
+        const x = document.createElement("span");
+        x.className = "x";
+        x.textContent = "×";
+        x.title = "Close object edit tab";
+        x.addEventListener("click", (e) => {
+          e.stopPropagation();
+          closeObjectTab(tab);
+        });
+        b.appendChild(x);
+      }
+      b.addEventListener("click", () => switchChatTab(tab));
+      el.appendChild(b);
+    };
+    addTab("Scene", "scene", false);
+    for (const id of state.openObjectTabs) addTab(`Object · ${id}`, id, true);
+  }
+
+  function renderSceneViewportForTab() {
+    vp.objectId = null;
+    vp.objectVariant = "accepted";
+    vp.proposalId = null;
+    vp.mode = "accepted";
+    vp.nav = null;
+  }
+
+  // Library selection shows a non-intrusive sidebar inspector; viewport and chat context are untouched.
+  function openInspector(objectId) {
+    state.inspectedObjectId = objectId;
+    state.tab = "objects";
+    renderSidebar();
+  }
+
+  function closeInspector() {
+    state.inspectedObjectId = null;
+    renderSidebar();
+  }
+
+  // Jump from an inspector placement row to that placement in the Scene/Instances surface.
+  function goToPlacement(instanceId, objectId) {
+    state.inspectedObjectId = null;
+    state.tab = "instances";
+    const wasObjectMode = vp.mode === "object";
+    if (state.chatTab !== "scene") state.chatTab = "scene";
+    if (wasObjectMode) renderSceneViewportForTab();
+    renderAllUi();
+    if (wasObjectMode) ensureViewportAfterState();
+    void toggleInstanceSelection(instanceId);
+  }
+
+  function instanceSelectionBounds(instIds) {
+    const list = (state.data?.world.instances || []).filter((i) => instIds.includes(i.id));
+    if (list.length === 0) return null;
+    const min = [Infinity, Infinity, Infinity];
+    const max = [-Infinity, -Infinity, -Infinity];
+    for (const inst of list) {
+      if (!inst.originMetres || !inst.footprintMetres) continue;
+      const o = inst.originMetres;
+      const f = inst.footprintMetres;
+      const h = inst.heightMetres || 0;
+      const lo = [o[0], o[1], o[2]];
+      const hi = [o[0] + f[0], o[1] + f[1], o[2] + h];
+      for (let k = 0; k < 3; k++) {
+        if (lo[k] < min[k]) min[k] = lo[k];
+        if (hi[k] > max[k]) max[k] = hi[k];
+      }
+    }
+    if (!Number.isFinite(min[0])) return null;
+    return { min, max };
+  }
+
+  async function placeModelInScene(objectId) {
+    if (!state.modelRefs.some((r) => r.objectId === objectId)) state.modelRefs.push({ objectId });
+    state.composerTarget = null;
+    state.inspectedObjectId = null;
+    state.tab = "instances";
+    if (state.chatTab !== "scene") state.chatTab = "scene";
+    // Placement works on the accepted scene; leave proposal/object views.
+    vp.mode = "accepted";
+    vp.proposalId = null;
+    vp.objectId = null;
+    vp.objectVariant = "accepted";
+    const instIds = (state.data?.world.instances || []).filter((i) => i.objectId === objectId).map((i) => i.id);
+    // Immediate feedback: switch to Scene/Instances and attach the model chip.
+    renderAllUi();
+    ensureViewportAfterState();
+    $("chatInput").focus();
+    if (instIds.length > 0) {
+      try {
+        const existingIdx = state.selections.findIndex((g) => g.kind === "instances");
+        const index = existingIdx >= 0 ? existingIdx + 1 : state.selections.length + 1;
+        const group = await resolveSelectionSeed({ kind: "instances", instanceIds: instIds }, index);
+        if (existingIdx >= 0) state.selections[existingIdx] = group;
+        else state.selections.push(group);
+      } catch (err) {
+        toast(err.message || String(err), true);
+      }
+      const bounds = instanceSelectionBounds(instIds);
+      if (bounds) {
+        const yaw = vp.nav ? vp.nav.yaw : ISO.yaw;
+        const elevation = vp.nav ? vp.nav.elevation : ISO.elevation;
+        vp.nav = frameNavOnBounds(bounds, yaw, elevation);
+        setPresetActive(null);
+      } else {
+        vp.nav = null;
+      }
+    } else {
+      vp.nav = null;
+    }
+    renderAllUi();
+    ensureViewportAfterState();
+    toast(
+      instIds.length > 0
+        ? `Model “${objectId}” attached · selected ${instIds.length} existing placement${instIds.length === 1 ? "" : "s"} in the scene`
+        : `Model “${objectId}” attached · no existing placements — mark pins/areas and say where to place it`,
+    );
+  }
+
+  // Full isolated editing view is entered only via the explicit Edit object action.
+  function openObjectEdit(objectId) {
+    if (!state.openObjectTabs.includes(objectId)) state.openObjectTabs.push(objectId);
+    state.chatTab = objectId;
+    state.inspectedObjectId = objectId;
+    state.tab = "objects";
+    const rec = state.data?.objectEdits?.[objectId];
+    vp.mode = "object";
+    vp.objectId = objectId;
+    vp.objectVariant = rec?.candidate ? "candidate" : "accepted";
+    vp.proposalId = null;
+    vp.nav = null;
+    renderAllUi();
+    ensureViewportAfterState();
+  }
+
+  function switchChatTab(tab) {
+    if (tab === state.chatTab) return;
+    state.chatTab = tab;
+    if (tab === "scene") {
+      state.inspectedObjectId = null;
+      state.tab = "instances";
+      if (vp.mode === "object") renderSceneViewportForTab();
+      renderAllUi();
+      if (vp.mode !== "object") ensureViewportAfterState();
+    } else {
+      state.inspectedObjectId = tab;
+      state.tab = "objects";
+      const rec = state.data?.objectEdits?.[tab];
+      vp.mode = "object";
+      vp.objectId = tab;
+      vp.objectVariant = rec?.candidate ? "candidate" : "accepted";
+      vp.proposalId = null;
+      vp.nav = null;
+      renderAllUi();
+      ensureViewportAfterState();
+    }
+  }
+
+  function closeObjectTab(objectId) {
+    state.openObjectTabs = state.openObjectTabs.filter((id) => id !== objectId);
+    if (state.chatTab === objectId) {
+      state.chatTab = "scene";
+      state.inspectedObjectId = null;
+      state.tab = "instances";
+      renderSceneViewportForTab();
+      renderAllUi();
+      ensureViewportAfterState();
+    } else {
+      renderChatTabs();
+    }
+  }
+
+  function renderObjectEditChat(container, d) {
+    const objectId = state.chatTab;
+    const rec = d.objectEdits ? d.objectEdits[objectId] : null;
+    const msgs = rec && Array.isArray(rec.messages) ? rec.messages : [];
+    const busy = !!(d.activeRun && d.activeRun.objectEditId === objectId);
+    if (msgs.length === 0 && !busy) {
+      const hint = document.createElement("div");
+      hint.className = "msg";
+      hint.innerHTML =
+        `<div class="msg-head"><strong>Object edit</strong><span>sandbox for “${esc(objectId)}”</span></div>` +
+        '<div class="msg-text">Ask for changes to this model (shape, colours, proportions, parts). Edits stay in this tab’s candidate and only affect the scene if you later save them.</div>';
+      container.appendChild(hint);
+    }
+    for (const m of msgs) {
+      const div = document.createElement("div");
+      div.className = "msg " + m.role + (m.error ? " error" : "");
+      const head = document.createElement("div");
+      head.className = "msg-head";
+      head.innerHTML =
+        `<strong>${m.role === "user" ? "You" : "Ash"}</strong><span>${fmtTime(m.createdAt)}</span>` +
+        (m.error ? '<span class="badge conflict">error</span>' : "");
+      div.appendChild(head);
+      const text = document.createElement("div");
+      text.className = "msg-text";
+      text.innerHTML = renderText(m.text || "");
+      div.appendChild(text);
+      container.appendChild(div);
+    }
+    if (busy && d.activeRun) {
+      const act = document.createElement("div");
+      act.className = "activity";
+      const items = (d.activeRun.activity || []).slice(-14);
+      act.innerHTML =
+        '<div class="activity-title"><span class="spinner"></span><span>Editing model…</span></div>' +
+        "<ul>" +
+        items
+          .map((a) => {
+            const cls = a.kind === "error" ? "err" : "";
+            return `<li class="${cls}"><b>${esc(a.label)}</b>${a.detail ? " — " + esc(a.detail) : ""}</li>`;
+          })
+          .join("") +
+        "</ul>";
+      container.appendChild(act);
+    }
+  }
+
+  function renderChat() {
+    const container = $("messages");
+    const d = state.data;
+    if (!d) return;
+    const nearBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 120;
+    container.innerHTML = "";
+    if (state.chatTab !== "scene") {
+      renderObjectEditChat(container, d);
+      if (nearBottom) container.scrollTop = container.scrollHeight;
+      $("chatStatus").textContent = d.activeRun && d.activeRun.objectEditId === state.chatTab ? "editing model…" : "";
+      return;
+    }
+    const busy = !!d.activeRun && !d.activeRun.objectEditId;
+
+    if (d.chat.length === 0 && !busy) {
+      const hint = document.createElement("div");
+      hint.className = "msg";
+      hint.innerHTML =
+        '<div class="msg-head"><strong>Ash</strong></div>' +
+        '<div class="msg-text">Describe what you want to build — a prop, a piece of furniture, a room, a building, a landscape, a whole scene. Attach reference images (sketch, floor plan, photo, concept art) if you have them. I will draft the geometry, look at renders, and submit a proposal for you to accept or reject.</div>';
+      container.appendChild(hint);
+    }
+
+    for (const m of d.chat) {
+      const div = document.createElement("div");
+      div.className = "msg " + m.role + (m.error ? " error" : "");
+      const head = document.createElement("div");
+      head.className = "msg-head";
+      head.innerHTML =
+        `<strong>${m.role === "user" ? "You" : "Ash"}</strong><span>${fmtTime(m.createdAt)}</span>` +
+        (m.error ? '<span class="badge conflict">error</span>' : "") +
+        (m.revisesProposalId ? `<span class="badge">review comment on ${esc(m.revisesProposalId)}</span>` : "") +
+        (m.planSubtaskId ? `<span class="badge">plan step ${(m.planStepIndex ?? 0) + 1}</span>` : "") +
+        (m.planId && !m.planSubtaskId ? `<span class="badge">plan</span>` : "") +
+        (m.revisesPlanId ? `<span class="badge">plan changes on ${esc(m.revisesPlanId)}</span>` : "");
+      div.appendChild(head);
+      const text = document.createElement("div");
+      text.className = "msg-text";
+      text.innerHTML = renderText(m.text || "");
+      div.appendChild(text);
+
+      if (m.role === "user" && m.referenceIds && m.referenceIds.length > 0) {
+        const imgs = document.createElement("div");
+        imgs.className = "msg-images";
+        for (const id of m.referenceIds) {
+          const r = refById(id);
+          if (!r) continue;
+          const img = document.createElement("img");
+          img.src = r.url;
+          img.alt = r.title || r.caption || id;
+          img.title = r.title || r.caption || id;
+          img.addEventListener("click", () => openLightbox(r.url, img.alt));
+          imgs.appendChild(img);
+        }
+        div.appendChild(imgs);
+      }
+
+      if (m.role === "user" && m.modelRefs && m.modelRefs.length > 0) {
+        const wrap = document.createElement("div");
+        wrap.className = "msg-selections";
+        for (const id of m.modelRefs) {
+          const chip = document.createElement("span");
+          chip.className = "chip model-chip";
+          chip.innerHTML = `<span class="pkind">model</span> ${esc(id)}`;
+          wrap.appendChild(chip);
+        }
+        div.appendChild(wrap);
+      }
+
+      if (m.role === "user" && m.selections && m.selections.length > 0) {
+        const wrap = document.createElement("div");
+        wrap.className = "msg-selections";
+        for (const sel of m.selections) {
+          const chip = document.createElement("span");
+          chip.className = "sel-chip";
+          chip.title = sel.summary || "";
+          const color = sel.color || SELECTION_COLORS[(sel.index - 1) % SELECTION_COLORS.length] || "#e6c07a";
+          chip.innerHTML =
+            `<span class="num" style="background:${esc(color)}">${sel.index}</span>` +
+            `<span class="txt"><b>${esc(sel.label || selectionKindWord(sel.kind))}</b>${sel.summary ? " · " + esc(sel.summary) : ""}</span>`;
+          wrap.appendChild(chip);
+        }
+        div.appendChild(wrap);
+      }
+
+      if (m.role === "assistant" && m.referenceIds && m.referenceIds.length > 0) {
+        const grid = document.createElement("div");
+        grid.className = "msg-images";
+        for (const id of m.referenceIds) {
+          const r = refById(id);
+          if (!r) continue;
+          const card = document.createElement("div");
+          card.className = "ref-card";
+          card.innerHTML = `<img src="${esc(r.url)}" alt="" loading="lazy" /><div class="cap">${esc(r.title || r.caption || r.id)}</div>`;
+          card.addEventListener("click", () => openLightbox(r.url, r.title || r.id));
+          grid.appendChild(card);
+        }
+        div.appendChild(grid);
+      }
+
+      if (m.role === "assistant" && m.proposalId) {
+        const p = proposalById(m.proposalId);
+        if (p) div.appendChild(renderProposalCard(p, busy));
+      }
+      container.appendChild(div);
+    }
+
+    if (busy && d.activeRun) {
+      const act = document.createElement("div");
+      act.className = "activity";
+      const items = (d.activeRun.activity || []).slice(-14);
+      act.innerHTML =
+        '<div class="activity-title"><span class="spinner"></span><span>Agent is working…</span></div>' +
+        "<ul>" +
+        items
+          .map((a) => {
+            const cls = a.kind === "error" ? "err" : "";
+            return `<li class="${cls}"><b>${esc(a.label)}</b>${a.detail ? " — " + esc(a.detail) : ""}</li>`;
+          })
+          .join("") +
+        "</ul>";
+      container.appendChild(act);
+    }
+
+    if (nearBottom) container.scrollTop = container.scrollHeight;
+    $("chatStatus").textContent = busy ? "working on your request…" : d.chat.length ? "" : "";
+    $("sendBtn").disabled = busy;
+    $("attachBtn").disabled = busy;
+  }
+
+  function renderChatScrollToBottom() {
+    const container = $("messages");
+    container.scrollTop = container.scrollHeight;
+  }
+
+  function groupChanges(p) {
+    const groups = [];
+    const byObject = new Map();
+    for (const c of p.changes) {
+      if (c.kind === "add_object") {
+        const g = { objectChange: c, instanceChanges: [], changes: [c] };
+        byObject.set(c.lock.id, g);
+        groups.push(g);
+      } else if (c.kind === "add_instance" && c.instance && byObject.has(c.instance.objectId)) {
+        const g = byObject.get(c.instance.objectId);
+        g.instanceChanges.push(c);
+        g.changes.push(c);
+      } else {
+        groups.push({ change: c, changes: [c] });
+      }
+    }
+    return groups;
+  }
+
+  function groupStatus(changes) {
+    if (changes.some((c) => c.status === "pending")) return "pending";
+    const statuses = changes.map((c) => c.status);
+    if (statuses.every((x) => x === "accepted")) return "accepted";
+    if (statuses.every((x) => x === "rejected")) return "rejected";
+    return "partial";
+  }
+
+  function renderProposalCard(p, busy) {
+    const card = document.createElement("div");
+    card.className = "proposal";
+    const allPending = p.changes.filter((c) => c.status === "pending");
+    const status = groupStatus(p.changes);
+    const head = document.createElement("div");
+    head.className = "proposal-head";
+    head.innerHTML = `<strong>Proposal</strong><span class="badge ${esc(status)}">${esc(status)}</span><span class="pid">${esc(p.id)}</span>`;
+    if (allPending.length > 0) {
+      const reviewBtn = document.createElement("button");
+      reviewBtn.type = "button";
+      reviewBtn.className = "review-in-viewport";
+      reviewBtn.textContent = "Review in viewport";
+      reviewBtn.title = "Switch the viewport to the After view and open the review panel";
+      reviewBtn.disabled = busy;
+      reviewBtn.addEventListener("click", () => selectReviewProposal(p, true));
+      head.appendChild(reviewBtn);
+    }
+    card.appendChild(head);
+    const summary = document.createElement("div");
+    summary.className = "proposal-summary";
+    summary.innerHTML = renderText(p.summary || "");
+    card.appendChild(summary);
+
+    const changesWrap = document.createElement("div");
+    changesWrap.className = "changes";
+    for (const g of groupChanges(p)) {
+      const box = document.createElement("div");
+      const gStatus = groupStatus(g.changes);
+      box.className = "change " + gStatus + (g.changes.length > 1 ? " grouped" : "");
+      const pendingInGroup = g.changes.filter((c) => c.status === "pending");
+
+      const chHead = document.createElement("div");
+      chHead.className = "change-head";
+      let kindLabel;
+      let ids;
+      if (g.objectChange && g.instanceChanges.length > 0) {
+        kindLabel = g.instanceChanges.length === 1 ? "new object + placement" : `new object + ${g.instanceChanges.length} placements`;
+        ids = g.changes.map((c) => c.id).join(", ");
+      } else if (g.objectChange) {
+        kindLabel = "new object";
+        ids = g.objectChange.id;
+      } else {
+        kindLabel = changeKindLabel(g.change.kind);
+        ids = g.change.id;
+      }
+      chHead.innerHTML =
+        `<span class="kind">${esc(kindLabel)}</span><span class="cid">${esc(ids)}</span>` +
+        `<span class="status badge ${esc(gStatus)}">${esc(gStatus)}</span>`;
+      box.appendChild(chHead);
+
+      const chSummary = document.createElement("div");
+      chSummary.className = "change-summary";
+      chSummary.textContent = g.objectChange ? g.objectChange.summary : g.change.summary;
+      box.appendChild(chSummary);
+      for (const ic of g.instanceChanges || []) {
+        const subline = document.createElement("div");
+        subline.className = "subchange";
+        subline.textContent = "↳ " + ic.summary + (ic.status !== gStatus && ic.status !== "pending" ? ` (${ic.status})` : "");
+        box.appendChild(subline);
+      }
+
+      for (const c of g.changes.filter((x) => x.conflict)) {
+        const note = document.createElement("div");
+        note.className = "conflict-note";
+        note.textContent = "Conflict" + (g.changes.length > 1 ? ` (${c.id})` : "") + ": " + c.conflict;
+        box.appendChild(note);
+      }
+      if (pendingInGroup.length > 0) {
+        const actions = document.createElement("div");
+        actions.className = "actions";
+        const acceptBtn = document.createElement("button");
+        acceptBtn.type = "button";
+        acceptBtn.className = "accept";
+        acceptBtn.textContent = g.changes.length > 1 ? `Accept (${pendingInGroup.length})` : "Accept";
+        acceptBtn.disabled = busy;
+        acceptBtn.addEventListener("click", () => reviewChanges(p.id, pendingInGroup.map((c) => c.id), "accept", acceptBtn));
+        const rejectBtn = document.createElement("button");
+        rejectBtn.type = "button";
+        rejectBtn.className = "reject";
+        rejectBtn.textContent = "Reject";
+        rejectBtn.disabled = busy;
+        rejectBtn.addEventListener("click", () => reviewChanges(p.id, pendingInGroup.map((c) => c.id), "reject", rejectBtn));
+        actions.appendChild(acceptBtn);
+        actions.appendChild(rejectBtn);
+        box.appendChild(actions);
+      } else {
+        const decided = g.changes.map((c) => c.decision && c.decision.at).filter(Boolean).sort().pop();
+        if (decided) {
+          const dec = document.createElement("div");
+          dec.className = "decision-note";
+          const label = gStatus === "accepted" ? "Accepted" : gStatus === "rejected" ? "Rejected" : "Decided";
+          dec.textContent = label + " · " + fmtTime(decided);
+          box.appendChild(dec);
+        }
+      }
+      changesWrap.appendChild(box);
+    }
+    card.appendChild(changesWrap);
+
+    if (allPending.length > 0) {
+      const foot = document.createElement("div");
+      foot.className = "proposal-actions";
+      const acceptAll = document.createElement("button");
+      acceptAll.type = "button";
+      acceptAll.className = "accept";
+      acceptAll.textContent = `Accept all remaining (${allPending.length})`;
+      acceptAll.disabled = busy;
+      acceptAll.addEventListener("click", () => reviewBatch(p.id, "accept-all", acceptAll));
+      const rejectAll = document.createElement("button");
+      rejectAll.type = "button";
+      rejectAll.className = "reject";
+      rejectAll.textContent = "Reject all remaining";
+      rejectAll.disabled = busy;
+      rejectAll.addEventListener("click", () => reviewBatch(p.id, "reject-all", rejectAll));
+      foot.appendChild(acceptAll);
+      foot.appendChild(rejectAll);
+      card.appendChild(foot);
+    }
+    return card;
+  }
+
+  async function reviewChanges(proposalId, changeIds, action, btn) {
+    btn.disabled = true;
+    try {
+      const endpoint = action === "accept" ? "accept-changes" : "reject-changes";
+      const result = await fetchJson(`/api/proposals/${encodeURIComponent(proposalId)}/${endpoint}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ changeIds }),
+      });
+      if (!result.ok) toast(result.error || "Could not " + action + " the changes.", true);
+      await refreshState();
+    } catch (err) {
+      toast(err.message || String(err), true);
+    }
+  }
+
+  async function reviewBatch(proposalId, action, btn) {
+    btn.disabled = true;
+    try {
+      const result = await fetchJson(`/api/proposals/${encodeURIComponent(proposalId)}/${action}`, { method: "POST" });
+      if (!result.ok) toast(result.error || "Could not " + action, true);
+      await refreshState();
+    } catch (err) {
+      toast(err.message || String(err), true);
+    }
+  }
+
+  // ---------------------------------------------------------------- composer
+
+  function renderComposer() {
+    const chips = $("composerChips");
+    chips.innerHTML = "";
+    if (state.chatTab !== "scene") {
+      const chip = document.createElement("span");
+      chip.className = "chip target";
+      chip.innerHTML = `<span class="target-tag">Editing model “${esc(state.chatTab)}” (sandbox)</span>`;
+      chips.appendChild(chip);
+    } else {
+      if (state.composerTarget) {
+        const t = state.composerTarget;
+        const chip = document.createElement("span");
+        chip.className = "chip target";
+        if (t.type === "proposal") {
+          const p = proposalById(t.id);
+          chip.title = p?.summary || `Comment on proposal ${t.id}`;
+          chip.innerHTML =
+            `<span class="target-tag">Comment on proposal ${esc(t.id)}${p?.summary ? " · " + esc(friendlyText(p.summary, 42)) : ""}</span>` +
+            `<button type="button" title="Clear target and chat normally">×</button>`;
+        } else {
+          const plan = (state.data?.plans || []).find((x) => x.id === t.id);
+          chip.title = plan?.goal || `Request changes to plan ${t.id}`;
+          chip.innerHTML =
+            `<span class="target-tag">Request plan changes${plan?.goal ? " · " + esc(friendlyText(plan.goal, 42)) : ""}</span>` +
+            `<button type="button" title="Clear target and chat normally">×</button>`;
+        }
+        chip.querySelector("button").addEventListener("click", () => {
+          state.composerTarget = null;
+          renderComposer();
+        });
+        chips.appendChild(chip);
+      }
+      for (const ref of state.modelRefs) {
+        const chip = document.createElement("span");
+        chip.className = "chip model-chip";
+        chip.title = "Library model reference for placement or batch edits";
+        chip.innerHTML = `<span class="pkind">Model</span><b>${esc(ref.objectId)}</b><button type="button" title="Remove model reference">×</button>`;
+        chip.querySelector("button").addEventListener("click", () => {
+          state.modelRefs = state.modelRefs.filter((r) => r.objectId !== ref.objectId);
+          renderComposer();
+          renderSidebar();
+        });
+        chips.appendChild(chip);
+      }
+      state.selections.forEach((g, idx) => {
+        const color = SELECTION_COLORS[idx % SELECTION_COLORS.length];
+        const viewTag = g.view === "proposal" ? " (After)" : "";
+        const instTag = g.kind === "part" && g.raw && g.raw.kind === "part" && g.raw.instanceId ? ` @ ${g.raw.instanceId}` : "";
+        const label = (g.kind === "part" ? g.label || `${selectionKindWord(g.kind)} ${idx + 1}` : `${selectionKindWord(g.kind)} ${idx + 1}`) + instTag + viewTag;
+        const chip = document.createElement("span");
+        chip.className = "chip context sel";
+        chip.title = g.summary || label;
+        chip.innerHTML =
+          `<span class="num" style="background:${esc(color)}">${idx + 1}</span>` +
+          `<span><b>${esc(label)}</b> · ${esc(clipText(g.summary || "", 80))}</span>` +
+          `<button type="button" title="Remove selection">×</button>`;
+        chip.querySelector("button").addEventListener("click", () => removeSelection(idx));
+        chips.appendChild(chip);
+      });
+    }
+    for (const ref of state.pendingRefs) {
+      const chip = document.createElement("span");
+      chip.className = "chip";
+      chip.innerHTML = `<img src="${esc(ref.meta.url)}" alt="" /><span>${esc(ref.meta.title || ref.meta.filename || ref.id)}</span><button type="button" title="Remove attachment">×</button>`;
+      chip.querySelector("button").addEventListener("click", () => {
+        state.pendingRefs = state.pendingRefs.filter((r) => r.id !== ref.id);
+        renderComposer();
+        updateSendDisabled();
+      });
+      chips.appendChild(chip);
+    }
+    updateComposerMode();
+    updateSendDisabled();
+  }
+
+  function updateSendDisabled() {
+    const busy = !!(state.data && state.data.activeRun);
+    const text = $("chatInput").value.trim();
+    const inObjectTab = state.chatTab !== "scene";
+    const usableSelections = inObjectTab ? 0 : state.selections.length;
+    const usableModelRefs = inObjectTab ? 0 : state.modelRefs.length;
+    const canSend = text || state.pendingRefs.length > 0 || usableSelections > 0 || usableModelRefs > 0;
+    $("sendBtn").disabled = busy || state.uploading || !canSend || (inObjectTab && !text);
+    $("attachBtn").disabled = busy || state.uploading || (!inObjectTab && !!state.composerTarget);
+    const clearBtn = $("clearSelections");
+    if (clearBtn) clearBtn.disabled = busy || state.selections.length === 0;
+  }
+
+  async function uploadFile(file) {
+    if (file.size > 8 * 1024 * 1024) {
+      toast(`"${file.name}" is larger than 8 MB.`, true);
+      return;
+    }
+    state.uploading = true;
+    updateSendDisabled();
+    try {
+      const res = await fetch("/api/upload", {
+        method: "POST",
+        headers: {
+          "Content-Type": file.type || "application/octet-stream",
+          "x-filename": encodeURIComponent(file.name || "image"),
+        },
+        body: file,
+      });
+      const text = await res.text();
+      if (!res.ok) throw new Error(text || "HTTP " + res.status);
+      const data = JSON.parse(text);
+      if (data && data.ok && data.reference) {
+        state.pendingRefs.push({ id: data.reference.id, meta: data.reference });
+        await refreshState();
+      }
+    } catch (err) {
+      toast("Upload failed: " + (err.message || err), true);
+    } finally {
+      state.uploading = false;
+      renderComposer();
+      renderSidebar();
+    }
+  }
+
+  $("attachBtn").addEventListener("click", () => $("fileInput").click());
+  $("fileInput").addEventListener("change", async () => {
+    const files = Array.from($("fileInput").files || []);
+    $("fileInput").value = "";
+    for (const f of files) await uploadFile(f);
+  });
+  $("chatInput").addEventListener("input", updateSendDisabled);
+  $("chatInput").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      void sendMessage();
+    }
+  });
+  $("sendBtn").addEventListener("click", () => void sendMessage());
+
+  async function sendMessage() {
+    const input = $("chatInput");
+    const text = input.value.trim();
+    const inObjectTab = state.chatTab !== "scene";
+    if (inObjectTab) {
+      if (!text) return;
+      const objectId = state.chatTab;
+      const referenceIds = state.pendingRefs.map((r) => r.id);
+      $("sendBtn").disabled = true;
+      try {
+        const data = await fetchJson(`/api/object-edits/${encodeURIComponent(objectId)}/chat`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text, referenceIds }),
+        });
+        if (!data.ok) throw new Error("Could not start the object edit");
+        input.value = "";
+        state.pendingRefs = [];
+        renderComposer();
+        await refreshState();
+        startPolling();
+      } catch (err) {
+        toast("Could not send: " + (err.message || err), true);
+        updateSendDisabled();
+      }
+      return;
+    }
+    if (!text && state.pendingRefs.length === 0 && state.selections.length === 0 && state.modelRefs.length === 0) return;
+    const target = state.composerTarget;
+    const finalText =
+      text ||
+      (state.selections.length > 0 && state.pendingRefs.length === 0 && !target
+        ? "Please look at the selected item(s)."
+        : state.modelRefs.length > 0 && state.pendingRefs.length === 0 && !target
+          ? "Please use the selected model(s) with the marks/hints in this message."
+          : "Please look at the attached image.");
+    if (target && !text) return;
+    const referenceIds = state.pendingRefs.map((r) => r.id);
+    const selections = state.selections.map((g) => g.raw);
+    const modelRefs = state.modelRefs.map((r) => r.objectId);
+    $("sendBtn").disabled = true;
+    try {
+      let data;
+      if (target && target.type === "proposal") {
+        data = await fetchJson(`/api/proposals/${encodeURIComponent(target.id)}/comment`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: finalText, ...(selections.length ? { selections } : {}) }),
+        });
+      } else if (target && target.type === "plan") {
+        data = await fetchJson(`/api/plans/${encodeURIComponent(target.id)}/comment`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: finalText }),
+        });
+      } else {
+        data = await fetchJson("/api/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            text: finalText,
+            referenceIds,
+            ...(selections.length ? { selections } : {}),
+            ...(modelRefs.length ? { modelRefs } : {}),
+          }),
+        });
+      }
+      if (!data.ok) throw new Error("Could not start the turn");
+      input.value = "";
+      state.pendingRefs = [];
+      state.selections = [];
+      state.modelRefs = [];
+      state.composerTarget = null;
+      renderComposer();
+      renderSidebar();
+      drawOverlay();
+      await refreshState();
+      startPolling();
+    } catch (err) {
+      toast((target ? "Could not send comment: " : "Could not send: ") + (err.message || err), true);
+      updateSendDisabled();
+    }
+  }
+
+  // ---------------------------------------------------------------- polling
+
+  function startPolling() {
+    if (state.activePoll) return;
+    state.activePoll = setInterval(async () => {
+      try {
+        const data = await fetchJson("/api/state");
+        applyState(data);
+        if (!data.activeRun) stopPolling();
+      } catch (err) {
+        // keep trying; a transient poll failure should not kill the loop
+      }
+    }, 750);
+  }
+
+  function stopPolling() {
+    if (state.activePoll) clearInterval(state.activePoll);
+    state.activePoll = null;
+  }
+
+  // ------------------------------------------------------------------ top
+
+  $("undoBtn").addEventListener("click", async () => {
+    try {
+      const r = await fetchJson("/api/undo", { method: "POST" });
+      if (!r.ok) toast(r.error || "Undo failed", true);
+      await refreshState();
+    } catch (err) {
+      toast(err.message || String(err), true);
+    }
+  });
+  $("redoBtn").addEventListener("click", async () => {
+    try {
+      const r = await fetchJson("/api/redo", { method: "POST" });
+      if (!r.ok) toast(r.error || "Redo failed", true);
+      await refreshState();
+    } catch (err) {
+      toast(err.message || String(err), true);
+    }
+  });
+
+  renderPresetButtons();
+  renderViewModeButtons();
+  renderSelectModes();
+  updateSendDisabled();
+  void refreshState();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,1018 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { parseColor } from "../src/core/color.ts";
+import { encodePng, makeImage } from "../src/core/png.ts";
+import { renderWorld } from "../src/core/render.ts";
+import { buildPreviewWorld, type ProposalRecord } from "../src/agent/changes.ts";
+import type { AgentClient, ModelMessage, ModelReply, SearchItem } from "../src/agent/deepseek.ts";
+import { runAgentTurn, type ActivityEntry } from "../src/agent/harness.ts";
+import { MockDeepSeekClient } from "../src/agent/mock.ts";
+import { resolveSelection } from "../src/agent/selection.ts";
+import { acceptAllRemaining, acceptChange, acceptChanges, rejectAllRemaining, rejectChange, rejectChanges } from "../src/agent/review.ts";
+import { ProjectStore, newId } from "../src/store/project.ts";
+import type { PlanRecord } from "../src/agent/plan.ts";
+
+function tempStore(): ProjectStore {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ash-agent-test-"));
+  return ProjectStore.open(dir, { createIfMissing: true, name: "test-project" });
+}
+
+class ScriptedClient implements AgentClient {
+  readonly model = "scripted";
+  readonly backend = "scripted";
+  private replies: Array<{ name: string; args: unknown } | string>;
+  private index = 0;
+  seen: ModelMessage[][] = [];
+  toolNamesSeen: string[][] = [];
+  searchCalls: Array<{ query: string; count: number }> = [];
+  fetchCalls: string[] = [];
+
+  constructor(replies: Array<{ name: string; args: unknown } | string>) {
+    this.replies = replies;
+  }
+
+  async chat(messages: ModelMessage[], tools: unknown[]): Promise<ModelReply> {
+    this.seen.push(JSON.parse(JSON.stringify(messages)) as ModelMessage[]);
+    this.toolNamesSeen.push((tools as Array<{ function: { name: string } }>).map((t) => t.function.name));
+    const r = this.replies[this.index++];
+    if (r === undefined) throw new Error("scripted client ran out of replies");
+    if (typeof r === "string") return { content: r, toolCalls: [], finish: "stop" };
+    return {
+      content: "",
+      toolCalls: [
+        {
+          id: `call_${this.index}`,
+          type: "function",
+          function: { name: r.name, arguments: JSON.stringify(r.args) },
+        },
+      ],
+      finish: "tool_calls",
+    };
+  }
+
+  async search(query: string, count: number): Promise<SearchItem[]> {
+    this.searchCalls.push({ query, count });
+    return [{ title: "Ref A", url: "https://example.com/a", snippet: `snippet ${query}`, summary: "summary" }];
+  }
+
+  async fetchPage(url: string): Promise<{ title: string; content: string }> {
+    this.fetchCalls.push(url);
+    return { title: "Page", content: `markdown content for ${url}` };
+  }
+}
+
+function loadProposal(store: ProjectStore, id: string): ProposalRecord {
+  const p = store.getProposal(id);
+  assert.ok(p, `proposal ${id} exists`);
+  return p as unknown as ProposalRecord;
+}
+
+test("M1 mock apartment demo: draft → proposal → previews → per-change accept → undo/redo", async () => {
+  const store = tempStore();
+  const activity: ActivityEntry[] = [];
+  const res = await runAgentTurn({
+    store,
+    userText: "Here is the 2D layout plot of my apartment. Start with the 4 m × 3 m bedroom.",
+    client: new MockDeepSeekClient(),
+    webEnabled: true,
+    onActivity: (a) => activity.push(a),
+  });
+  assert.equal(res.run.status, "ok");
+  assert.ok(res.proposalId, "a proposal was submitted");
+  assert.match(res.answer, /bedroom/i);
+  assert.equal(store.info().currentRevision, 1, "accepted world is untouched by the draft");
+  assert.equal(store.loadCurrentWorld().instances.length, 0);
+
+  const proposal = loadProposal(store, res.proposalId!);
+  assert.equal(proposal.status, "pending");
+  assert.equal(proposal.baseRevision, 1);
+  const kinds = proposal.changes.map((c) => `${c.kind}:${c.lock.id}`);
+  assert.deepEqual(kinds, [
+    "add_object:bed",
+    "add_object:bedroom",
+    "add_instance:bed",
+    "add_instance:bedroom",
+  ]);
+  const byKey = (kind: string, id: string) => proposal.changes.find((c) => c.kind === kind && c.lock.id === id)!;
+  const bedroomObj = byKey("add_object", "bedroom");
+  const bedObj = byKey("add_object", "bed");
+  const bedroomMeta = bedroomObj.object!;
+  assert.deepEqual([bedroomMeta.w, bedroomMeta.d, bedroomMeta.h, bedroomMeta.density], [80, 60, 50, 20]);
+  const bedMeta = bedObj.object!;
+  assert.equal(bedMeta.density, 20);
+  assert.deepEqual([bedMeta.w, bedMeta.d], [40, 30]);
+
+  // previews were generated and exist on disk
+  for (const c of proposal.changes) {
+    if (c.object) {
+      assert.ok(c.previews.after, `${c.id} has an after preview`);
+      assert.ok(fs.existsSync(store.resolveProjectFile(c.previews.after!)!));
+    }
+    if (c.kind === "add_instance") {
+      assert.ok(c.previews.after, `${c.id} has an in-world after preview`);
+      assert.ok(fs.existsSync(store.resolveProjectFile(c.previews.after!)!));
+    }
+  }
+  assert.equal(bedroomObj.previews.before, undefined, "new object has no before preview");
+
+  // the viewport proposal-preview world can be built and rendered from the proposal
+  const previewWorld = buildPreviewWorld(store.loadCurrentWorld(), proposal, (m) => store.loadObjectVersion(m));
+  assert.equal(previewWorld.instances.length, 2);
+  assert.ok(previewWorld.objects.bedroom && previewWorld.objects.bed);
+  const img = renderWorld(previewWorld, { camera: { preset: "iso" }, size: [240, 180], exactFit: true });
+  assert.ok(img.meta.opaquePixels > 500);
+
+  // run record, renders, chat
+  const run = store.getRun(res.runId);
+  assert.ok(run);
+  assert.equal(run!.toolCalls.length, 7);
+  assert.deepEqual(
+    run!.toolCalls.map((t) => t.name),
+    ["run_script", "run_script", "annotate_parts", "annotate_parts", "edit_scene", "render_view", "submit_proposal"],
+  );
+  const renderCall = run!.toolCalls.find((t) => t.name === "render_view")!;
+  assert.ok(renderCall.renders && renderCall.renders.length === 1);
+  assert.ok(fs.existsSync(store.resolveProjectFile(renderCall.renders![0])!));
+  assert.ok(activity.some((a) => a.label.startsWith("run_script")));
+  assert.ok(activity.some((a) => a.label === "submit_proposal"));
+  const chat = store.loadChat();
+  assert.equal(chat.messages.length, 2);
+  assert.equal(chat.messages[0].role, "user");
+  assert.equal(chat.messages[1].role, "assistant");
+  assert.equal(chat.messages[1].proposalId, proposal.id);
+
+  // accepting an instance change before its object exists is a retryable error (no conflict)
+  const bedInstChange = byKey("add_instance", "bed");
+  const bedroomInstChange = byKey("add_instance", "bedroom");
+  const early = acceptChange(store, proposal.id, bedInstChange.id);
+  assert.equal(early.ok, false);
+  assert.match(early.error ?? "", /not in the accepted world yet/);
+  assert.equal(loadProposal(store, proposal.id).changes.find((c) => c.id === bedInstChange.id)!.status, "pending");
+  assert.equal(store.info().currentRevision, 1);
+
+  // accept the two objects first, then the instances
+  const a1 = acceptChange(store, proposal.id, bedroomObj.id);
+  assert.equal(a1.ok, true);
+  assert.equal(a1.revision, 2);
+  const a2 = acceptChange(store, proposal.id, bedObj.id);
+  assert.equal(a2.ok, true);
+  assert.equal(a2.revision, 3);
+  const a3 = acceptChange(store, proposal.id, bedroomInstChange.id);
+  assert.equal(a3.ok, true);
+  const a4 = acceptChange(store, proposal.id, bedInstChange.id);
+  assert.equal(a4.ok, true);
+  assert.equal(a4.revision, 5);
+  const acceptedProposal = loadProposal(store, proposal.id);
+  assert.equal(acceptedProposal.status, "accepted");
+
+  const world = store.loadCurrentWorld();
+  assert.ok(world.objects.bedroom && world.objects.bed);
+  assert.equal(world.metersPerUnit, 0.001);
+  const bedroomInst = world.instances.find((i) => i.id === "bedroom")!;
+  const bedInst = world.instances.find((i) => i.id === "bed")!;
+  assert.deepEqual(bedroomInst.origin, [0, 0, 0]);
+  // 2.1,1.1,0.15 m ground-center with a 2×1.5 m footprint (density 20 → 50 mm/voxel)
+  assert.deepEqual(bedInst.origin, [1100, 350, 150]);
+  assert.equal(bedInst.yaw, 0);
+  const acceptedRender = renderWorld(world, { camera: { preset: "iso" }, size: [240, 180], exactFit: true });
+  assert.ok(acceptedRender.meta.opaquePixels > 500);
+
+  // undo / redo move the revision pointer without deleting the log
+  store.undo();
+  assert.equal(store.info().currentRevision, 4);
+  assert.equal(store.loadCurrentWorld().instances.length, 1);
+  store.undo();
+  assert.equal(store.info().currentRevision, 3);
+  store.redo();
+  store.redo();
+  assert.equal(store.info().currentRevision, 5);
+  assert.equal(store.loadCurrentWorld().instances.length, 2);
+});
+
+test("M1: pending changes lock their targets; rejecting releases them", async () => {
+  const store = tempStore();
+  const boxScript = `const s = stack({ w: 2, d: 2, h: 2 }); s.box([0, 0, 0], [1, 1, 1], "#ff0000"); return s;`;
+  const first = await runAgentTurn({
+    store,
+    userText: "Make a box and place it at 1,1 m.",
+    client: new ScriptedClient([
+      { name: "run_script", args: { name: "box", code: boxScript } },
+      { name: "edit_scene", args: { ops: [{ op: "place", objectId: "box", id: "box#1", at: [1, 1, 0] }] } },
+      { name: "submit_proposal", args: { summary: "Add a box and place it." } },
+      "Done.",
+    ]),
+  });
+  assert.ok(first.proposalId);
+  const p1 = loadProposal(store, first.proposalId!);
+  assert.equal(p1.changes.length, 2);
+
+  // next turn cannot touch the locked object or place a new instance of it
+  const second = await runAgentTurn({
+    store,
+    userText: "Change the box.",
+    client: new ScriptedClient([
+      { name: "run_script", args: { name: "box", code: boxScript } },
+      { name: "edit_scene", args: { ops: [{ op: "place", objectId: "box", at: [3, 3, 0] }] } },
+      "The pending proposal locks the box.",
+    ]),
+  });
+  assert.match(second.run.toolCalls[0].error ?? "", /locked/);
+  assert.match(second.run.toolCalls[1].error ?? "", /locked/);
+  assert.equal(second.proposalId, undefined);
+
+  // context told the model about the pending proposal and locks
+  assert.ok(second.run.toolCalls.length === 2);
+
+  // reject all → lock released → new object with the same name is allowed again
+  const rej = rejectAllRemaining(store, p1.id);
+  assert.equal(rej.ok, true);
+  assert.equal(loadProposal(store, p1.id).status, "rejected");
+  const third = await runAgentTurn({
+    store,
+    userText: "Try again with a box.",
+    client: new ScriptedClient([
+      { name: "run_script", args: { name: "box", code: boxScript } },
+      { name: "submit_proposal", args: { summary: "Add a box." } },
+      "Proposed.",
+    ]),
+  });
+  assert.equal(third.run.toolCalls[0].error, undefined);
+  assert.ok(third.proposalId);
+});
+
+test("M1: accept-all applies atomically, batch reject and conflicts behave", async () => {
+  const store = tempStore();
+  const res = await runAgentTurn({
+    store,
+    userText: "build bedroom",
+    client: new MockDeepSeekClient(),
+  });
+  const proposal = loadProposal(store, res.proposalId!);
+  const done = acceptAllRemaining(store, proposal.id);
+  assert.equal(done.ok, true);
+  assert.equal(done.revision, 2, "batch is one revision");
+  assert.equal(loadProposal(store, proposal.id).status, "accepted");
+  assert.equal(store.loadCurrentWorld().instances.length, 2);
+
+  // A proposal replacing an object conflicts if the accepted object changed meanwhile.
+  const replaceTurn = await runAgentTurn({
+    store,
+    userText: "replace the bed",
+    client: new ScriptedClient([
+      {
+        name: "run_script",
+        args: {
+          objectId: "bed",
+          code: `const s = stack({ w: 2, d: 2, h: 2 }); s.box([0, 0, 0], [1, 1, 1], "#00ff00"); return s;`,
+          density: 20,
+        },
+      },
+      { name: "submit_proposal", args: { summary: "Replace the bed with a green block." } },
+      "Proposed.",
+    ]),
+  });
+  assert.ok(replaceTurn.proposalId);
+  const p2 = loadProposal(store, replaceTurn.proposalId!);
+  // simulate the accepted object changing underneath the pending proposal
+  const current = store.loadCurrentWorld();
+  const bedObj = { ...current.objects.bed };
+  current.objects.bed = { ...bedObj, hash: "changed-underneath", script: bedObj.script + "\n// edited" };
+  store.addRevision(current, { reason: "manual change for conflict test" });
+  const conflict = acceptChange(store, p2.id, p2.changes[0].id);
+  assert.equal(conflict.ok, false);
+  assert.match(conflict.error ?? "", /changed since the proposal/);
+  assert.equal(loadProposal(store, p2.id).changes[0].status, "conflict");
+});
+
+test("M1: grouped accept/reject applies related changes (object + placement) in one revision", async () => {
+  const store = tempStore();
+  const res = await runAgentTurn({ store, userText: "build bedroom", client: new MockDeepSeekClient() });
+  const p = loadProposal(store, res.proposalId!);
+  const byKey = (kind: string, id: string) => p.changes.find((c) => c.kind === kind && c.lock.id === id)!;
+  const bedroomObj = byKey("add_object", "bedroom");
+  const bedroomInst = byKey("add_instance", "bedroom");
+  // pass the instance first: acceptChanges sorts by dependency order itself
+  const accepted = acceptChanges(store, p.id, [bedroomInst.id, bedroomObj.id]);
+  assert.equal(accepted.ok, true, accepted.error);
+  assert.equal(accepted.revision, 2, "the group is one revision");
+  const world = store.loadCurrentWorld();
+  assert.deepEqual(Object.keys(world.objects), ["bedroom"]);
+  assert.deepEqual(world.instances.map((i) => i.id), ["bedroom"]);
+  assert.equal(loadProposal(store, p.id).status, "pending", "the bed group is still pending");
+  // reject the other group
+  const rejected = rejectChanges(store, p.id, [byKey("add_object", "bed").id, byKey("add_instance", "bed").id]);
+  assert.equal(rejected.ok, true);
+  const after = loadProposal(store, p.id);
+  assert.equal(after.status, "partial");
+  assert.equal(after.changes.find((c) => c.id === bedroomObj.id)!.status, "accepted");
+  assert.equal(after.changes.find((c) => c.id === byKey("add_object", "bed").id)!.status, "rejected");
+  // resolved changes cannot be re-accepted
+  const again = acceptChanges(store, p.id, [bedroomObj.id]);
+  assert.equal(again.ok, false);
+});
+
+test("M1: selection context, inspect_selection, read_object_script and selection-focused renders", async () => {
+  const store = tempStore();
+  const cubeScript = `const s = stack({ w: 2, d: 2, h: 2 }); s.box([0, 0, 0], [1, 1, 1], "#ff0000"); return s;`;
+  const build = await runAgentTurn({
+    store,
+    userText: "Make a red cube and place it.",
+    client: new ScriptedClient([
+      { name: "run_script", args: { name: "cube", code: cubeScript } },
+      { name: "edit_scene", args: { ops: [{ op: "place", objectId: "cube", id: "cube#1", at: [0.05, 0.05, 0] }] } },
+      { name: "submit_proposal", args: { summary: "Add a red cube." } },
+      "Proposed.",
+    ]),
+  });
+  assert.ok(build.proposalId);
+  assert.equal(acceptAllRemaining(store, build.proposalId!).ok, true);
+  const world = store.loadCurrentWorld();
+  const rev = store.info().currentRevision;
+  // top view of the 100 mm cube at the origin: 100×100 px at 500 px/m
+  const camera = { yaw: 0, elevation: 90, centerMetres: [0.05, 0.05, 0.05] as [number, number, number], scalePxPerM: 500, width: 100, height: 100 };
+  const selections = [
+    resolveSelection(world, { kind: "pin", camera, pixel: [49, 49] }, 1, rev),
+    resolveSelection(world, { kind: "area", camera, rect: [25, 25, 74, 74] }, 2, rev),
+    resolveSelection(world, { kind: "instances", instanceIds: ["cube#1"] }, 3, rev),
+  ];
+
+  const client = new ScriptedClient([
+    { name: "read_object_script", args: { objectId: "cube" } },
+    { name: "inspect_selection", args: { selection: "sel-1" } },
+    { name: "inspect_selection", args: { selection: "area 2", layer: 1, region: [0, 0, 1, 1] } },
+    { name: "render_view", args: { of: "draft", selection: "sel-2", view: "iso", size: [320, 240] } },
+    { name: "render_view", args: { of: "draft", selection: "pin 1", view: "iso", size: [320, 240] } },
+    "I read the selection and script.",
+  ]);
+  const res = await runAgentTurn({
+    store,
+    userText: "Move the door in area 2 toward pin 1.",
+    selections,
+    client,
+  });
+  assert.equal(res.run.status, "ok", res.run.error);
+  assert.equal(res.run.toolCalls.length, 5);
+  assert.equal(res.run.toolCalls.every((t) => !t.error), true, JSON.stringify(res.run.toolCalls.map((t) => t.error)));
+  assert.match(res.run.toolCalls[0].resultText ?? "", /--- script \(JavaScript function body/);
+  assert.match(res.run.toolCalls[0].resultText ?? "", /const s = stack/);
+  assert.match(res.run.toolCalls[1].resultText ?? "", /sel-1 · "pin 1" · pin/);
+  assert.match(res.run.toolCalls[1].resultText ?? "", /local voxel \[0, 0, 1\]/);
+  assert.match(res.run.toolCalls[2].resultText ?? "", /ASCII layer z=1/);
+  assert.match(res.run.toolCalls[2].resultText ?? "", /legend:/);
+  assert.match(res.run.toolCalls[2].resultText ?? "", /\nAA\nAA/);
+  assert.match(res.run.toolCalls[3].resultText ?? "", /"selection":"sel-2"/);
+  assert.ok(res.run.toolCalls[3].renders && res.run.toolCalls[3].renders.length === 1);
+  assert.match(res.run.toolCalls[4].resultText ?? "", /"selection":"sel-1"/);
+  // the model saw the numbered selection groups and labels in its context
+  const seen = JSON.stringify(client.seen[0]);
+  assert.match(seen, /SELECTION GROUPS/);
+  assert.match(seen, /area 2/);
+  assert.match(seen, /pin 1/);
+  assert.match(seen, /instances 3/);
+  // persisted on the user message and run record
+  assert.equal(res.run.request.selections?.length, 3);
+  const chat = store.loadChat();
+  const userMsg = chat.messages[chat.messages.length - 2];
+  assert.equal(userMsg.role, "user");
+  assert.equal(userMsg.selections?.length, 3);
+  assert.equal(userMsg.selections?.[0].id, "sel-1");
+  assert.equal(res.proposalId, undefined, "a selection-only request left the world untouched");
+  assert.equal(store.info().currentRevision, rev);
+});
+
+test("M1: semantic parts (annotate/list/select/snap), proposal focus bounds and revising a pending proposal", async () => {
+  const store = tempStore();
+  const cubeRed = `const s = stack({ w: 2, d: 2, h: 2 }); s.box([0, 0, 0], [1, 1, 1], "#ff0000"); return s;`;
+  const cubeGreen = `const s = stack({ w: 2, d: 2, h: 2 }); s.box([0, 0, 0], [1, 1, 1], "#ff0000"); s.set(0, 0, 1, "#00ff00"); return s;`;
+  const cubeBlue = `const s = stack({ w: 2, d: 2, h: 2 }); s.box([0, 0, 0], [1, 1, 1], "#ff0000"); s.set(0, 0, 1, "#0000ff"); return s;`;
+  const parts = [
+    { id: "body", kind: "box", label: "Cube body", boxes: [[0, 0, 0, 1, 1, 1]] },
+    { id: "hatch", kind: "door", label: "Top hatch", parentId: "body", boxes: [[0, 0, 1, 1, 1, 1]] },
+  ];
+
+  // Turn 1: build cube, annotate semantic parts, place it, propose.
+  const build = await runAgentTurn({
+    store,
+    userText: "Make a red cube with a top hatch and place it.",
+    client: new ScriptedClient([
+      { name: "run_script", args: { name: "cube", code: cubeRed } },
+      { name: "annotate_parts", args: { objectId: "cube", parts } },
+      { name: "list_parts", args: { objectId: "cube" } },
+      { name: "edit_scene", args: { ops: [{ op: "place", objectId: "cube", id: "cube#1", at: [0.05, 0.05, 0] }] } },
+      { name: "submit_proposal", args: { summary: "Add a red cube with a top hatch." } },
+      "Proposed.",
+    ]),
+  });
+  assert.equal(build.run.status, "ok", build.run.error);
+  assert.equal(build.run.toolCalls.every((t) => !t.error), true, JSON.stringify(build.run.toolCalls.map((t) => t.error)));
+  const ann = JSON.parse(build.run.toolCalls[1].resultText ?? "{}");
+  assert.equal(ann.ok, true);
+  assert.equal(ann.partCount, 2);
+  const listed = JSON.parse(build.run.toolCalls[2].resultText ?? "{}");
+  assert.equal(listed.parts.length, 2);
+  assert.deepEqual(listed.parts.find((p: { id: string }) => p.id === "hatch").boxes, [[0, 0, 1, 1, 1, 1]]);
+  assert.equal(acceptAllRemaining(store, build.proposalId!).ok, true);
+  const acceptedWorld = store.loadCurrentWorld();
+  assert.equal(acceptedWorld.objects.cube.parts?.length, 2, "annotations survive into the accepted world, keyed by hash");
+
+  // Turn 2: pin selection snaps to the semantic part; replace the cube; proposal gets focusBounds on the changed voxel.
+  const camera = {
+    yaw: 0,
+    elevation: 90,
+    centerMetres: [0.05, 0.05, 0.05] as [number, number, number],
+    scalePxPerM: 500,
+    width: 100,
+    height: 100,
+  };
+  const pin = resolveSelection(acceptedWorld, { kind: "pin", camera, pixel: [49, 49] }, 1, store.info().currentRevision);
+  assert.equal(pin.snappedParts?.[0].partId, "hatch");
+  const turn2Client = new ScriptedClient([
+    { name: "inspect_selection", args: { selection: "sel-1" } },
+    { name: "run_script", args: { objectId: "cube", code: cubeGreen } },
+    { name: "submit_proposal", args: { summary: "Recolour one top voxel green." } },
+    "Proposed the recolour.",
+  ]);
+  const change = await runAgentTurn({
+    store,
+    userText: "Recolour the hatch voxel in pin 1.",
+    selections: [pin],
+    client: turn2Client,
+  });
+  assert.equal(change.run.status, "ok", change.run.error);
+  assert.equal(change.run.toolCalls.every((t) => !t.error), true, JSON.stringify(change.run.toolCalls.map((t) => t.error)));
+  assert.match(change.run.toolCalls[0].resultText ?? "", /semantic: door "Top hatch"/);
+  // context listed the object's semantic parts and the snapped selection
+  const ctx2 = JSON.stringify(turn2Client.seen[0]);
+  assert.match(ctx2, /semantic parts \(2\): body\[box/);
+  assert.match(ctx2, /hatch\[door/);
+  assert.match(ctx2, /semantic: door/);
+  const p2 = loadProposal(store, change.proposalId!);
+  assert.ok(p2.focusBounds, "proposal carries focus bounds");
+  // only voxel (0,0,1) changed → local box 0..0,0..0,1..1 at 50 mm/voxel from the origin
+  assert.ok(Math.abs(p2.focusBounds!.min[0] - 0) < 1e-9);
+  assert.ok(Math.abs(p2.focusBounds!.max[0] - 0.05) < 1e-9);
+  assert.ok(Math.abs(p2.focusBounds!.min[1] - 0) < 1e-9);
+  assert.ok(Math.abs(p2.focusBounds!.max[1] - 0.05) < 1e-9);
+  assert.ok(Math.abs(p2.focusBounds!.min[2] - 0.05) < 1e-9);
+  assert.ok(Math.abs(p2.focusBounds!.max[2] - 0.1) < 1e-9);
+  assert.equal(store.info().currentRevision, 2, "accepted world unchanged while p2 is pending");
+
+  // Turn 3: review comment → revise the pending proposal (locks released for it, old proposal superseded).
+  const reviseClient = new ScriptedClient([
+    { name: "run_script", args: { objectId: "cube", code: cubeBlue } },
+    { name: "annotate_parts", args: { objectId: "cube", parts } },
+    { name: "submit_proposal", args: { summary: "Revised: recolour the top voxel blue instead." } },
+    "Revised proposal ready.",
+  ]);
+  const rev = await runAgentTurn({
+    store,
+    userText: "The hatch voxel should be blue, not green.",
+    revisingProposalId: p2.id,
+    client: reviseClient,
+  });
+  assert.equal(rev.run.status, "ok", rev.run.error);
+  assert.equal(rev.run.toolCalls.every((t) => !t.error), true, JSON.stringify(rev.run.toolCalls.map((t) => t.error)));
+  assert.ok(rev.proposalId && rev.proposalId !== p2.id);
+  const p3 = loadProposal(store, rev.proposalId!);
+  assert.equal(p3.supersedes, p2.id);
+  assert.equal(p3.status, "pending");
+  assert.ok(p3.focusBounds);
+  const old = loadProposal(store, p2.id);
+  assert.equal(old.status, "rejected");
+  assert.equal(old.supersededBy, p3.id);
+  assert.equal(old.changes[0].status, "rejected");
+  assert.match(old.changes[0].decision?.note ?? "", /superseded by revised proposal/);
+  // revision context and persisted metadata
+  assert.match(JSON.stringify(reviseClient.seen[0]), /REVIEW COMMENT ON PENDING PROPOSAL/);
+  assert.match(JSON.stringify(reviseClient.seen[0]), /Recolour one top voxel green/);
+  assert.equal(rev.run.request.revisesProposalId, p2.id);
+  const chat = store.loadChat();
+  const commentMsg = chat.messages[chat.messages.length - 2];
+  assert.equal(commentMsg.role, "user");
+  assert.equal(commentMsg.revisesProposalId, p2.id);
+  // the revised object version received its updated annotations
+  assert.equal(p3.changes[0].object!.hash, p3.changes[0].object!.hash);
+  assert.equal(store.getPartsForHash(p3.changes[0].object!.hash).length, 2);
+});
+
+function messageText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    return content
+      .filter((p) => typeof p === "object" && p !== null && (p as Record<string, unknown>).type === "text")
+      .map((p) => String((p as Record<string, unknown>).text ?? ""))
+      .join("\n");
+  }
+  return "";
+}
+
+function firstUserText(messages: ModelMessage[]): string {
+  return messageText(messages.find((m) => m.role === "user")?.content);
+}
+
+test("M1 plan workflow: plan_tasks saves a pending plan for user validation and does not build", async () => {
+  const store = tempStore();
+  const ref = store.addReference({
+    bytes: encodePng(makeImage(8, 8, parseColor("#3366aa"))),
+    mime: "image/png",
+    kind: "upload",
+    title: "Layout",
+  });
+  const client = new ScriptedClient([
+    {
+      name: "plan_tasks",
+      args: {
+        goal: "Build two small cubes",
+        subtasks: [
+          {
+            id: "a",
+            title: "Build red cube",
+            instruction: "Build a red 0.1 m cube object `a_cube` (2×2×2 vox @ 20 vox/m) and place it at (0.5, 0.5, 0) m.",
+          },
+          {
+            id: "b",
+            title: "Build blue cube",
+            instruction: "Build a blue 0.1 m cube object `b_cube` (2×2×2 vox @ 20 vox/m) and place it at (1.5, 0.5, 0) m.",
+          },
+        ],
+      },
+    },
+    "I saved a 2-step plan for your approval.",
+  ]);
+  const res = await runAgentTurn({
+    store,
+    userText: "Build two small cubes, step by step.",
+    referenceIds: [ref.id],
+    client,
+    webEnabled: false,
+  });
+  assert.equal(res.run.status, "ok", res.run.error);
+  assert.equal(res.answer, "I saved a 2-step plan for your approval.");
+  assert.equal(res.proposalId, undefined);
+  assert.equal(res.run.toolCalls.length, 1);
+  assert.equal(res.run.toolCalls[0].name, "plan_tasks");
+  assert.equal(res.run.toolCalls[0].error, undefined, res.run.toolCalls[0].error);
+  assert.ok(client.toolNamesSeen[0].includes("plan_tasks"));
+  const toolOut = JSON.parse(res.run.toolCalls[0].resultText ?? "{}");
+  assert.equal(toolOut.ok, true);
+  assert.equal(toolOut.status, "pending_user_approval");
+  assert.equal(toolOut.subtaskCount, 2);
+  assert.equal(res.run.planId, toolOut.planId);
+  const plan = store.getPlan(toolOut.planId);
+  assert.ok(plan);
+  assert.equal(plan!.status, "pending_approval");
+  assert.equal(plan!.goal, "Build two small cubes");
+  assert.deepEqual(plan!.subtasks.map((s) => s.id), ["a", "b"]);
+  assert.deepEqual(plan!.steps.map((s) => s.status), ["pending", "pending"]);
+  assert.equal(plan!.request.text, "Build two small cubes, step by step.");
+  assert.deepEqual(plan!.request.referenceIds, ["ref-0001"]);
+  assert.equal(plan!.runId, res.run.id);
+  assert.equal(store.listProposals().length, 0, "nothing is proposed by a planning turn");
+  assert.equal(Object.keys(store.loadCurrentWorld().objects).length, 0);
+  const chat = store.loadChat();
+  assert.equal(chat.messages[chat.messages.length - 1].planId, plan!.id);
+  assert.equal(chat.messages[chat.messages.length - 1].proposalId, undefined);
+
+  // After planning, mutating tools are refused for the rest of the planning turn.
+  const guardStore = tempStore();
+  const guard = await runAgentTurn({
+    store: guardStore,
+    userText: "Build something big.",
+    webEnabled: false,
+    client: new ScriptedClient([
+      { name: "plan_tasks", args: { goal: "Plan", subtasks: [{ title: "Step", instruction: "Do it" }] } },
+      { name: "run_script", args: { name: "bad", code: `const s = stack({ w: 1, d: 1, h: 1 }); return s;` } },
+      "Plan saved for approval.",
+    ]),
+  });
+  assert.equal(guard.run.status, "ok", guard.run.error);
+  assert.equal(guard.run.toolCalls[0].name, "plan_tasks");
+  assert.equal(guard.run.toolCalls[1].name, "run_script");
+  assert.match(guard.run.toolCalls[1].error ?? "", /plan was saved for user validation/);
+  assert.equal(Object.keys(guardStore.loadCurrentWorld().objects).length, 0);
+  assert.equal(guardStore.listProposals().length, 0);
+
+  // Invalid plans are reported to the model without creating a plan.
+  const badStore = tempStore();
+  const bad = await runAgentTurn({
+    store: badStore,
+    userText: "Plan something.",
+    webEnabled: false,
+    client: new ScriptedClient([{ name: "plan_tasks", args: { goal: "bad", subtasks: [] } }, "No plan created."]),
+  });
+  assert.equal(bad.run.status, "ok", bad.run.error);
+  assert.match(bad.run.toolCalls[0].error ?? "", /at least 1 subtask/);
+  assert.equal(badStore.listPlans().length, 0);
+});
+
+test("M1 plan step execution: focused step turn with references, proposal and chat metadata", async () => {
+  const store = tempStore();
+  const ref = store.addReference({
+    bytes: encodePng(makeImage(8, 8, parseColor("#ff0000"))),
+    mime: "image/png",
+    kind: "upload",
+    title: "Red sample",
+  });
+  assert.equal(ref.id, "ref-0001");
+  const now = new Date().toISOString();
+  const plan: PlanRecord = {
+    id: newId("plan"),
+    createdAt: now,
+    updatedAt: now,
+    status: "approved",
+    goal: "Build two cubes step by step",
+    subtasks: [
+      {
+        id: "a",
+        title: "Build red cube",
+        instruction:
+          "Use ref-0001 as colour reference. Build a red 0.1 m cube object `a_cube` (2×2×2 vox @ 20 vox/m) and place `a_cube#1` at ground-centre (0.5, 0.5, 0) m.",
+      },
+      {
+        id: "b",
+        title: "Build blue cube",
+        instruction:
+          "Build a blue 0.1 m cube object `b_cube` (2×2×2 vox @ 20 vox/m) and place `b_cube#1` at ground-centre (1.5, 0.5, 0) m.",
+      },
+    ],
+    steps: [{ status: "pending" }, { status: "pending" }],
+    request: { text: "Please build two small cubes in steps.", referenceIds: [] },
+  };
+  store.savePlan(plan);
+
+  const client = new ScriptedClient([
+    {
+      name: "run_script",
+      args: { name: "a_cube", code: `const s = stack({ w: 2, d: 2, h: 2 }); s.box([0, 0, 0], [1, 1, 1], "#ff0000"); return s;` },
+    },
+    { name: "edit_scene", args: { ops: [{ op: "place", objectId: "a_cube", id: "a_cube#1", at: [0.5, 0.5, 0] }] } },
+    { name: "submit_proposal", args: { summary: "Step 1: added a red cube at (0.5, 0.5) m." } },
+    "Step 1 complete: proposed a red cube.",
+  ]);
+  const res = await runAgentTurn({
+    store,
+    userText: plan.request.text,
+    planStep: { planId: plan.id, index: 0 },
+    client,
+    webEnabled: false,
+  });
+  assert.equal(res.run.status, "ok", res.run.error);
+  assert.ok(res.proposalId);
+  assert.equal(res.run.planId, plan.id);
+  assert.equal(res.run.request.planId, plan.id);
+  assert.equal(res.run.request.subtaskId, "a");
+  assert.deepEqual(res.run.toolCalls.map((t) => t.name), ["run_script", "edit_scene", "submit_proposal"]);
+  assert.equal(res.run.toolCalls.every((t) => !t.error), true);
+  const p1 = loadProposal(store, res.proposalId!);
+  assert.equal(p1.summary, "Step 1: added a red cube at (0.5, 0.5) m.");
+
+  assert.ok(!client.toolNamesSeen[0].includes("plan_tasks"), "step turns cannot create plans");
+  assert.ok(client.toolNamesSeen[0].includes("submit_proposal"));
+  const sys = String(client.seen[0][0]?.content ?? "");
+  assert.match(sys, /PLAN STEP EXECUTION MODE/);
+  const stepUser = client.seen[0].find((m) => m.role === "user")!;
+  const stepText = messageText(stepUser.content);
+  assert.match(stepText, /Please build two small cubes in steps\./);
+  assert.match(stepText, /PLAN STEP 1\/2/);
+  assert.match(stepText, /CURRENT SUBTASK \[a\] Build red cube/);
+  assert.match(stepText, /INSTRUCTION: Use ref-0001 as colour reference/);
+  assert.ok(Array.isArray(stepUser.content), "ref-0001 mentioned in the step is attached as an image");
+  assert.ok((stepUser.content as Array<Record<string, unknown>>).some((part) => part.type === "image_url"));
+
+  const chat = store.loadChat();
+  const stepUserMsg = chat.messages[chat.messages.length - 2];
+  assert.equal(stepUserMsg.role, "user");
+  assert.equal(stepUserMsg.planId, plan.id);
+  assert.equal(stepUserMsg.planSubtaskId, "a");
+  assert.equal(stepUserMsg.planStepIndex, 0);
+  assert.match(stepUserMsg.text, /^Run plan step 1\/2 · Build red cube/);
+  assert.deepEqual(stepUserMsg.referenceIds, ["ref-0001"]);
+  const stepAssistantMsg = chat.messages[chat.messages.length - 1];
+  assert.equal(stepAssistantMsg.planId, plan.id);
+  assert.equal(stepAssistantMsg.planSubtaskId, "a");
+  assert.equal(stepAssistantMsg.proposalId, res.proposalId);
+  assert.equal(store.loadCurrentWorld().instances.length, 0, "step proposal is not accepted yet");
+
+  assert.equal(acceptAllRemaining(store, res.proposalId!).ok, true);
+  assert.equal(store.loadCurrentWorld().instances.length, 1);
+
+  // Step 2: plan_tasks is refused inside a step; previous accepted step is in the accepted world.
+  const client2 = new ScriptedClient([
+    { name: "plan_tasks", args: { goal: "x", subtasks: [{ title: "t", instruction: "i" }] } },
+    {
+      name: "run_script",
+      args: { name: "b_cube", code: `const s = stack({ w: 2, d: 2, h: 2 }); s.box([0, 0, 0], [1, 1, 1], "#0000ff"); return s;` },
+    },
+    { name: "edit_scene", args: { ops: [{ op: "place", objectId: "b_cube", id: "b_cube#1", at: [1.5, 0.5, 0] }] } },
+    { name: "submit_proposal", args: { summary: "Step 2: added a blue cube at (1.5, 0.5) m." } },
+    "Step 2 complete.",
+  ]);
+  const res2 = await runAgentTurn({
+    store,
+    userText: plan.request.text,
+    planStep: { planId: plan.id, index: 1 },
+    client: client2,
+    webEnabled: false,
+  });
+  assert.equal(res2.run.status, "ok", res2.run.error);
+  assert.ok(res2.proposalId);
+  assert.equal(res2.run.toolCalls[0].name, "plan_tasks");
+  assert.match(res2.run.toolCalls[0].error ?? "", /not available while executing an approved plan step/);
+  assert.deepEqual(res2.run.toolCalls.slice(1).map((t) => t.name), ["run_script", "edit_scene", "submit_proposal"]);
+  const step2User = client2.seen[0].find((m) => m.role === "user")!;
+  const step2Text = messageText(step2User.content);
+  assert.match(step2Text, /PLAN STEP 2\/2/);
+  assert.match(step2Text, /"a_cube"/, "accepted world with step 1's cube is included");
+  assert.equal(typeof step2User.content, "string", "no images when no reference is attached or mentioned");
+  assert.equal(acceptAllRemaining(store, res2.proposalId!).ok, true);
+  const world = store.loadCurrentWorld();
+  assert.deepEqual(world.instances.map((i) => i.id).sort(), ["a_cube#1", "b_cube#1"]);
+});
+
+test("M1 plan revision: a plan comment turn produces a superseding plan", async () => {
+  const store = tempStore();
+  const now = new Date().toISOString();
+  const oldPlan: PlanRecord = {
+    id: newId("plan"),
+    createdAt: now,
+    updatedAt: now,
+    status: "pending_approval",
+    goal: "Old goal",
+    subtasks: [
+      { id: "a", title: "Step A", instruction: "Do A" },
+      { id: "b", title: "Step B", instruction: "Do B" },
+    ],
+    steps: [{ status: "pending" }, { status: "pending" }],
+    request: { text: "Build things", referenceIds: [] },
+  };
+  store.savePlan(oldPlan);
+  const client = new ScriptedClient([
+    {
+      name: "plan_tasks",
+      args: {
+        goal: "New goal",
+        subtasks: [
+          { id: "a", title: "Step A", instruction: "Do A" },
+          { id: "b", title: "Step B1", instruction: "Do B1" },
+          { id: "c", title: "Step B2", instruction: "Do B2" },
+        ],
+      },
+    },
+    "I updated the plan for your approval.",
+  ]);
+  const res = await runAgentTurn({
+    store,
+    userText: "Please split step B into two steps.",
+    revisingPlanId: oldPlan.id,
+    client,
+    webEnabled: false,
+  });
+  assert.equal(res.run.status, "ok", res.run.error);
+  assert.ok(res.run.planId);
+  const fresh = store.getPlan(res.run.planId!);
+  assert.ok(fresh);
+  assert.equal(fresh!.supersedes, oldPlan.id);
+  assert.equal(fresh!.status, "pending_approval");
+  assert.equal(fresh!.subtasks.length, 3);
+  const old = store.getPlan(oldPlan.id);
+  assert.equal(old!.status, "rejected");
+  assert.equal(old!.supersededBy, fresh!.id);
+  assert.equal(res.run.request.revisesPlanId, oldPlan.id);
+  const sysUser = firstUserText(client.seen[0]);
+  assert.match(sysUser, /USER COMMENT ON PENDING PLAN/);
+  assert.match(sysUser, /Old goal/);
+  assert.match(sysUser, /Please split step B into two steps\./);
+  const chat = store.loadChat();
+  const commentMsg = chat.messages[chat.messages.length - 2];
+  assert.equal(commentMsg.revisesPlanId, oldPlan.id);
+  const planOut = JSON.parse(res.run.toolCalls[0].resultText ?? "{}");
+  assert.equal(planOut.supersedes, oldPlan.id);
+});
+
+test("M1: web search, fetch, and showing a reference image", async () => {
+  const store = tempStore();
+  const png = encodePng(makeImage(4, 4, parseColor("#ff0000")));
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: unknown, init?: unknown) => {
+    if (String(input) === "https://example.com/pic.png") {
+      return new Response(new Uint8Array(png), {
+        status: 200,
+        headers: { "content-type": "image/png", "content-length": String(png.length) },
+      });
+    }
+    return (origFetch as typeof fetch)(input as string, init as RequestInit);
+  }) as typeof fetch;
+  try {
+    const client = new ScriptedClient([
+      { name: "web_search", args: { query: "scandinavian bedroom interior reference", count: 3 } },
+      { name: "add_reference", args: { url: "https://example.com/pic.png", title: "Reference", caption: "Warm wood room" } },
+      { name: "web_fetch", args: { url: "https://example.com/page" } },
+      "Here are some references.",
+    ]);
+    const res = await runAgentTurn({
+      store,
+      userText: "Find a reference for a warm bedroom",
+      client,
+      webEnabled: true,
+    });
+    assert.equal(res.run.status, "ok");
+    assert.equal(res.run.toolCalls.length, 3);
+    assert.equal(res.run.toolCalls.every((t) => !t.error), true, JSON.stringify(res.run.toolCalls.map((t) => t.error)));
+    // the model saw the search result on its next step
+    assert.match(JSON.stringify(client.seen[1]), /Ref A/);
+    assert.deepEqual(client.searchCalls, [{ query: "scandinavian bedroom interior reference", count: 3 }]);
+    assert.deepEqual(client.fetchCalls, ["https://example.com/page"]);
+    const refs = store.listReferences();
+    assert.equal(refs.length, 1);
+    assert.equal(refs[0].kind, "web");
+    assert.equal(refs[0].title, "Reference");
+    assert.equal(refs[0].sourceUrl, "https://example.com/pic.png");
+    assert.ok(fs.existsSync(store.referencePath(refs[0])));
+    const chat = store.loadChat();
+    const assistant = chat.messages[chat.messages.length - 1];
+    assert.deepEqual(assistant.referenceIds, [refs[0].id]);
+
+    // web tools disabled
+    const disabled = new ScriptedClient([{ name: "web_search", args: { query: "x" } }, "No web."]);
+    const res2 = await runAgentTurn({ store, userText: "search", client: disabled, webEnabled: false });
+    assert.match(res2.run.toolCalls[0].error ?? "", /disabled/);
+
+    // private-network image URLs are refused
+    const blocked = new ScriptedClient([
+      { name: "add_reference", args: { url: "http://127.0.0.1:4399/secret.png" } },
+      "Could not add it.",
+    ]);
+    const res3 = await runAgentTurn({ store, userText: "show image", client: blocked });
+    assert.match(res3.run.toolCalls[0].error ?? "", /private network/i);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test("M1: script errors, inspect_object ASCII slice, atomic edit_scene and empty proposals", async () => {
+  const store = tempStore();
+  const cube = `const s = stack({ w: 2, d: 2, h: 2 }); s.box([0, 0, 0], [1, 1, 1], "#ff0000"); return s;`;
+  const res = await runAgentTurn({
+    store,
+    userText: "test the tools",
+    client: new ScriptedClient([
+      { name: "run_script", args: { name: "bad", code: `const s = stack(); s.set(0, 0, 0, "not-a-colour"); return s;` } },
+      { name: "run_script", args: { name: "cube", code: cube } },
+      { name: "inspect_object", args: { objectId: "cube", layer: 0 } },
+      { name: "edit_scene", args: { ops: [{ op: "place", objectId: "cube", id: "ok", at: [1, 1, 0] }, { op: "move", instanceId: "missing", at: [0, 0, 0] }] } },
+      { name: "edit_scene", args: { ops: [{ op: "place", objectId: "cube", id: "cube#1", at: [0, 0, 0] }] } },
+      { name: "submit_proposal", args: { summary: "should work" } },
+      "Done.",
+    ]),
+  });
+  assert.equal(res.run.status, "ok");
+  assert.match(res.run.toolCalls[0].error ?? "", /Script error/);
+  assert.match(res.run.toolCalls[0].resultText ?? "", /line 1/);
+  assert.equal(res.run.toolCalls[1].error, undefined);
+  assert.match(res.run.toolCalls[2].resultText ?? "", /legend: A=#ff0000/);
+  assert.match(res.run.toolCalls[2].resultText ?? "", /\nAA\nAA/);
+  // the batch with an invalid op applied nothing, then the valid batch worked
+  assert.match(res.run.toolCalls[3].error ?? "", /instance "missing" does not exist/);
+  assert.equal(res.run.toolCalls[4].error, undefined);
+  const p = loadProposal(store, res.proposalId!);
+  assert.deepEqual(p.changes.map((c) => c.kind), ["add_object", "add_instance"]);
+  assert.equal(p.changes[1].lock.id, "cube#1");
+
+  // a turn with no draft changes cannot submit
+  const empty = await runAgentTurn({
+    store,
+    userText: "just talk",
+    client: new ScriptedClient([
+      { name: "submit_proposal", args: { summary: "nothing" } },
+      "Nothing to change.",
+    ]),
+  });
+  assert.match(empty.run.toolCalls[0].error ?? "", /no changes to propose/);
+  assert.equal(empty.proposalId, undefined);
+});
+
+async function setupAcceptedCube(store: ProjectStore, name = "cube"): Promise<string> {
+  const res = await runAgentTurn({
+    store,
+    userText: `Build a red cube called ${name}.`,
+    webEnabled: false,
+    client: new ScriptedClient([
+      {
+        name: "run_script",
+        args: { name, code: `const s = stack({ w: 2, d: 2, h: 2 }); s.box([0, 0, 0], [1, 1, 1], "#ff0000"); return s;` },
+      },
+      { name: "edit_scene", args: { ops: [{ op: "place", objectId: name, id: `${name}#1`, at: [0.5, 0.5, 0] }] } },
+      { name: "submit_proposal", args: { summary: `Add ${name}.` } },
+      "Built.",
+    ]),
+  });
+  assert.ok(res.proposalId);
+  assert.equal(acceptAllRemaining(store, res.proposalId).ok, true);
+  return name;
+}
+
+test("M1 object-edit tab: sandboxed candidate, propose_object_edit, tool guards and persistence", async () => {
+  const store = tempStore();
+  const cubeId = await setupAcceptedCube(store);
+  const acceptedBefore = store.loadCurrentWorld().objects[cubeId].hash;
+  const mainChatBefore = store.loadChat().messages.length;
+  const client = new ScriptedClient([
+    {
+      name: "run_script",
+      args: {
+        objectId: "cube",
+        code: `const s = stack({ w: 2, d: 2, h: 2 }); s.box([0, 0, 0], [1, 1, 1], "#00ff00"); return s;`,
+      },
+    },
+    { name: "annotate_parts", args: { objectId: "cube", parts: [{ id: "body", kind: "box", label: "Cube body", boxes: [[0, 0, 0, 1, 1, 1]] }] } },
+    { name: "propose_object_edit", args: { summary: "Recoloured the cube green.", suggestedName: "Green cube", suggestedId: "cube-green" } },
+    "Green candidate is ready for review.",
+  ]);
+  const res = await runAgentTurn({
+    store,
+    userText: "Make the cube green.",
+    objectEdit: { objectId: cubeId },
+    client,
+    webEnabled: false,
+  });
+  assert.equal(res.run.status, "ok", res.run.error);
+  assert.equal(res.answer, "Green candidate is ready for review.");
+  assert.equal(res.proposalId, undefined);
+  assert.deepEqual(res.run.toolCalls.map((t) => t.name), ["run_script", "annotate_parts", "propose_object_edit"]);
+  assert.equal(res.run.toolCalls.every((t) => !t.error), true, JSON.stringify(res.run.toolCalls));
+  assert.equal(res.run.request.objectEditId, cubeId);
+  // object-only tool set and prompt
+  for (const forbidden of ["edit_scene", "submit_proposal", "plan_tasks", "inspect_selection"]) {
+    assert.ok(!client.toolNamesSeen[0].includes(forbidden), `object-edit tools exclude ${forbidden}`);
+  }
+  for (const allowed of ["run_script", "annotate_parts", "inspect_object", "render_view", "propose_object_edit"]) {
+    assert.ok(client.toolNamesSeen[0].includes(allowed), `object-edit tools include ${allowed}`);
+  }
+  assert.match(String(client.seen[0][0]?.content ?? ""), /OBJECT EDIT TAB MODE/);
+  const ctx = firstUserText(client.seen[0]);
+  assert.match(ctx, /OBJECT EDIT TAB/);
+  assert.match(ctx, /USER REQUEST\s+Make the cube green\./);
+  assert.match(ctx, /CURRENT SCRIPT/);
+  assert.match(ctx, /const s = stack/);
+  assert.match(ctx, /placements of this model in the scene \(1\): cube#1/);
+  // candidate persisted separately; main chat untouched; accepted world untouched
+  const rec = store.getObjectEdit(cubeId);
+  assert.ok(rec?.candidate);
+  assert.equal(rec!.messages.length, 2);
+  assert.equal(rec!.candidate!.summary, "Recoloured the cube green.");
+  assert.equal(rec!.candidate!.suggestedName, "Green cube");
+  assert.equal(rec!.candidate!.suggestedId, "cube-green");
+  assert.notEqual(rec!.candidate!.object.hash, acceptedBefore);
+  assert.equal(store.getPartsForHash(rec!.candidate!.object.hash).length, 1);
+  assert.equal(store.loadCurrentWorld().objects[cubeId].hash, acceptedBefore);
+  assert.equal(store.loadChat().messages.length, mainChatBefore);
+
+  // Second turn: forbidden tools are refused; candidate persists; summary can be updated.
+  const guardClient = new ScriptedClient([
+    { name: "run_script", args: { name: "other", code: `const s = stack({ w: 1, d: 1, h: 1 }); return s;` } },
+    { name: "edit_scene", args: { ops: [] } },
+    { name: "render_view", args: { of: "draft", view: "iso" } },
+    { name: "propose_object_edit", args: { summary: "Kept green; refined.", suggestedName: "Green cube v2", suggestedId: "cube-green-v2" } },
+    "Kept the green candidate.",
+  ]);
+  const res2 = await runAgentTurn({
+    store,
+    userText: "Keep it green and refine the summary.",
+    objectEdit: { objectId: cubeId },
+    client: guardClient,
+    webEnabled: false,
+  });
+  assert.equal(res2.run.status, "ok", res2.run.error);
+  assert.match(res2.run.toolCalls[0].error ?? "", /only model "cube" can be edited/);
+  assert.match(res2.run.toolCalls[1].error ?? "", /not available in the Object-edit tab/);
+  assert.match(res2.run.toolCalls[2].error ?? "", /render only the model/);
+  const rec2 = store.getObjectEdit(cubeId);
+  assert.equal(rec2?.messages.length, 4);
+  assert.equal(rec2?.candidate?.summary, "Kept green; refined.");
+  assert.equal(rec2?.candidate?.suggestedName, "Green cube v2");
+  assert.equal(rec2?.candidate?.object.hash, rec!.candidate!.object.hash);
+});
+
+test("M1 scene model references: selected library model is included in context for placement/batch by words", async () => {
+  const store = tempStore();
+  await setupAcceptedCube(store);
+  const client = new ScriptedClient(["Noted."]);
+  const res = await runAgentTurn({
+    store,
+    userText: "Place two more of the selected model near pin 1, and all of its kind later.",
+    modelRefs: ["cube"],
+    client,
+    webEnabled: false,
+  });
+  assert.equal(res.run.status, "ok", res.run.error);
+  const ctx = firstUserText(client.seen[0]);
+  assert.match(ctx, /SELECTED MODELS/);
+  assert.match(ctx, /model "cube".*1 placement.*cube#1/);
+  assert.match(ctx, /all placements of the referenced model/);
+  assert.deepEqual(res.run.request.modelRefs, ["cube"]);
+  const chat = store.loadChat();
+  assert.deepEqual(chat.messages[chat.messages.length - 2].modelRefs, ["cube"]);
+});

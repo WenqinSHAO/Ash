@@ -145,6 +145,9 @@ version, so regeneration is possible and provenance survives replacement.
   not target locked items, nor place new instances of a locked object; existing
   instances keep rendering the accepted version until the change is accepted.
   Disjoint proposals coexist.
+- Typed changes stay separate underneath, but review groups related changes for
+  presentation (a newly added object together with its placements from the same
+  proposal is shown as one card, accepted/rejected atomically as one revision).
 - Review is per change or as a batch: Accept or Reject. Accept rechecks the
   current accepted state and the lock; a conflict affects only that change. Each
   accepted change — or an accepted batch — is one revision and one undo step.
@@ -152,8 +155,13 @@ version, so regeneration is possible and provenance survives replacement.
   after resolution; scripts, previews and notes remain inspectable.
 - A draft is discarded at the end of its turn, whether the proposal was
   submitted, rejected or accepted. A later turn always starts from the accepted
-  world, never from a pending proposal. Revising a pending proposal in place is
-  deferred until after the vertical slice.
+  world, never from a pending proposal. **Revising a pending proposal:** the
+  builder can comment on it from the viewport review panel (`POST
+  /api/proposals/:id/comment`); the agent receives the comment plus the old
+  proposal summary and changes, drafts from the accepted world with that
+  proposal's locks released, and a newly submitted complete proposal supersedes
+  the old one (`new.supersedes`, `old.supersededBy`; old pending changes become
+  rejected with a "superseded by …" decision note).
 - Undo/redo affect committed world state only, and keep decision records.
 
 ## 5. Agent tools
@@ -166,27 +174,67 @@ viewport camera, attached references, and the DSL reference.
 | Tool | Effect | Boundaries |
 | --- | --- | --- |
 | `run_script({ objectId?, name?, code, seed?, density? })` | Build a new object or a new version of an existing one, in the draft. | Sandboxed; deterministic; density defaults to 20 voxels/m; returns id, physical dimensions, voxel/colour stats and line-annotated errors; never touches accepted state. |
-| `render_view({ of, camera, clip?, scale? })` | Render the draft (default), the base, or an isolated object. | Returns PNG image(s) plus view metadata; size- and count-capped per turn. |
+| `render_view({ of, objectId?, view?, yaw?, elevation?, target?, clip?, size? })` | Render the draft world (default), the accepted base world, or one draft object alone. | Returns a PNG image inline to the model plus metadata; default 480×360, max 640×640; 12 per turn. World target/clip in metres; object target/clip in local voxels/layers. |
 | `inspect_object({ objectId, layer?, region? })` | Exact slice inspection: dimensions, per-layer occupancy, colours, optional ASCII slice. | Read-only; bounded pages; for debugging what renders hide. |
-| `edit_scene({ ops: [...] })` | Typed draft operations: place/move/rotate/remove instance, delete/rename object, set palette. | Validated atomically; no arbitrary code; returns created IDs and warnings. |
-| `read_reference({ id? })` | Return stored project reference photos to the model. | Project references only; bounded size/count. |
-| `submit_proposal({ summary })` | Freeze the draft diff as a pending proposal with previews; ends editing. | Validates the draft; a turn submits at most one proposal. |
-| `web_search`, `web_fetch` | Optional external reference lookup. | Off by default; clipped and recorded when enabled. |
+| `annotate_parts({ objectId, parts, replace? })` | Record/update semantic parts (id, kind, label?, parentId?, local voxel boxes) on the draft object version, stored keyed by its voxel hash. | Derived project metadata, not geometry or a revision; validated against object bounds; upserts by id unless replace. |
+| `list_parts({ objectId? })` | List semantic parts known for draft object(s) with boxes and volumes. | Read-only. |
+| `inspect_selection({ selection, instanceId?, layer?, region? })` | Exact geometry of a selection group by id/label: world bounds, per-instance local voxel bounds/counts, optional ASCII slice limited to selected voxels. | Read-only; bounded. |
+| `read_object_script({ objectId })` | Read an object's current script source, dimensions, density and seed. | Read-only; used before precise script edits via `run_script(objectId)`. |
+| `propose_object_edit({ summary, suggestedName?, suggestedId? })` | Object-edit tab only: record the candidate's summary and suggest a name/id for saving as a new object; ends the edit proposal for review. | Never available in Scene/plan turns; candidates are sandboxed per model (`object-edits.json` + content-addressed voxel blob) and only become world revisions through the Save actions. |
+| `plan_tasks({ goal, subtasks })` | Adaptive plan mode: propose a user-validated step-by-step plan (goal + 1–12 ordered subtasks) for genuinely large/multi-part work; validates and saves a pending plan and executes nothing. | Call alone before building; after a plan is created in a turn, other mutating tools are refused for that turn. Instructions ≤6000 chars; reference ids named in an instruction are attached when that step runs. The user approves/rejects/requests changes and runs steps one at a time via `/api/plans/:id/*`; each step is its own turn producing its own proposal for separate acceptance. |
+| `edit_scene({ ops: [...] })` | Typed draft operations: `place` / `move` / `remove` instance, in metres (`anchor: "ground-center"` default or `"origin"`), yaw 0/90/180/270. | Validated atomically; no arbitrary code; returns created/updated/removed IDs. Object delete/rename/set_palette allowed by the contract, not exposed as tools in M1. |
+| `read_reference({ id? })` | Return stored project reference photos to the model (or list them). | Project references only; bounded size/count. |
+| `add_reference({ url, title?, caption? })` | Download a direct PNG/JPEG/WebP/GIF image URL into project references and show it in chat. | http/https only, private hosts refused, ≤ 5 MB, 6 per turn; returns the image to the model too. |
+| `submit_proposal({ summary })` | Freeze the draft diff as a pending proposal with previews and `focusBounds` (changed region); ends editing. When revising a pending proposal, the new proposal supersedes it. | Validates the draft and locks (ignoring the revised proposal's own locks); a turn submits at most one proposal. |
+| `web_search`, `web_fetch` | DeepSeek Search / Fetch lookups for references and facts. | Enabled by default in M1 (`DEEPSEEK_WEB_TOOLS=0` disables); clipped (≈12k chars) and recorded. |
 | final message | Chat answer, question, or explanation. | No state change. |
 
 A turn that ends without `submit_proposal` leaves the world untouched.
 
 ## 6. Harness
 
+### Object-edit sandbox (library editing)
+
+- `runAgentTurn({ objectEdit: { objectId } })` runs a sandboxed turn for one library model: isolated session containing only that model (candidate if present, else accepted version), dedicated context/system prompt (`OBJECT EDIT TAB MODE`), object-only tools (`run_script` target-id only, `inspect_object`, `list_parts`, `annotate_parts`, `read_object_script`, `render_view` object-only, references/web, `propose_object_edit`), separate persisted message thread (`object-edits.json`), and no main-chat pollution or world changes.
+- UI mode separation: selecting a model in the Objects library only opens a sidebar inspector (thumbnail + stats + placements + parts) without touching the viewport or chat context; full isolated editing starts only via **Edit object**, shown with an accent mode banner (`Object edit · id — sandboxed model edit`, Back to Scene), tinted assistant chrome and hidden scene-only tools. **Place in scene** attaches a model reference, switches to Scene/Instances with tab highlighting synchronized, selects existing placements of that model as an instances selection group (reusing normal instance selection; highlighted in the viewport overlay and sidebar list), frames the camera on them, and focuses the Scene composer.
+- Candidate versions are stored as content-addressed voxel blobs plus `ObjectEditCandidate` metadata (summary, suggestedName, suggestedId, baseHash). Server endpoints under `/api/object-edits/:id/` handle `chat`, `save-update` (replace_object revision; all placements of the model update; blocked when the model/its placements have pending locks), `save-new` (add_object revision under the agent-suggested slug/name, unique suffix if needed; original untouched; optional parts annotations keyed by hash carry over), and `discard`. `/api/render?view=object&objectId=…&variant=accepted|candidate` renders the isolated model in the same metre-based camera space as the world viewport.
+- Scene chat accepts `modelRefs` (library objectIds); context lists them as **SELECTED MODELS** (definitions, not placements), with placements count, and the prompt explains placement via pins/areas + words and batch instructions like “all chairs like this”. Object edits are instance-first in the Instances sidebar; Objects is the library + inspector.
+
 - Thin and backend-agnostic: build context and tool schemas, run the model turn
   against the draft, record everything, return the result. It contains no scene
   logic; validation and authority live in the core.
-- Backends: a DeepSeek Chat Completions harness first, then a Codex adapter;
-  both must carry images in both directions (user references in, render images
-  out). Same tools, same contract.
+- Backends: the DeepSeek Chat Completions thin harness is implemented (streaming
+  SSE, tool-call accumulation, images both ways, Search/Fetch web tools); a
+  Codex adapter is planned on the same tools and contract.
 - One turn at a time. 5-minute inactivity limit and 20-minute turn limit;
-  budgets for scripts, tool calls, renders and image bytes. Older render images
-  are evicted from model context under budget while staying in the record.
+  budgets per turn/step: 16 scripts, 12 renders, 6 references, 48 tool calls,
+  48 model steps. Older render images are evicted from model context under
+  budget while staying in the record.
+- **Adaptive plan mode / subtasks**: plan mode is not always on. The lead uses
+  `plan_tasks(goal, subtasks)` only for genuinely large or multi-part requests;
+  single-object edits, questions and small follow-ups are handled directly.
+  `plan_tasks` validates and saves a `pending_approval` plan (`plans.json`:
+  goal, 1–12 ordered subtasks, original request text/referenceIds/selection
+  groups) and executes nothing; the turn ends with a message asking the user
+  to validate the plan, and further mutating tools are refused for that turn.
+  The user approves (starts step 1), rejects, or comments to request changes
+  through the unified chat composer (agent calls `plan_tasks` with a revised
+  plan, superseding the old pending plan). The plan panel shows only active
+  plans (pending approval / approved); completed, rejected or cancelled plans
+  leave the panel and are summarized in the History tab alongside concise
+  revision and proposal summaries. Each approved step runs in its own turn (`planStep`): focused context
+  with original request, plan progress, current subtask instruction and the
+  current accepted world (earlier accepted steps included), step-mode system
+  prompt, `plan_tasks` unavailable, normal building/review tools and one
+  `submit_proposal`; reference ids named in the instruction are attached to
+  that step's context. `planView` derives effective step statuses from proposal
+  statuses (`awaiting_review` while the proposal is pending, then
+  accepted/partial/rejected); the next step can run only after earlier steps
+  are resolved, a failed step can be retried or skipped, and a plan can be
+  cancelled. Chat messages carry `planId`/`planSubtaskId`/`planStepIndex` (or
+  `revisesPlanId`); state exposes `plans` with effective statuses; the chat
+  panel renders validated plan cards (steps, instructions, statuses, approve/
+  reject/run-step/skip/cancel/request-changes, review-proposal shortcut).
 - Recorded per turn: request, supplied context, system prompt, tool schemas,
   every tool call and result (script source, errors, render metadata and
   previews), model text, proposal, decisions, revisions, timing. Not recorded:
@@ -213,10 +261,10 @@ operations are planned and reserved here.
   steps to keep relative voxel sizes clean; keep objects in the same foreground
   within one or two tiers and reserve coarse density for background or
   deliberate distance detail.
-- Examples: a 4 m × 3 m bedroom at 20 vox/m → 80 × 60 voxels; a 2.5 m ceiling
-  → 50 layers; a 20 cm wall → 4 voxels; a 0.9 × 2.1 m door → 18 × 42; a 45 m²
-  apartment (9 × 5 m) at 20 → 180 × 100 × 50 cells; a 15 cm pen at 80 vox/m →
-  12 × 1 × 1 voxels.
+- Examples: a 4 m × 3 m room at 20 vox/m → 80 × 60 voxels; 2.5 m height →
+  50 layers; a 20 cm wall → 4 voxels; a 0.9 × 2.1 m door → 18 × 42; a 9 × 5 m
+  floor at 20 → 180 × 100 × 50 cells; a 15 cm pen at 80 vox/m → 12 × 1 × 1
+  voxels.
 - Physical size and screen size are separate: under orthographic projection
   screen size = metres × zoom (px/m). Density controls detail granularity, not
   apparent size.
@@ -282,23 +330,168 @@ operations are planned and reserved here.
 - Not yet implemented: perspective camera, movement/collision, LOD resolver,
   refinement operations, parent/child attachments.
 
-## 7. Open — settle before or during M0
+## 8. Selection, semantic parts and gravity
+
+Settled 25 December 2026. Geometric selection (instances/object sets, pin,
+view area) with the raw + snapped-ready selection data model is implemented in
+the first slice; semantic parts, snapping and script part declarations are
+specified here and arrive incrementally.
+
+### Two selection modes
+
+- **Geometric selection** (always available): a pin (surface point), a set of
+  instances or objects, or an area (a rectangle in the current orthographic
+  view, optionally restricted by a world height range) resolved by raycasting
+  into visible voxels. It supplies exact world-space bounds and per-instance
+  local voxel bounds without needing any labels.
+- **Semantic parts** (grows lazily): named regions or volumes over an object
+  version — rooms, wall runs, doors, windows, furniture pieces — with kind,
+  optional parent and hierarchy. Part geometry is always an exact voxel
+  region or volume box; semantics never replace geometry.
+
+### Selection groups
+
+A message may carry several numbered selection groups (`sel-1`, ...; labels
+such as "area 1", "pin 2", "instances 3"; one colour per group). Each group
+stores both the raw seed (camera + rectangle/pixel/ids) and the resolved
+summary against the frozen accepted world at the turn base revision: kind,
+bounds in metres, hits per instance (visible voxel count, local voxel bounds),
+pin voxel, and a reserved `snappedParts` list for semantic part references.
+Selections are context hints, not permissions: edits remain typed changes
+validated and reviewed as before. They are snapshotted with the user message
+and run record so history and replay keep the exact referents.
+
+### Semantic parts
+
+- Unified part shape: `{ id, kind, label?, parent?, objectId, objectHash,
+  geometry: voxelRegion | volumeBox, source: "script" | "agent" | "user" }`.
+- Sources, in precedence order:
+  1. **script-declared** parts — a part-declaring API in the DSL;
+     authoritative, regenerated with the object, portable across densities,
+     stable ids usable as task boundaries for subagents;
+  2. **agent-derived** annotations for existing/imported objects — coarse
+     first (rooms, walls, doors, windows), refined on demand, written on the
+     fly when an area selection needs meaning;
+  3. **user hints** — named pins/areas.
+- Derived annotations are project metadata keyed by object hash, not world
+  revisions; they go stale when the object version changes and are cheap to
+  add, correct or discard. Script-declared parts travel with the object
+  version itself.
+
+### Gravity (semantic snapping)
+
+- When parts exist, selection gestures gently snap to them: hover reveals the
+  candidate part; a click selects the most specific part at the current zoom;
+  an area drag snaps to a part when the area mostly encloses it (with a modest
+  expansion limit) and previews the snap before release.
+- Hold Alt/Option (or toggle exact) to bypass snapping; the raw seed is always
+  kept. A snapped selection stores both `snappedParts` and the raw seed so the
+  user can detach and the agent can inspect sub-regions. Granularity follows
+  zoom and is changeable via a breadcrumb / cycle over overlapping candidates
+  (surface part vs containing space).
+- Volume parts (rooms, corridors) coexist with voxel parts (walls, doors,
+  windows); clicking resolves surface parts and containing volumes as separate
+  candidates.
+
+### Agent affordances
+
+- Selection groups are included in the turn context (id, label, kind, bounds,
+  hits, pin). Tools: `inspect_selection` (exact selected voxels, per-instance
+  local bounds, optional ASCII slice restricted to the selection),
+  `read_object_script` (to make precise edits to generated objects), and
+  `render_view` with a `selection` focus (camera framed on a selection).
+  Agents may derive parts on the fly from area selections (`annotate_parts`
+  in a later slice) and should state assumptions when an edit must extend
+  beyond the hinted selection.
+- Decomposing an object into separately editable instances (e.g., extracting
+  doors/windows from a shell object) is an ordinary staged proposal.
+
+### Review in the viewport (implemented with slice 2)
+
+- Proposals carry `focusBounds` — the world-space bounds of the changed voxels
+  (for object replacements: the bounding box of voxels whose colour differs) or
+  placed/moved/removed instances. When a proposal arrives the viewport switches
+  to the After view framed on that region.
+- A review panel above the viewport shows the proposal, a **Before / After**
+  toggle that keeps the same camera (Before = accepted world, After = proposed
+  world), per-change Accept/Reject, Accept all / Reject all, and a “Comment in
+  chat…” shortcut. The single chat composer sends the comment (routed via a
+  target chip), starting a revision turn (§4).
+- **Instance-scoped semantic parts**: a part selection seed may carry
+  `instanceId` (`{ kind: "part", objectId, partId, instanceId? }`); with it the
+  selection resolves to the part boxes on that one placement (bounds, overlay,
+  context mention `on object/instance`), without it to the part across all
+  placements of the object. Snapped pin/area part refs include `instanceId` as
+  well, and Part-mode clicks select the part on the clicked instance. The
+  Instances sidebar shows each placement with the object's semantic part
+  hierarchy (parent/child indentation) and selects instance-scoped parts;
+  Objects is the model library and its part chips target all placements.
+- **Selecting inside the proposition**: in the After view, Object / Part / Pin /
+  Area selection resolves against the proposal's preview world (`/api/pick` and
+  `/api/select` accept `proposalId`), so newly added or modified/placed objects
+  and semantic parts can be selected and overlaid. Selection groups carry
+  `view: "proposal"` + `proposalId`; when sent with a proposal comment they are
+  resolved against the preview world and included in the revision turn's
+  context (labelled as selected in the proposed After view) and chat message.
+- Chat cards remain as concise history/entry points (no embedded before/after
+  thumbnails — those are redundant with the viewport Before/After view and take
+  chat space; preview images are still generated and stored for records); pending
+  cards offer a **Review in viewport** shortcut. The viewport panel is the primary
+  review surface, while agent interaction stays in the single chat composer.
+
+### Status
+
+- Implemented in slice 1: geometric selection (instances/object sets, pin,
+  view-area), numbered selection groups with the raw + snapped-ready data
+  model, snapshot + chat/run persistence, `inspect_selection`,
+  `read_object_script`, `render_view` selection focus, viewport overlays.
+- Implemented in slice 2: agent-annotated semantic part index keyed by object
+  hash (store `semantics.json`, merged into loaded object versions),
+  `annotate_parts` / `list_parts`, the context listing parts per object,
+  semantic snapping of pin/area selections (part must contain ≥ 60% of the
+  visible picks; ties prefer the smaller-volume part — e.g. door over room),
+  explicit `part` selection groups, Part selection mode and a parts list in the
+  Objects sidebar, `/api/pick` returning the semantic part under the cursor, and
+  viewport review with Before/After + comment-to-revise.
+- Planned: script-declared parts via a DSL `part()` API, hover/live gravity
+  with Alt/Option bypass and breadcrumb/cycle, decomposition proposals,
+  world-level room spaces spanning objects, subagent task splitting.
+
+## 9. Open — after M1
 
 *Settled in M0 (25 Dec 2026):* the target niche is sprite-stacked voxel-pixel
 worlds; the DSL surface is the one in `DSL_REFERENCE.md`; the orthographic voxel
 raycast look is confirmed on six objects and a placed scene.
 
-Still open for M1+:
+*Settled 25 Dec 2026 (post-M0):* physical scale + per-object density (default
+20 vox/m, chosen by the agent) and mixed-density instance scaling are in the
+core; perspective walkthrough is the intended navigation mode (§7).
 
-- **Independent model test**: a model writing a script from `DSL_REFERENCE.md`
-  alone and iterating from renders (M0 scripts were hand-written).
-- **Backends**: DeepSeek thin harness first; whether Codex comes in v0.
-- **Script composition**: whether a script may stamp other library objects
-  (e.g. scattering trees on a mountain) or stays a scene-op concern.
-- **Palette lint**: surface colour-count warnings and palette tools as a tool.
-- **Pending-proposal follow-ups**: revising a staged proposal in place.
+*Implemented in M1 (25 Dec 2026):* local app (browser UI + app server), project
+folder storage (JSON + content-addressed voxel blobs in `objects/`; revisions,
+proposals, previews, references, runs, chat), draft/proposal/review/revision
+engine with locks and conflicts, the M1 tool set above (including
+`add_reference` and web tools), DeepSeek streaming thin harness, scripted
+`--mock` client, reference image upload. DeepSeek vision (reference images and
+`render_view` images) requires the vision-capable `deepseek-flash` model —
+DeepSeek's alias for the latest Flash family (currently V4.1 Flash) and the
+M1 default for every model call; text-only models such as `deepseek-v4-pro` ignore image parts and
+the app shows a warning when one is configured. The app blocks review/undo/chat
+mutations while an agent turn is running. Single open project per server
+(`--project`).
+
+Still open after M1:
+
 - **Perspective camera and walkthrough**: eye/FOV camera, movement, voxel
   collision, eye height, saved viewpoints (§7).
 - **Refinement and LOD**: density-upgrade/refinement operations, parent/child
   attachments, LOD resolver + hysteresis, density-parametric sample scripts.
-- **Naming, project layout and storage** once the app exists.
+- **Codex adapter** beside the DeepSeek thin harness.
+- **Semantic parts**: DSL `part()` declarations, hover/live gravity with exact
+  bypass, granularity drill-down, decomposition into separate objects; manual
+  script or pixel editing; palette lint; sprite-sheet/direction export;
+  multi-project library.
+- **Hardened sandbox** (worker/isolated runtime) before untrusted script use.
+- **Real-API acceptance run**: an actual `DEEPSEEK_API_KEY` session with
+  `deepseek-flash` on a real prompt + reference images (M1 was verified against
+  the mock client and a fake DeepSeek SSE server).

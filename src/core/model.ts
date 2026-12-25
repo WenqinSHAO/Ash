@@ -1,6 +1,8 @@
 // Scene data: immutable object versions, placed instances, and the integer
 // world grid. Coordinates: +x east (right), +y south (front), +z up.
 
+import type { SemanticPart } from "./semantic.ts";
+
 export type Yaw = 0 | 90 | 180 | 270;
 export const YAW_VALUES: readonly Yaw[] = [0, 90, 180, 270];
 
@@ -28,6 +30,8 @@ export interface ObjectVersion {
   dslVersion: string;
   stats: ObjectStats;
   hash: string;
+  /** Semantic parts (agent annotations, later script-declared). Derived, not part of the content hash. */
+  parts?: SemanticPart[];
 }
 
 export interface PaletteEntry {

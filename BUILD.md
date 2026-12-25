@@ -135,5 +135,61 @@ added later as higher-density objects or refined versions. Perspective
 navigation is the eventual walkthrough mode; orthographic remains the canonical
 review projection. See `CORE_CONTRACT.md` §7.
 
-M1 remains the vertical slice: draft/proposal/review with revisions and locks,
-the agent tool set and thin harness, and the local app UI.
+M1 status (25 Dec 2026): implemented as the vertical slice in `README.md` — the
+local app (viewport, chat with layout-plot/reference uploads, review cards,
+library/history/references), the DeepSeek thin harness with web search and
+reference sharing, the draft → proposal → review → revision loop with locks and
+undo/redo, and JSON+blob project storage. Perspective walkthrough, LOD and
+progressive refinement (§7) remain the next core layer.
+
+Selection and semantic slice (25 Dec 2026): geometric selection (instances,
+objects, pins, view areas), agent-annotated semantic parts keyed by object hash
+with snapping and Part-mode selection, viewport review (Before/After with
+preserved camera, focus framing on the changed region) and comment-to-revise
+superseding pending proposals are implemented; DSL-declared parts and full
+gravity/decomposition remain (§8).
+
+Plan mode / subtasking (25 Dec 2026): adaptive and user-validated. `plan_tasks`
+does not execute: it saves a pending plan (goal + ordered subtasks + original
+request context) for the user to approve, reject, or request changes in the
+plan panel; once approved, each subtask runs as its own focused turn from the
+current accepted world and submits its own proposal, which the user accepts or
+rejects before the next step can run (retry/skip/cancel supported). Plan
+instructions can be up to 6000 chars and named reference ids are attached to
+the step's context. Small edits/questions bypass planning entirely. Effective
+step statuses are derived from proposal statuses; plan cards live above chat
+only while a plan is active (completed plans disappear into concise History) and
+step runs link back to the plan via message/run metadata. Interaction is unified
+through the chat composer: a target chip routes the same input to normal chat,
+proposal-review comments, or plan change requests; selections in the proposal
+After view can be attached to review comments. Scene selection is
+instance-first: each placement in the Instances sidebar exposes the object's
+semantic part hierarchy and selects parts scoped to that instance; the Objects
+tab remains the model library (its parts target all placements).
+
+Object library and sandboxed object editing (25 Dec 2026): Objects tab is the
+model library with an Object Inspector (isolated object render endpoint in
+metre camera space, stats, placements list, part tree) and explicit Place in
+scene / Edit object actions. Place in scene attaches model-reference chips to
+the Scene composer; placement and batch edits are expressed with scene pins/
+areas + words (the prompt resolves "all chairs like this" from world instances).
+Edit object opens a per-model `Object · id` tab sandboxed from the world: own
+persisted thread, object-only tools, persistent candidate version, and
+`propose_object_edit` (summary + agent-proposed new name/id). Candidate review
+reuses viewport Before/After (isolated model) and offers Update model & all
+placements, Save as new object "<proposed name>", or Discard. Save endpoints
+commit one revision each (locks checked for model/placement conflicts); the
+viewport now discards render responses only when the viewport context
+(mode/proposal/object variant/revision) changed, so orbit drags stay
+responsive while continuous camera requests are in flight.
+
+Object library UX polish (25 Dec 2026): library selection shows a
+non-intrusive sidebar Inspector card (object thumbnail render, stats,
+placements, part tree) without changing the viewport or chat context; only
+Edit object enters the full isolated Object-edit view, marked by an accent
+mode banner, tinted assistant composer and hidden scene-only selection/clip
+controls. Place in scene switches explicitly to Scene/Instances with sidebar
+tab highlighting fixed, reuses the instance selection group to select/frame all
+placements of the attached model, and attaches the model reference chip to the
+Scene composer. No separate placement banner: the model chip + instance
+selection chips/overlay are the single source of truth.

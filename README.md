@@ -1,25 +1,63 @@
 # Ash
 
-Agentic sprite-stack voxel-pixel world builder. **Status: M0 — headless spike.**
+Agentic sprite-stack voxel-pixel world builder. **Status: M1 — vertical slice.**
 
-An LLM agent will build sprite-stacked voxel worlds (objects, rooms, terrain,
+An LLM agent builds sprite-stacked voxel worlds (objects, rooms, terrain,
 cities) by writing deterministic scripts against a scene DSL, inspecting
 orthographic renders of what it built, iterating, and submitting staged
 proposals for a human to accept. See `BUILD.md` (intentions and boundaries),
 `CORE_CONTRACT.md` (the shared contract), `DSL_REFERENCE.md` (the object-script
 language) and `RESEARCH.md` (landscape and positioning).
 
-M0 proves the substrate before any UI or model harness exists: the stack model,
-the orthographic voxel renderer, the sandboxed object DSL, six hand-written
-scripts, and a small scene of placed instances.
+M0 proved the substrate (stack model, orthographic voxel renderer, sandboxed
+DSL, six sample scripts, viewer). **M1 makes the whole loop real**: a local
+browser app, a DeepSeek thin-harness agent that works in a private draft,
+concise proposal cards (review happens in the viewport Before/After; cards link to it) with per-change accept/reject, revisions
+with undo/redo, reference photos, a 2D layout-plot upload, and web search /
+reference sharing.
 
-## Run it
+## M1 quick start
 
 Requires Node 24+ (runs TypeScript natively; no runtime dependencies).
 
 ```bash
+npm install                     # typescript + @types/node (typechecking only)
+
+# real agent (DeepSeek thin harness; every model call defaults to latest Flash `deepseek-flash`; web tools on)
+export DEEPSEEK_API_KEY="..."
+npm run app -- --project projects/myworld
+
+# keyless scripted demo (same UI + review loop; scripted bedroom + bed, no model calls)
+npm run app -- --project projects/demo --mock
+```
+
+Open the printed address (default **http://127.0.0.1:4400**). Then:
+
+1. Describe what you want to build or change — a single prop, furniture, a room, a building, a landscape, a whole scene. Click **＋ Image** to attach any reference images you have (sketch, photo, concept art, floor plan, dimensioned drawing; PNG/JPEG/WebP/GIF, ≤ 8 MB).
+2. Press Enter. Watch the agent's activity: it reads your references, writes object scripts, renders drafts, inspects slices, places instances, and submits a **proposal** — the viewport switches to **Proposal preview** automatically.
+3. Review in the viewport: the view switches to an **After** view framed on the changed region, and the review panel lets you flip **Before / After** with the same camera (orbit/zoom to inspect), **Accept** / **Reject** changes, or write a **comment on what's still wrong** — the agent revises the pending proposal (the old one is superseded). Chat cards are concise history/summary entries (thumbnails removed to save space) and pending ones offer **Review in viewport**; the viewport Before/After is the single place to inspect proposed geometry. Accepted changes become revisions (top-bar Undo/Redo). **Accepted world** / **Proposal preview** buttons compare the two in the viewport.
+4. Use the viewport **selection tools** to point precisely: **Object** (click instances), **Part** (click an agent-labelled semantic part such as a door, room or window on that placement), **Pin** (click a surface point), **Area** (drag a rectangle over visible geometry; in Area mode shift-drag / right-drag pans). Pin/area selections automatically snap to a semantic part when the picked voxels belong to one (the chip/summary shows it, e.g. `semantic: door "Bathroom door"`). Numbered coloured chips appear above the composer with matching overlays (`#1 instances`, `#2 area`, `#3 pin`); reference them in your message. The **Instances** tab shows the semantic part hierarchy under each placement (click a part to select it on that specific instance); **Objects** is the model library and its parts target all placements. **Clear selection** resets them. Attach more images or ask the agent to search the web and show references (`add_reference` cards appear in chat and under References).
+
+Environment for the real backend: `DEEPSEEK_API_KEY` (required), `DEEPSEEK_MODEL` (default **`deepseek-flash`**, DeepSeek's alias for the latest Flash family (currently V4.1 Flash) — the vision-capable model; the agent must see your reference images and its own renders. Text-only models such as `deepseek-v4-pro` silently ignore images, so the app warns if one is configured), `DEEPSEEK_BASE_URL` (default `https://api.deepseek.com`; a trailing `/v1` is accepted), `DEEPSEEK_WEB_TOOLS=0` to disable search/fetch. Web tools use DeepSeek Search (`/v1/tools/search`) and Fetch (`/v1/tools/fetch`).
+
+Project data lives in the `--project` folder (created if missing): `project.json`, `revisions/`, `objects/` (content-addressed voxel blobs), `proposals/`, `previews/`, `renders/`, `references/`, `runs/`, `chat.json`. `projects/` is gitignored.
+
+### M1 in the box
+
+- **Local app** (`src/app/`) — viewport (orbit/pan/zoom, presets, clip slider, accepted vs proposal preview, **isolated object inspector/candidate view**, Object/Part/Pin/Area selection with numbered chips and coloured overlays **also in the proposal After view**), a viewport **review panel** (Before/After with preserved camera, per-change and batch accept/reject, a “Comment in chat…” shortcut, and for object candidates **Update model & all placements / Save as new object “agent-proposed name” / Discard**), a **plan panel** above chat (only active plans), **one unified chat composer** for normal requests, proposal comments and plan change requests plus an object-edit composer in the sandboxed **Object · `<id>`** chat tab, chat with image uploads, selection groups and live agent activity, reference cards, concise proposal cards with a **Review in viewport** shortcut (no embedded thumbnails), **Objects library → non-intrusive Inspector card** (sidebar thumbnail preview via object render, stats, placements list, read-only part hierarchy, **Place in scene** and **Edit object**; library clicks never interrupt the current viewport/chat context) and **explicit Object-edit mode** (only via Edit object: accent mode banner `Object edit · id — sandboxed model edit` + Back to Scene, tinted assistant/composer chrome, hidden scene-only selection/clip controls), **model-reference chips** for placing/editing via scene pins/areas + words, Instances with per-placement semantic part hierarchy and instance-scoped parts, concise History (revisions, proposals, plans), undo/redo. Instances are placements (position/rotation); Objects are reusable models/scripts/parts.
+- **Agent tools** (`src/agent/`) — `run_script` (density chosen per object; replaces or creates objects), `render_view` (draft/base/object PNGs returned to the model; `selection` frames the camera on a selection), `inspect_object` (stats + ASCII layer slices), `inspect_selection` (exact voxel bounds of a selection + optional ASCII slice restricted to selected voxels), `read_object_script` (read a generated object's script before precise edits), `annotate_parts` / `list_parts` (semantic parts: rooms, walls, doors, windows… as exact local voxel boxes, stored by object hash), `propose_object_edit` (Object-edit tab only: candidate summary + suggested name/id for saving as a new object), `plan_tasks` (adaptive: propose a user-validated step-by-step plan for genuinely large/multi-part work; saves pending plan without executing), `edit_scene` (atomic place/move/remove in metres), `read_reference`, `add_reference` (shows a web image to the user), `web_search`, `web_fetch`, `submit_proposal`.
+- **Thin DeepSeek harness** — streaming Chat Completions, images both ways (uploaded refs in, renders out), one turn at a time, 20-minute turn / 5-minute idle limits, budgets (16 scripts, 12 renders, 6 references, 48 tool calls, 48 model steps), full run records. **Adaptive plan mode / subtasks**: plan mode is not always on — small edits, questions and reference lookups go straight to direct tool use; for genuinely large or multi-part requests the lead calls `plan_tasks` to propose a plan (goal + 2–6 ordered subtasks, instructions up to 6000 chars, reference ids named in an instruction auto-attached when that step runs) and stops so the **user validates the plan** in the plan panel: approve (starts step 1), reject, or request changes (revised plan supersedes the old one). Each approved step runs as its own focused turn from the current accepted world and produces its own proposal; the user accepts/rejects each step's proposal before the next step can run (retry/skip/cancel available). Completed/rejected/cancelled plans leave the plan panel (summarized in History); step messages stay in chat with plan-step badges. No manual chunking by the user, and nothing is accepted all at once. `--mock` swaps in a scripted client for keyless demos/tests.
+- **Review engine** — draft overlay per turn, typed diff vs the frozen base, target locks, retryable out-of-order accepts, per-change/batch accept/reject, conflicts, one revision per accepted change/batch, undo/redo, previews generated automatically.
+- **Object library & sandboxed editing**: clicking a model in Objects opens a sidebar **Inspector card** (thumbnail preview, stats, placements list with jump-to-placement, semantic part tree) without disturbing the viewport/chat; **Place in scene** adds a `Model · id` chip to the Scene composer, switches to Scene/Instances with tab highlighting synced, selects the model's existing placements as an instance selection group (reusing normal instance selection — highlighted/overlaid in the viewport and selected in the sidebar) and frames the camera on them, and lets you mark pins/areas and say where/how (the agent resolves placement and batch instructions like “all chairs like this”) and **Edit object** enters the full isolated Object-edit view (per-model `Object · id` chat tab, sandboxed candidate; `propose_object_edit` returns a summary and an agent-proposed name/id). Candidate review uses the viewport Before/After on the isolated model with save choices: update the model & all its placements (new object version), save as a new object using the agent’s proposed name/id (original and placements untouched), or discard.
+- **Tests (49)** — core renderer/DSL, voxel picking, selection resolution (pin/area/instances/object), viewer, M1 mock demo flow, locks/conflicts/review, selection tools and context, web/reference tools, app server + UI-relevant routes, fake DeepSeek SSE endpoint + full harness turn, headless-Chrome UI flows (manual check scripts).
+
+M1 does **not** include: perspective walkthrough/navigation or collision, LOD tiers, progressive refinement operations/parent-child attachments, Codex backend, multi-project library, in-place revision of pending proposals, manual pixel painting, palette lint, export sheets, or a hardened sandbox (`node:vm` is still not a security boundary for untrusted scripts).
+
+## M0 tools (still available)
+
+```bash
 npm install          # only for typescript + @types/node (typechecking)
-npm test             # 17 unit tests
+npm test             # 49 unit/integration tests
 npm run typecheck
 npm run m0           # build & render the six samples, contact sheet, and scene
 ```
@@ -119,13 +157,33 @@ src/dsl/
 src/viewer/
   server.ts         local viewer HTTP server (targets + on-demand renders)
   index.html        viewer page: orbit / pan / zoom / clip / target switcher
+src/store/
+  project.ts        project folder storage: revisions, object blobs, proposals, chat, refs, runs
+src/agent/
+  session.ts        turn draft + tool runtime (run_script, render_view, inspect, edit_scene, selections, refs, submit)
+  selection.ts      selection groups: pin/area/instances/object/part resolution, snap, context formatting
+  semantic.ts       semantic parts: validation, volumes, world bounds, snapping heuristic
+  changes.ts        typed proposal changes, locks, apply/preview helpers
+  review.ts         accept/reject single changes, accept-all/reject-all
+  deepseek.ts       DeepSeek streaming client + Search/Fetch APIs
+  harness.ts        thin context/tool loop, system prompt, run records, budgets
+  tools.ts          tool schemas + web search/fetch tool wrappers
+  mock.ts           scripted apartment-demo client (`--mock`)
+src/app/
+  server.ts         M1 local app server (state, chat, upload, review, render, static files)
+  index.html        M1 app UI
 src/samples.ts      sample list, seeds, and the placed yard scene
 src/cli/
   m0.ts             M0 pipeline: build samples, render sheets, place scene
   render.ts         single-object still renderer (`npm run render`)
   viewer.ts         interactive viewer launcher (`npm run viewer`)
+  app.ts            M1 local app launcher (`npm run app`)
 tests/core.test.ts  core unit tests
 tests/viewer.test.ts viewer server + render endpoint tests
+tests/agent.test.ts M1 agent tools, review/locks, semantic parts, adaptive plan workflow, web/reference tools, mock demo
+tests/app.test.ts   M1 app server routes and flows
+tests/deepseek.test.ts fake DeepSeek SSE endpoint + thin-harness turn
+tests/selection.test.ts voxel picking, selection resolution/snap, semantic parts
 DSL_REFERENCE.md    the object-script reference written for an LLM
 ```
 
@@ -156,8 +214,8 @@ DSL_REFERENCE.md    the object-script reference written for an LLM
   files, network, timers, `process` or `console`; 5 s timeout, 64 KiB source,
   256×256×128 stack limit, line-annotated errors. **Caveat:** `node:vm` is not
   a hard security boundary against hostile code (host functions are reachable
-  via reflection). Scripts are trusted for M0; M1 should move execution to a
-  worker / isolated runtime before handling untrusted input.
+  via reflection). Scripts are trusted for local single-user use; move execution
+  to a worker / isolated runtime before handling untrusted input.
 
 ### Notes from writing the scripts
 
@@ -174,16 +232,14 @@ DSL_REFERENCE.md    the object-script reference written for an LLM
   still sit inside a generous margin for thin dioramas, which is acceptable
   for review sheets.
 
-## Not in M0 (next: M1 vertical slice)
+## Next after M1
 
-- Draft overlay → `submit_proposal` → per-change accept/reject → revisions/undo
-  and locks (`CORE_CONTRACT.md` §4).
-- Agent tools `run_script` / `render_view` / `inspect_object` / `edit_scene` /
-  `submit_proposal` and the thin DeepSeek/Codex harness (`CORE_CONTRACT.md`
-  §5–6). M0's `runScript` and renderer are the kernels of those tools.
-- Local app: viewport, chat with reference photos, library, review cards.
-- Project storage and run records, `inspect_object` (ASCII slices), export
-  sheets (8/16/32 directions), palette linting.
+- Remaining semantic-part work: DSL `part()` declarations (script-declared parts), hover/live gravity with exact bypass, granularity drill-down, decomposition into separate objects (`CORE_CONTRACT.md` §8).
+- Perspective camera + walkthrough controls, collision, eye height, saved viewpoints (`CORE_CONTRACT.md` §7).
+- LOD resolver/hysteresis; progressive-refinement operations and parent/child attachments; density-parametric sample scripts.
+- Codex adapter beside the DeepSeek harness.
+- Pending-proposal follow-up ("revise this proposal"), manual script/pixel edits, palette lint, sprite-sheet/direction exports, hardened script sandbox.
+- An end-to-end run with a real `DEEPSEEK_API_KEY` and a vision model (`deepseek-flash`, the default) on a real prompt + reference images (M1 was verified with the scripted mock client and a fake DeepSeek SSE endpoint).
 
 ## Using a new script
 

@@ -1,0 +1,1275 @@
+// One turn's working draft and tool runtime. Everything the agent edits lives
+// here, against a frozen base world; only submit_proposal turns the draft diff
+// into reviewable changes. Nothing in this file touches committed state.
+
+import { encodePng } from "../core/png.ts";
+import { toHex } from "../core/color.ts";
+import {
+  instanceScale,
+  rotatedDims,
+  type AABB,
+  type Instance,
+  type ObjectVersion,
+  type World,
+  type Yaw,
+} from "../core/model.ts";
+import { CAMERA_PRESETS, cameraBasis } from "../core/camera.ts";
+import { boxesWorldBoundsMetres, partVolume, validatePartInputs, type SemanticPart } from "../core/semantic.ts";
+import { renderObject, renderWorld } from "../core/render.ts";
+import { runScript, ScriptError } from "../dsl/sandbox.ts";
+import {
+  ProjectStore,
+  cloneInstance,
+  newId,
+  objectMeta,
+  sameInstance,
+  sameObjectMeta,
+  sniffImageMime,
+  type ObjectMeta,
+} from "../store/project.ts";
+import {
+  describeSelectionForContext,
+  findSelection,
+  hitsFromPicks,
+  instanceBoundsMetres,
+  picksForSelection,
+  selectionFocusBoundsMetres,
+  type SelectionGroup,
+} from "./selection.ts";
+import {
+  lockKey,
+  pendingLockMap,
+  proposalStatus,
+  type LockEntry,
+  type LockMap,
+  type ProposalChange,
+  type ProposalRecord,
+} from "./changes.ts";
+
+export interface ToolResult {
+  text: string;
+  imageDataUrl?: string;
+  error?: boolean;
+}
+
+export interface TurnBudgets {
+  maxRenders: number;
+  maxScripts: number;
+  maxReferences: number;
+}
+
+export const DEFAULT_BUDGETS: TurnBudgets = {
+  maxRenders: 12,
+  maxScripts: 16,
+  maxReferences: 6,
+};
+
+export interface TurnSessionOptions {
+  store: ProjectStore;
+  runId: string;
+  baseRevision: number;
+  baseWorld: World;
+  locked: LockMap;
+  /** Selection groups the user attached to this message (resolved at turn start). */
+  selections?: SelectionGroup[];
+  /** When revising a pending proposal, its locks are ignored and it is superseded on submit. */
+  revisingProposalId?: string;
+  budgets?: Partial<TurnBudgets>;
+}
+
+const OBJECT_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$/;
+const INSTANCE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_#.-]{0,63}$/;
+const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+function err(text: string): ToolResult {
+  return { text, error: true };
+}
+
+function ok(text: string, imageDataUrl?: string): ToolResult {
+  return imageDataUrl ? { text, imageDataUrl } : { text };
+}
+
+function parseNumberTriple(v: unknown, label: string): [number, number, number] {
+  if (!Array.isArray(v) || v.length !== 3 || !v.every((n) => typeof n === "number" && Number.isFinite(n))) {
+    throw new Error(`${label} must be [x, y, z] numbers`);
+  }
+  return [v[0] as number, v[1] as number, v[2] as number];
+}
+
+function parseYaw(v: unknown, fallback: Yaw = 0): Yaw {
+  if (v === undefined || v === null) return fallback;
+  if (v !== 0 && v !== 90 && v !== 180 && v !== 270) {
+    throw new Error(`yaw must be 0, 90, 180 or 270 (got ${JSON.stringify(v)})`);
+  }
+  return v;
+}
+
+function parseAnchor(v: unknown, fallback: "origin" | "ground-center" = "ground-center"): "origin" | "ground-center" {
+  if (v === undefined || v === null) return fallback;
+  if (v !== "origin" && v !== "ground-center") {
+    throw new Error(`anchor must be "origin" or "ground-center" (got ${JSON.stringify(v)})`);
+  }
+  return v;
+}
+
+function fmtMetres(n: number): string {
+  return (Math.round(n * 1000) / 1000).toString();
+}
+
+function isPrivateHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  if (host === "localhost" || host === "::1" || host.endsWith(".localhost")) return true;
+  if (/^127\./.test(host) || /^10\./.test(host) || /^192\.168\./.test(host) || /^169\.254\./.test(host) || host === "0.0.0.0") {
+    return true;
+  }
+  const m = /^172\.(\d+)\./.exec(host);
+  if (m && Number(m[1]) >= 16 && Number(m[1]) <= 31) return true;
+  return false;
+}
+
+export class TurnSession {
+  readonly store: ProjectStore;
+  readonly runId: string;
+  readonly baseRevision: number;
+  readonly baseWorld: World;
+  readonly budgets: TurnBudgets;
+  readonly locked: LockMap;
+  readonly selections: SelectionGroup[];
+  readonly revisingProposalId?: string;
+
+  objects: Record<string, ObjectVersion>;
+  instances: Instance[];
+  submitted: ProposalRecord | null = null;
+  addedReferenceIds: string[] = [];
+  renderCount = 0;
+  scriptCount = 0;
+  private referenceCount = 0;
+
+  constructor(opts: TurnSessionOptions) {
+    this.store = opts.store;
+    this.runId = opts.runId;
+    this.baseRevision = opts.baseRevision;
+    this.baseWorld = opts.baseWorld;
+    this.locked = opts.locked;
+    this.selections = opts.selections ?? [];
+    this.revisingProposalId = opts.revisingProposalId;
+    this.budgets = { ...DEFAULT_BUDGETS, ...(opts.budgets ?? {}) };
+    this.objects = { ...opts.baseWorld.objects };
+    this.instances = opts.baseWorld.instances.map(cloneInstance);
+  }
+
+  // --- units ----------------------------------------------------------------
+
+  private get mpu(): number {
+    return this.baseWorld.metersPerUnit ?? 1;
+  }
+
+  private toMetres(worldUnits: number): number {
+    return worldUnits * this.mpu;
+  }
+
+  private fromMetres(metres: number): number {
+    return metres / this.mpu;
+  }
+
+  currentWorld(): World {
+    const world: World = {
+      palette: this.baseWorld.palette,
+      objects: this.objects,
+      instances: this.instances,
+    };
+    if (this.baseWorld.metersPerUnit !== undefined) world.metersPerUnit = this.baseWorld.metersPerUnit;
+    return world;
+  }
+
+  private lockedBy(type: "object" | "instance", id: string): LockEntry | undefined {
+    return this.locked.get(lockKey({ type, id }));
+  }
+
+  // --- run_script -----------------------------------------------------------
+
+  runScriptTool(args: Record<string, unknown>): ToolResult {
+    if (this.submitted) return err("A proposal was already submitted this turn; finish with a final message.");
+    if (this.scriptCount >= this.budgets.maxScripts) {
+      return err(`Script budget reached (${this.budgets.maxScripts} runs this turn). Continue with what you have.`);
+    }
+    const code = args.code;
+    if (typeof code !== "string" || code.trim().length === 0) {
+      return err("run_script needs a non-empty `code` string (the script body; end it with `return s;`).");
+    }
+    let objectId: string;
+    let replacing = false;
+    let existing: ObjectVersion | undefined;
+    const existingId = typeof args.objectId === "string" && args.objectId.trim() ? args.objectId.trim() : null;
+    const nameArg = typeof args.name === "string" && args.name.trim() ? args.name.trim() : null;
+    if (existingId) {
+      if (!OBJECT_ID_RE.test(existingId)) return err(`invalid objectId "${existingId}"`);
+      existing = this.objects[existingId];
+      if (!existing) {
+        if (this.lockedBy("object", existingId)) {
+          return err(`object "${existingId}" has a pending change in another proposal and is locked.`);
+        }
+        return err(`object "${existingId}" does not exist — pass \`name\` to create a new object, or check the world summary for ids.`);
+      }
+      if (this.lockedBy("object", existingId)) {
+        return err(`object "${existingId}" has a pending change in another proposal and is locked.`);
+      }
+      objectId = existingId;
+      replacing = true;
+    } else {
+      if (!nameArg) return err("run_script needs `name` for a new object, or `objectId` to replace an existing object.");
+      if (!OBJECT_ID_RE.test(nameArg)) {
+        return err("object names must be short slugs: letters, digits, '-' or '_' (max 48 chars).");
+      }
+      if (this.objects[nameArg]) {
+        return err(`object "${nameArg}" already exists — pass objectId:"${nameArg}" to replace it, or pick another name.`);
+      }
+      if (this.lockedBy("object", nameArg)) return err(`object "${nameArg}" is locked by another pending proposal.`);
+      objectId = nameArg;
+    }
+
+    let seed = 0;
+    if (args.seed !== undefined && args.seed !== null) {
+      if (typeof args.seed !== "number" || !Number.isFinite(args.seed)) return err("seed must be a number.");
+      seed = args.seed;
+    } else if (existing) {
+      seed = existing.seed;
+    }
+    let density: number;
+    if (args.density !== undefined && args.density !== null) {
+      if (typeof args.density !== "number" || !Number.isFinite(args.density) || args.density <= 0) {
+        return err("density must be a positive number of voxels per metre.");
+      }
+      density = args.density;
+    } else {
+      density = existing?.density ?? this.store.info().defaultDensity;
+    }
+
+    let obj: ObjectVersion;
+    try {
+      obj = runScript(code, { name: objectId, id: objectId, seed, density });
+    } catch (e) {
+      if (e instanceof ScriptError) {
+        return err(`Script error (${e.sourceName}${e.line !== null ? `:${e.line}` : ""}): ${e.message}`);
+      }
+      return err(`Script failed: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    const existingParts = this.store.getPartsForHash(obj.hash);
+    if (existingParts.length > 0) obj = { ...obj, parts: existingParts };
+    this.objects[objectId] = obj;
+    this.scriptCount++;
+    const wx = obj.w / obj.density;
+    const wy = obj.d / obj.density;
+    const wz = obj.h / obj.density;
+    return ok(
+      JSON.stringify({
+        ok: true,
+        objectId,
+        replaced: replacing,
+        voxels: [obj.w, obj.d, obj.h],
+        density: obj.density,
+        metres: [Number(wx.toFixed(3)), Number(wy.toFixed(3)), Number(wz.toFixed(3))],
+        voxelCount: obj.stats.voxels,
+        colors: obj.stats.colors,
+        hash: obj.hash,
+        note: replacing
+          ? "Draft version replaced; existing instances of this object now use it in the draft."
+          : "New object in the draft. Preview with render_view (of:'object', objectId) or place it with edit_scene.",
+      }),
+    );
+  }
+
+  // --- render_view ----------------------------------------------------------
+
+  renderViewTool(args: Record<string, unknown>): ToolResult {
+    if (this.renderCount >= this.budgets.maxRenders) {
+      return err(`Render budget reached (${this.budgets.maxRenders} per turn). Continue with what you have and submit.`);
+    }
+    const objectIdArg = typeof args.objectId === "string" && args.objectId.trim() ? args.objectId.trim() : null;
+    let of = typeof args.of === "string" ? args.of : objectIdArg ? "object" : "draft";
+    if (of !== "draft" && of !== "base" && of !== "object") {
+      return err('render_view `of` must be "draft", "base" or "object".');
+    }
+    let size: [number, number] = [480, 360];
+    if (args.size !== undefined) {
+      if (
+        !Array.isArray(args.size) ||
+        args.size.length !== 2 ||
+        args.size.some((n) => !Number.isInteger(n) || (n as number) < 64 || (n as number) > 640)
+      ) {
+        return err("size must be [width, height] integers between 64 and 640.");
+      }
+      size = [args.size[0] as number, args.size[1] as number];
+    }
+    const view = args.view === undefined ? undefined : String(args.view);
+    const validViews = ["iso", "front", "back", "left", "right", "top"];
+    if (view !== undefined && !validViews.includes(view)) {
+      return err(`view must be one of ${validViews.join(", ")}.`);
+    }
+    const yaw = typeof args.yaw === "number" ? args.yaw : undefined;
+    const elevation = typeof args.elevation === "number" ? args.elevation : undefined;
+    let focusGroup: SelectionGroup | undefined;
+    if (args.selection !== undefined) {
+      if (typeof args.selection !== "string" || !args.selection.trim()) {
+        return err('render_view `selection` must be a selection id (e.g. "sel-1") or label (e.g. "area 1").');
+      }
+      focusGroup = findSelection(this.selections, args.selection);
+      if (!focusGroup) {
+        return err(
+          `selection "${args.selection}" not found (available: ${this.selections.map((g) => `${g.id} "${g.label}"`).join(", ") || "none"}).`,
+        );
+      }
+      if (of === "object") {
+        return err('render_view selection focus applies to world renders (of:"draft" or of:"base"), not of:"object".');
+      }
+    }
+
+    let result;
+    let metaText: Record<string, unknown>;
+    try {
+      if (of === "object") {
+        if (!objectIdArg) return err('render_view with of:"object" needs an objectId.');
+        const obj = this.objects[objectIdArg];
+        if (!obj) return err(`object "${objectIdArg}" not found in the draft.`);
+        let target: [number, number, number] | undefined;
+        if (args.target !== undefined) target = parseNumberTriple(args.target, "target");
+        let clip: [number, number] | undefined;
+        if (args.clip !== undefined) {
+          if (!Array.isArray(args.clip) || args.clip.length !== 2 || !args.clip.every((n) => typeof n === "number")) {
+            return err("clip must be [z0, z1] layer indices for object renders.");
+          }
+          clip = [args.clip[0] as number, args.clip[1] as number];
+        }
+        const camera: Record<string, unknown> = {};
+        if (view !== undefined) camera.preset = view;
+        if (yaw !== undefined) camera.yaw = yaw;
+        if (elevation !== undefined) camera.elevation = elevation;
+        if (target !== undefined) camera.target = target;
+        result = renderObject(obj, {
+          camera: camera as { preset?: "iso"; yaw?: number; elevation?: number; target?: [number, number, number] },
+          size,
+          clip,
+        });
+        metaText = {
+          of: "object",
+          objectId: objectIdArg,
+          yaw: Number(result.meta.yaw.toFixed(2)),
+          elevation: Number(result.meta.elevation.toFixed(2)),
+          pixelsPerVoxel: Number(result.meta.scale.toFixed(3)),
+          opaquePixels: result.meta.opaquePixels,
+        };
+      } else {
+        const world = of === "base" ? this.baseWorld : this.currentWorld();
+        if (world.instances.length === 0) {
+          return err("The world has no placed instances to render. Use render_view of:'object' with an objectId to preview an object alone.");
+        }
+        let target: [number, number, number] | undefined;
+        if (args.target !== undefined) {
+          const t = parseNumberTriple(args.target, "target");
+          target = [this.fromMetres(t[0]), this.fromMetres(t[1]), this.fromMetres(t[2])];
+        }
+        let clip: [number, number] | undefined;
+        if (args.clip !== undefined) {
+          if (
+            !Array.isArray(args.clip) ||
+            args.clip.length !== 2 ||
+            !args.clip.every((n) => typeof n === "number" && Number.isFinite(n))
+          ) {
+            return err("clip must be [z0, z1] metres for world renders.");
+          }
+          clip = [this.fromMetres(args.clip[0] as number), this.fromMetres(args.clip[1] as number)];
+        }
+        const camera: Record<string, unknown> = {};
+        if (focusGroup) {
+          const b = selectionFocusBoundsMetres(world, focusGroup);
+          const padM = focusGroup.kind === "pin" ? 0.5 : 0.15;
+          const minM: [number, number, number] = [b.min[0] - padM, b.min[1] - padM, b.min[2] - padM];
+          const maxM: [number, number, number] = [b.max[0] + padM, b.max[1] + padM, b.max[2] + padM];
+          const minW: [number, number, number] = [this.fromMetres(minM[0]), this.fromMetres(minM[1]), this.fromMetres(minM[2])];
+          const maxW: [number, number, number] = [this.fromMetres(maxM[0]), this.fromMetres(maxM[1]), this.fromMetres(maxM[2])];
+          const centerW: [number, number, number] = [
+            (minW[0] + maxW[0]) / 2,
+            (minW[1] + maxW[1]) / 2,
+            (minW[2] + maxW[2]) / 2,
+          ];
+          const presetKey = (view ?? "iso") as keyof typeof CAMERA_PRESETS;
+          const camYaw = yaw ?? CAMERA_PRESETS[presetKey].yaw;
+          const camElev = elevation ?? CAMERA_PRESETS[presetKey].elevation;
+          const basis = cameraBasis(camYaw, camElev);
+          let minSx = Infinity;
+          let maxSx = -Infinity;
+          let minSy = Infinity;
+          let maxSy = -Infinity;
+          for (const cx of [minW[0], maxW[0]]) {
+            for (const cy of [minW[1], maxW[1]]) {
+              for (const cz of [minW[2], maxW[2]]) {
+                const px = cx - centerW[0];
+                const py = cy - centerW[1];
+                const pz = cz - centerW[2];
+                const sx = px * basis.right[0] + py * basis.right[1] + pz * basis.right[2];
+                const sy = px * basis.up[0] + py * basis.up[1] + pz * basis.up[2];
+                if (sx < minSx) minSx = sx;
+                if (sx > maxSx) maxSx = sx;
+                if (sy < minSy) minSy = sy;
+                if (sy > maxSy) maxSy = sy;
+              }
+            }
+          }
+          const spanX = Math.max(1e-6, maxSx - minSx);
+          const spanY = Math.max(1e-6, maxSy - minSy);
+          const fit = Math.min((size[0] * 0.85) / spanX, (size[1] * 0.85) / spanY);
+          camera.yaw = camYaw;
+          camera.elevation = camElev;
+          camera.target = target ?? centerW;
+          camera.scale = fit;
+        } else {
+          if (view !== undefined) camera.preset = view;
+          if (yaw !== undefined) camera.yaw = yaw;
+          if (elevation !== undefined) camera.elevation = elevation;
+          if (target !== undefined) camera.target = target;
+        }
+        result = renderWorld(world, {
+          camera: camera as { preset?: "iso"; yaw?: number; elevation?: number; target?: [number, number, number]; scale?: number },
+          size,
+          clip,
+          exactFit: true,
+        });
+        metaText = {
+          of,
+          yaw: Number(result.meta.yaw.toFixed(2)),
+          elevation: Number(result.meta.elevation.toFixed(2)),
+          pixelsPerMetre: Number((result.meta.scale / this.mpu).toFixed(2)),
+          opaquePixels: result.meta.opaquePixels,
+          ...(focusGroup ? { selection: focusGroup.id, selectionLabel: focusGroup.label } : {}),
+        };
+      }
+    } catch (e) {
+      return err(`Render failed: ${e instanceof Error ? e.message : String(e)}`);
+    }
+
+    const png = encodePng(result);
+    this.renderCount++;
+    const rel = this.store.saveRender(this.runId, `render-${this.renderCount}.png`, png);
+    const dataUrl = `data:image/png;base64,${png.toString("base64")}`;
+    const meta = {
+      ok: true,
+      width: result.width,
+      height: result.height,
+      ...metaText,
+      saved: rel,
+    };
+    return ok(JSON.stringify(meta), dataUrl);
+  }
+
+  // --- inspect_object -------------------------------------------------------
+
+  inspectObjectTool(args: Record<string, unknown>): ToolResult {
+    const objectId = typeof args.objectId === "string" ? args.objectId.trim() : "";
+    if (!objectId) return err("inspect_object needs an objectId.");
+    const obj = this.objects[objectId];
+    if (!obj) return err(`object "${objectId}" not found in the draft.`);
+    const layers = typeof args.layer === "number" ? args.layer : undefined;
+    const summary = {
+      objectId,
+      voxels: [obj.w, obj.d, obj.h],
+      density: obj.density,
+      metres: [
+        Number((obj.w / obj.density).toFixed(3)),
+        Number((obj.d / obj.density).toFixed(3)),
+        Number((obj.h / obj.density).toFixed(3)),
+      ],
+      voxelCount: obj.stats.voxels,
+      colors: obj.stats.colors,
+      seed: obj.seed,
+      hash: obj.hash,
+      layerRange: [0, obj.h - 1],
+    };
+    if (layers === undefined) {
+      return ok(JSON.stringify({ ...summary, note: "Pass layer (and optional region [x0,y0,x1,y1]) for an ASCII slice." }));
+    }
+    if (!Number.isInteger(layers) || layers < 0 || layers >= obj.h) {
+      return err(`layer must be an integer in 0..${obj.h - 1}.`);
+    }
+    let x0 = 0;
+    let y0 = 0;
+    let x1 = obj.w - 1;
+    let y1 = obj.d - 1;
+    if (args.region !== undefined) {
+      if (
+        !Array.isArray(args.region) ||
+        args.region.length !== 4 ||
+        !args.region.every((n) => Number.isInteger(n))
+      ) {
+        return err("region must be [x0, y0, x1, y1] integers (inclusive).");
+      }
+      x0 = Math.max(0, args.region[0] as number);
+      y0 = Math.max(0, args.region[1] as number);
+      x1 = Math.min(obj.w - 1, args.region[2] as number);
+      y1 = Math.min(obj.d - 1, args.region[3] as number);
+      if (x0 > x1 || y0 > y1) return err("region is empty.");
+    }
+    const rw = x1 - x0 + 1;
+    const rh = y1 - y0 + 1;
+    if (rw > 120 || rh > 100) {
+      return err(`layer window is ${rw}×${rh}; max 120×100 — pass a smaller region [x0,y0,x1,y1].`);
+    }
+    const counts = new Map<number, number>();
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
+        const c = obj.voxels[x + obj.w * (y + obj.d * layers)];
+        if (c !== 0) counts.set(c, (counts.get(c) ?? 0) + 1);
+      }
+    }
+    const sorted = [...counts.entries()].sort((a, b) => b[1] - a[1]);
+    const charOf = new Map<number, string>();
+    const legend: string[] = [];
+    sorted.slice(0, ALPHABET.length).forEach(([color, count], i) => {
+      const ch = ALPHABET[i];
+      charOf.set(color, ch);
+      legend.push(`${ch}=${toHex(color)}(${count})`);
+    });
+    const rows: string[] = [];
+    for (let y = y0; y <= y1; y++) {
+      let row = "";
+      for (let x = x0; x <= x1; x++) {
+        const c = obj.voxels[x + obj.w * (y + obj.d * layers)];
+        if (c === 0) row += ".";
+        else row += charOf.get(c) ?? "?";
+      }
+      rows.push(row);
+    }
+    const header = [
+      `object "${objectId}" layer z=${layers} region x=${x0}..${x1}, y=${y0}..${y1} (row y=0 is north/back, +x east)`,
+      `summary: ${JSON.stringify(summary)}`,
+      `legend: ${legend.join(" ")}`,
+    ];
+    return ok(header.join("\n") + "\n" + rows.join("\n"));
+  }
+
+  // --- edit_scene -----------------------------------------------------------
+
+  private originFor(object: ObjectVersion, atMetres: [number, number, number], yaw: Yaw, anchor: "origin" | "ground-center"): [number, number, number] {
+    const x = Math.round(this.fromMetres(atMetres[0]));
+    const y = Math.round(this.fromMetres(atMetres[1]));
+    const z = Math.round(this.fromMetres(atMetres[2]));
+    if (anchor === "origin") return [x, y, z];
+    const { rw, rd } = rotatedDims(object, yaw);
+    const scale = instanceScale(object, this.baseWorld);
+    return [x - Math.floor((rw * scale) / 2), y - Math.floor((rd * scale) / 2), z];
+  }
+
+  editSceneTool(args: Record<string, unknown>): ToolResult {
+    if (this.submitted) return err("A proposal was already submitted this turn; finish with a final message.");
+    const ops = args.ops;
+    if (!Array.isArray(ops) || ops.length === 0) return err("edit_scene needs a non-empty `ops` array.");
+    if (ops.length > 60) return err("at most 60 ops per edit_scene call.");
+    const instances = this.instances.map(cloneInstance);
+    const created: string[] = [];
+    const updated: string[] = [];
+    const removed: string[] = [];
+    try {
+      for (let i = 0; i < ops.length; i++) {
+        const op = ops[i];
+        if (!isRecord(op)) throw new Error(`ops[${i}] must be an object`);
+        const kind = op.op;
+        if (kind === "place") {
+          const objectId = typeof op.objectId === "string" ? op.objectId : "";
+          const object = this.objects[objectId];
+          if (!object) {
+            if (this.lockedBy("object", objectId)) {
+              throw new Error(`ops[${i}]: object "${objectId}" is locked by a pending change and cannot be used by new instances`);
+            }
+            throw new Error(`ops[${i}]: object "${objectId}" does not exist in the draft`);
+          }
+          if (this.lockedBy("object", objectId)) {
+            throw new Error(`ops[${i}]: object "${objectId}" is locked by a pending change and cannot be used by new instances`);
+          }
+          const at = parseNumberTriple(op.at, `ops[${i}].at`);
+          const yaw = parseYaw(op.yaw);
+          const anchor = parseAnchor(op.anchor, "ground-center");
+          let id: string;
+          if (op.id !== undefined) {
+            if (typeof op.id !== "string" || !INSTANCE_ID_RE.test(op.id)) throw new Error(`ops[${i}]: invalid instance id`);
+            if (instances.some((inst) => inst.id === op.id)) throw new Error(`ops[${i}]: instance "${op.id}" already exists`);
+            if (this.lockedBy("instance", op.id)) throw new Error(`ops[${i}]: instance "${op.id}" is locked by a pending change`);
+            id = op.id;
+          } else {
+            let n = 1;
+            while (instances.some((inst) => inst.id === `${objectId}#${n}`)) n++;
+            id = `${objectId}#${n}`;
+          }
+          const origin = this.originFor(object, at, yaw, anchor);
+          instances.push({ id, objectId, origin, yaw });
+          created.push(id);
+        } else if (kind === "move") {
+          const instanceId = typeof op.instanceId === "string" ? op.instanceId : "";
+          const idx = instances.findIndex((inst) => inst.id === instanceId);
+          if (idx < 0) throw new Error(`ops[${i}]: instance "${instanceId}" does not exist`);
+          if (this.lockedBy("instance", instanceId)) {
+            throw new Error(`ops[${i}]: instance "${instanceId}" is locked by a pending change`);
+          }
+          const current = instances[idx];
+          const object = this.objects[current.objectId];
+          if (!object) throw new Error(`ops[${i}]: object "${current.objectId}" no longer exists`);
+          const at = parseNumberTriple(op.at, `ops[${i}].at`);
+          const yaw = parseYaw(op.yaw, current.yaw);
+          const anchor = parseAnchor(op.anchor, "ground-center");
+          const origin = this.originFor(object, at, yaw, anchor);
+          instances[idx] = { id: current.id, objectId: current.objectId, origin, yaw };
+          updated.push(instanceId);
+        } else if (kind === "remove") {
+          const instanceId = typeof op.instanceId === "string" ? op.instanceId : "";
+          const idx = instances.findIndex((inst) => inst.id === instanceId);
+          if (idx < 0) throw new Error(`ops[${i}]: instance "${instanceId}" does not exist`);
+          if (this.lockedBy("instance", instanceId)) {
+            throw new Error(`ops[${i}]: instance "${instanceId}" is locked by a pending change`);
+          }
+          instances.splice(idx, 1);
+          removed.push(instanceId);
+        } else {
+          throw new Error(`ops[${i}]: unknown op "${String(kind)}" (use place, move or remove)`);
+        }
+      }
+    } catch (e) {
+      return err(e instanceof Error ? e.message : String(e));
+    }
+    this.instances = instances;
+    return ok(
+      JSON.stringify({
+        ok: true,
+        created,
+        updated,
+        removed,
+        instanceCount: this.instances.length,
+      }),
+    );
+  }
+
+  // --- references -----------------------------------------------------------
+
+  readReferenceTool(args: Record<string, unknown>): ToolResult {
+    const id = typeof args.id === "string" && args.id.trim() ? args.id.trim() : null;
+    if (!id) {
+      const refs = this.store.listReferences().map((r) => ({
+        id: r.id,
+        kind: r.kind,
+        title: r.title,
+        caption: r.caption,
+        sourceUrl: r.sourceUrl,
+        mime: r.mime,
+        size: r.size,
+      }));
+      return ok(JSON.stringify({ references: refs }));
+    }
+    const meta = this.store.getReference(id);
+    if (!meta) return err(`reference "${id}" not found.`);
+    const { filename: _filename, ...info } = meta;
+    return ok(JSON.stringify(info), this.store.referenceDataUrl(meta));
+  }
+
+  async addReferenceTool(args: Record<string, unknown>): Promise<ToolResult> {
+    if (this.referenceCount >= this.budgets.maxReferences) {
+      return err(`Reference budget reached (${this.budgets.maxReferences} per turn).`);
+    }
+    const rawUrl = args.url;
+    if (typeof rawUrl !== "string" || rawUrl.length > 2048) return err("add_reference needs an image URL.");
+    let url: URL;
+    try {
+      url = new URL(rawUrl);
+    } catch {
+      return err("add_reference: invalid URL.");
+    }
+    if (url.protocol !== "http:" && url.protocol !== "https:") return err("add_reference: only http/https URLs are allowed.");
+    if (url.username || url.password) return err("add_reference: URL must not contain credentials.");
+    if (isPrivateHost(url.hostname)) return err("add_reference: local/private network URLs are not allowed.");
+    let res: Response;
+    try {
+      res = await fetch(url, { signal: AbortSignal.timeout(15000), redirect: "follow" });
+    } catch (e) {
+      return err(`add_reference: could not fetch image (${e instanceof Error ? e.message : String(e)})`);
+    }
+    if (!res.ok) return err(`add_reference: image URL returned HTTP ${res.status}.`);
+    const lenHeader = Number(res.headers.get("content-length") ?? "0");
+    if (lenHeader > 5 * 1024 * 1024) return err("add_reference: image is larger than 5 MB.");
+    let bytes: Buffer;
+    try {
+      bytes = Buffer.from(await res.arrayBuffer());
+    } catch (e) {
+      return err(`add_reference: could not read image (${e instanceof Error ? e.message : String(e)})`);
+    }
+    if (bytes.length > 5 * 1024 * 1024) return err("add_reference: image is larger than 5 MB.");
+    const mime = sniffImageMime(bytes);
+    if (!mime) return err("add_reference: URL did not return a PNG/JPEG/WebP/GIF image. Use web_fetch to find a direct image URL.");
+    const base = url.pathname.split("/").filter(Boolean).pop() || "web-image";
+    const title = typeof args.title === "string" ? args.title.slice(0, 200) : undefined;
+    const caption = typeof args.caption === "string" ? args.caption.slice(0, 500) : undefined;
+    const meta = this.store.addReference({
+      bytes,
+      mime,
+      kind: "web",
+      filename: base.slice(0, 80),
+      title,
+      caption,
+      sourceUrl: rawUrl,
+    });
+    this.referenceCount++;
+    this.addedReferenceIds.push(meta.id);
+    const { filename: _f, ...info } = meta;
+    return ok(JSON.stringify({ ok: true, reference: info }), this.store.referenceDataUrl(meta));
+  }
+
+  // --- semantic parts -------------------------------------------------------
+
+  annotatePartsTool(args: Record<string, unknown>): ToolResult {
+    const objectId = typeof args.objectId === "string" ? args.objectId.trim() : "";
+    if (!objectId) return err("annotate_parts needs an objectId.");
+    const obj = this.objects[objectId];
+    if (!obj) return err(`object "${objectId}" not found in the draft.`);
+    let validated;
+    try {
+      validated = validatePartInputs(args.parts, obj.w, obj.d, obj.h);
+    } catch (e) {
+      return err(e instanceof Error ? e.message : String(e));
+    }
+    const replace = args.replace === true;
+    try {
+      const merged = this.store.upsertPartsForObject(obj, validated, { replace, runId: this.runId });
+      this.objects[objectId] = { ...obj, parts: merged };
+      return ok(
+        JSON.stringify({
+          ok: true,
+          objectId,
+          hash: obj.hash,
+          replacedAll: replace,
+          partCount: merged.length,
+          parts: merged.map((p) => ({
+            id: p.id,
+            kind: p.kind,
+            label: p.label,
+            parentId: p.parentId,
+            boxes: p.boxes.length,
+            voxelVolume: partVolume(p),
+          })),
+        }),
+      );
+    } catch (e) {
+      return err(`annotate_parts failed: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+
+  listPartsTool(args: Record<string, unknown>): ToolResult {
+    const wantId = typeof args.objectId === "string" && args.objectId.trim() ? args.objectId.trim() : null;
+    const serialize = (obj: ObjectVersion) => ({
+      objectId: obj.id,
+      hash: obj.hash,
+      parts: (obj.parts ?? []).map((p) => ({
+        id: p.id,
+        kind: p.kind,
+        label: p.label,
+        parentId: p.parentId,
+        source: p.source,
+        boxes: p.boxes,
+        voxelVolume: partVolume(p),
+      })),
+    });
+    if (wantId) {
+      const obj = this.objects[wantId];
+      if (!obj) return err(`object "${wantId}" not found in the draft.`);
+      return ok(JSON.stringify(serialize(obj)));
+    }
+    const objects: Record<string, unknown> = {};
+    for (const id of Object.keys(this.objects).sort()) {
+      const obj = this.objects[id];
+      if ((obj.parts ?? []).length > 0) objects[id] = serialize(obj);
+    }
+    return ok(JSON.stringify({ objects }));
+  }
+
+  // --- inspect_selection ----------------------------------------------------
+
+  inspectSelectionTool(args: Record<string, unknown>): ToolResult {
+    const key =
+      typeof args.selection === "string" ? args.selection : typeof args.selectionId === "string" ? args.selectionId : "";
+    if (!key.trim()) {
+      return err('inspect_selection needs `selection` (a selection id like "sel-1" or a label like "area 1").');
+    }
+    const group = findSelection(this.selections, key);
+    if (!group) {
+      return err(
+        `selection "${key}" not found (available: ${this.selections.map((g) => `${g.id} "${g.label}"`).join(", ") || "none"}).`,
+      );
+    }
+    const base = this.baseWorld;
+    let picks;
+    try {
+      picks = picksForSelection(base, group);
+    } catch (e) {
+      return err(`Could not resolve selection: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    const lines: string[] = [];
+    lines.push(`Selection ${group.id} · "${group.label}" · ${group.kind} · accepted revision ${group.revision}`);
+    lines.push(describeSelectionForContext(group));
+    if (group.raw.kind === "area") {
+      const r = group.raw.rect;
+      lines.push(
+        `raw: area rect [${r.join(", ")}] px in ${group.raw.camera.width}×${group.raw.camera.height} image, camera yaw ${group.raw.camera.yaw}° elevation ${group.raw.camera.elevation}°${group.raw.zRange ? `, zRange ${group.raw.zRange.join("..")} m` : ""}`,
+      );
+    } else if (group.raw.kind === "pin") {
+      lines.push(`raw: pin pixel [${group.raw.pixel.join(", ")}] px in ${group.raw.camera.width}×${group.raw.camera.height} image`);
+    }
+    if (picks.length > 0) {
+      const hits = hitsFromPicks(picks);
+      lines.push(`Visible voxel picks: ${picks.length}`);
+      for (const h of hits) {
+        const lb = h.localBounds;
+        lines.push(
+          `- instance "${h.instanceId}" (object "${h.objectId}"): ${h.voxelCount} voxels, local bounds x ${lb.min[0]}..${lb.max[0]}, y ${lb.min[1]}..${lb.max[1]}, z ${lb.min[2]}..${lb.max[2]}`,
+        );
+      }
+    } else if (group.kind === "instances" || group.kind === "object") {
+      lines.push("Whole-instance/object selection: use inspect_object for object voxel data, or inspect_selection with a pin/area for exact local voxel bounds.");
+    }
+    if (args.layer !== undefined) {
+      if (picks.length === 0) {
+        return err("ASCII slices are only supported for pin/area selections; use inspect_object for whole objects.");
+      }
+      if (!Number.isInteger(args.layer)) return err("layer must be an integer.");
+      const layer = args.layer as number;
+      const instanceIds = [...new Set(picks.map((p) => p.instanceId))];
+      let instanceId: string;
+      if (typeof args.instanceId === "string" && args.instanceId) instanceId = args.instanceId;
+      else if (instanceIds.length === 1) instanceId = instanceIds[0];
+      else return err(`selection touches multiple instances (${instanceIds.join(", ")}); pass instanceId.`);
+      const inst = base.instances.find((i) => i.id === instanceId);
+      const obj = inst ? base.objects[inst.objectId] : undefined;
+      if (!inst || !obj) return err(`instance "${instanceId}" not found in the accepted base world.`);
+      if (layer < 0 || layer >= obj.h) return err(`layer must be 0..${obj.h - 1}.`);
+      const allInstanceLayers = [...new Set(picks.filter((p) => p.instanceId === instanceId).map((p) => p.local[2]))].sort(
+        (a, b) => a - b,
+      );
+      const layerPicks = picks.filter((p) => p.instanceId === instanceId && p.local[2] === layer);
+      if (layerPicks.length === 0) {
+        return err(`no selected voxels of instance "${instanceId}" on layer ${layer}; selected layers: ${allInstanceLayers.join(", ")}`);
+      }
+      let x0 = Math.min(...layerPicks.map((p) => p.local[0]));
+      let x1 = Math.max(...layerPicks.map((p) => p.local[0]));
+      let y0 = Math.min(...layerPicks.map((p) => p.local[1]));
+      let y1 = Math.max(...layerPicks.map((p) => p.local[1]));
+      if (args.region !== undefined) {
+        if (!Array.isArray(args.region) || args.region.length !== 4 || !args.region.every((n) => Number.isInteger(n))) {
+          return err("region must be [x0, y0, x1, y1] integers (inclusive).");
+        }
+        x0 = Math.max(x0, args.region[0] as number);
+        y0 = Math.max(y0, args.region[1] as number);
+        x1 = Math.min(x1, args.region[2] as number);
+        y1 = Math.min(y1, args.region[3] as number);
+        if (x0 > x1 || y0 > y1) return err("region is empty.");
+      }
+      const rw = x1 - x0 + 1;
+      const rh = y1 - y0 + 1;
+      if (rw > 120 || rh > 100) {
+        return err(`layer window is ${rw}×${rh}; max 120×100 — pass region [x0,y0,x1,y1] or a smaller area selection.`);
+      }
+      const cellMap = new Map<string, number>();
+      const counts = new Map<number, number>();
+      for (const p of layerPicks) {
+        cellMap.set(`${p.local[0]},${p.local[1]}`, p.color);
+        counts.set(p.color, (counts.get(p.color) ?? 0) + 1);
+      }
+      const sorted = [...counts.entries()].sort((a, b) => b[1] - a[1]);
+      const charOf = new Map<number, string>();
+      const legend: string[] = [];
+      sorted.slice(0, ALPHABET.length).forEach(([color, count], i) => {
+        const ch = ALPHABET[i];
+        charOf.set(color, ch);
+        legend.push(`${ch}=${toHex(color)}(${count})`);
+      });
+      const rows: string[] = [];
+      for (let y = y0; y <= y1; y++) {
+        let row = "";
+        for (let x = x0; x <= x1; x++) {
+          const c = cellMap.get(`${x},${y}`);
+          row += c === undefined ? "." : charOf.get(c) ?? "?";
+        }
+        rows.push(row);
+      }
+      lines.push(`ASCII layer z=${layer} of instance "${instanceId}" (selected voxels only), region x=${x0}..${x1}, y=${y0}..${y1}`);
+      lines.push(`legend: ${legend.join(" ")}`);
+      lines.push(rows.join("\n"));
+    }
+    return ok(lines.join("\n"));
+  }
+
+  // --- read_object_script ---------------------------------------------------
+
+  readObjectScriptTool(args: Record<string, unknown>): ToolResult {
+    const objectId = typeof args.objectId === "string" ? args.objectId.trim() : "";
+    if (!objectId) return err("read_object_script needs an objectId.");
+    const obj = this.objects[objectId];
+    if (!obj) return err(`object "${objectId}" not found in the draft.`);
+    const header =
+      `object "${objectId}" · ${obj.w}×${obj.d}×${obj.h} voxels @ ${obj.density} vox/m · seed ${obj.seed} · dsl ${obj.dslVersion} · hash ${obj.hash}\n` +
+      `--- script (JavaScript function body; edit and resubmit with run_script objectId:"${objectId}") ---\n`;
+    return ok(header + obj.script);
+  }
+
+  // --- submit_proposal ------------------------------------------------------
+
+  private diffChanges(): Array<Omit<ProposalChange, "id" | "previews" | "status">> {
+    const out: Array<Omit<ProposalChange, "id" | "previews" | "status">> = [];
+    const base = this.baseWorld.objects;
+    const draft = this.objects;
+    const objectIds = [...new Set([...Object.keys(base), ...Object.keys(draft)])].sort();
+    const describeObject = (m: ObjectMeta): string =>
+      `${m.w}×${m.d}×${m.h} voxels @ ${m.density} vox/m = ${fmtMetres(m.w / m.density)}×${fmtMetres(m.d / m.density)}×${fmtMetres(m.h / m.density)} m`;
+    for (const id of objectIds) {
+      const b = base[id];
+      const d = draft[id];
+      if (!b && d) {
+        const meta = objectMeta(d);
+        out.push({
+          kind: "add_object",
+          summary: `Add object "${id}" (${describeObject(meta)})`,
+          lock: { type: "object", id },
+          object: meta,
+        });
+      } else if (b && !d) {
+        out.push({
+          kind: "remove_object",
+          summary: `Remove object "${id}"`,
+          lock: { type: "object", id },
+          baseObject: objectMeta(b),
+        });
+      } else if (b && d && !sameObjectMeta(objectMeta(b), objectMeta(d))) {
+        const meta = objectMeta(d);
+        out.push({
+          kind: "replace_object",
+          summary: `Replace object "${id}" with a new version (${describeObject(meta)})`,
+          lock: { type: "object", id },
+          baseObject: objectMeta(b),
+          object: meta,
+        });
+      }
+    }
+    const baseInst = new Map(this.baseWorld.instances.map((i) => [i.id, i]));
+    const draftInst = new Map(this.instances.map((i) => [i.id, i]));
+    const placeText = (inst: Instance): string => {
+      const obj = this.objects[inst.objectId] ?? this.baseWorld.objects[inst.objectId];
+      if (!obj) return "?";
+      const { rw, rd } = rotatedDims(obj, inst.yaw);
+      const scale = instanceScale(obj, this.baseWorld);
+      const cx = this.toMetres(inst.origin[0] + (rw * scale) / 2);
+      const cy = this.toMetres(inst.origin[1] + (rd * scale) / 2);
+      const cz = this.toMetres(inst.origin[2]);
+      return `(${fmtMetres(cx)}, ${fmtMetres(cy)}, ${fmtMetres(cz)}) m, yaw ${inst.yaw}`;
+    };
+    const instIds = [...new Set([...baseInst.keys(), ...draftInst.keys()])].sort();
+    for (const id of instIds) {
+      const b = baseInst.get(id);
+      const d = draftInst.get(id);
+      if (!b && d) {
+        out.push({
+          kind: "add_instance",
+          summary: `Place instance "${id}" of "${d.objectId}" at ${placeText(d)}`,
+          lock: { type: "instance", id },
+          instance: cloneInstance(d),
+        });
+      } else if (b && !d) {
+        out.push({
+          kind: "remove_instance",
+          summary: `Remove instance "${id}"`,
+          lock: { type: "instance", id },
+          baseInstance: cloneInstance(b),
+        });
+      } else if (b && d && !sameInstance(b, d)) {
+        out.push({
+          kind: "move_instance",
+          summary: `Move instance "${id}" to ${placeText(d)}`,
+          lock: { type: "instance", id },
+          baseInstance: cloneInstance(b),
+          instance: cloneInstance(d),
+        });
+      }
+    }
+    return out;
+  }
+
+  private localDiffBoxes(a: ObjectVersion, b: ObjectVersion): Array<[number, number, number, number, number, number]> {
+    if (a.w !== b.w || a.d !== b.d || a.h !== b.h) {
+      return [[0, 0, 0, b.w - 1, b.d - 1, b.h - 1]];
+    }
+    let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -1, y1 = -1, z1 = -1;
+    const w = a.w, d = a.d, h = a.h;
+    for (let z = 0; z < h; z++) {
+      for (let y = 0; y < d; y++) {
+        const row = w * (y + d * z);
+        for (let x = 0; x < w; x++) {
+          if (a.voxels[row + x] !== b.voxels[row + x]) {
+            if (x < x0) x0 = x;
+            if (x > x1) x1 = x;
+            if (y < y0) y0 = y;
+            if (y > y1) y1 = y;
+            if (z < z0) z0 = z;
+            if (z > z1) z1 = z;
+          }
+        }
+      }
+    }
+    if (x1 < 0) return [];
+    return [[x0, y0, z0, x1, y1, z1]];
+  }
+
+  private focusBoundsForChanges(rawChanges: Array<Omit<ProposalChange, "id" | "previews" | "status">>): AABB | undefined {
+    const parts: AABB[] = [];
+    const add = (b: AABB | undefined): void => {
+      if (b) parts.push(b);
+    };
+    const fullBox = (obj: ObjectVersion): [number, number, number, number, number, number] => [0, 0, 0, obj.w - 1, obj.d - 1, obj.h - 1];
+    const localOnly: Array<{ origin: [number, number, number]; yaw: Yaw }> = [{ origin: [0, 0, 0], yaw: 0 }];
+    for (const rc of rawChanges) {
+      if (rc.kind === "replace_object") {
+        const baseObj = this.baseWorld.objects[rc.lock.id];
+        const draftObj = this.objects[rc.lock.id];
+        if (!baseObj || !draftObj) continue;
+        const diff = this.localDiffBoxes(baseObj, draftObj);
+        const boxes = diff.length > 0 ? diff : [fullBox(draftObj)];
+        const instances = this.baseWorld.instances.filter((inst) => inst.objectId === rc.lock.id);
+        add(boxesWorldBoundsMetres(draftObj, boxes, instances.length > 0 ? instances : localOnly, this.baseWorld));
+      } else if (rc.kind === "add_object") {
+        const draftObj = this.objects[rc.lock.id];
+        if (!draftObj) continue;
+        const placedByProposal = rawChanges.some(
+          (x) => x.kind === "add_instance" && x.instance && x.instance.objectId === rc.lock.id,
+        );
+        if (!placedByProposal) {
+          add(boxesWorldBoundsMetres(draftObj, [fullBox(draftObj)], localOnly, this.baseWorld));
+        }
+      } else if (rc.kind === "add_instance" && rc.instance) {
+        const obj = this.objects[rc.instance.objectId];
+        if (obj) add(instanceBoundsMetres(obj, rc.instance, this.baseWorld));
+      } else if (rc.kind === "move_instance" && rc.instance) {
+        const obj = this.objects[rc.instance.objectId];
+        if (obj) {
+          add(instanceBoundsMetres(obj, rc.instance, this.baseWorld));
+          if (rc.baseInstance) add(instanceBoundsMetres(obj, rc.baseInstance, this.baseWorld));
+        }
+      } else if (rc.kind === "remove_instance" && rc.baseInstance) {
+        const obj = this.baseWorld.objects[rc.baseInstance.objectId];
+        if (obj) add(instanceBoundsMetres(obj, rc.baseInstance, this.baseWorld));
+      } else if (rc.kind === "remove_object") {
+        const obj = this.baseWorld.objects[rc.lock.id];
+        if (obj) {
+          const instances = this.baseWorld.instances.filter((inst) => inst.objectId === rc.lock.id);
+          add(boxesWorldBoundsMetres(obj, [fullBox(obj)], instances, this.baseWorld));
+        }
+      }
+    }
+    if (parts.length === 0) return undefined;
+    const min: [number, number, number] = [Infinity, Infinity, Infinity];
+    const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
+    for (const b of parts) {
+      for (let i = 0; i < 3; i++) {
+        if (b.min[i] < min[i]) min[i] = b.min[i];
+        if (b.max[i] > max[i]) max[i] = b.max[i];
+      }
+    }
+    return { min, max };
+  }
+
+  submitProposalTool(args: Record<string, unknown>): ToolResult {
+    if (this.submitted) return err("A proposal was already submitted this turn.");
+    const summary = typeof args.summary === "string" ? args.summary.trim() : "";
+    if (!summary) return err("submit_proposal needs a non-empty `summary` string explaining the proposal to the user.");
+    if (summary.length > 4000) return err("summary is too long (max 4000 characters).");
+
+    const rawChanges = this.diffChanges();
+    if (rawChanges.length === 0) {
+      return err("The draft has no changes to propose. Build or edit something first, or answer the user without a proposal.");
+    }
+    const pending = pendingLockMap(this.store.listProposals() as unknown as ProposalRecord[]);
+    for (const c of rawChanges) {
+      const key = lockKey(c.lock);
+      const holder = pending.get(key);
+      if (holder && holder.proposalId !== this.revisingProposalId) {
+        return err(
+          `Target ${c.lock.type} "${c.lock.id}" is locked by pending change ${holder.changeId} in proposal ${holder.proposalId}; finish or resolve that proposal first.`,
+        );
+      }
+    }
+
+    const proposalId = newId("p");
+    const changes: ProposalChange[] = [];
+
+    const previewObject = (obj: ObjectVersion): Buffer =>
+      encodePng(renderObject(obj, { camera: { preset: "iso" }, size: [480, 360] }));
+    const previewWorld = (instances: Instance[]): Buffer | null => {
+      if (instances.length === 0) return null;
+      const world: World = {
+        palette: this.baseWorld.palette,
+        objects: this.objects,
+        instances,
+      };
+      if (this.baseWorld.metersPerUnit !== undefined) world.metersPerUnit = this.baseWorld.metersPerUnit;
+      return encodePng(renderWorld(world, { camera: { preset: "iso" }, size: [480, 360], exactFit: true }));
+    };
+
+    const baseWorldForPreview: World = {
+      palette: this.baseWorld.palette,
+      objects: this.baseWorld.objects,
+      instances: this.baseWorld.instances,
+    };
+    if (this.baseWorld.metersPerUnit !== undefined) baseWorldForPreview.metersPerUnit = this.baseWorld.metersPerUnit;
+
+    // Persist blobs for every draft object so previews/acceptance/preview-view
+    // can load new object versions from disk.
+    for (const obj of Object.values(this.objects)) this.store.saveObjectBlob(obj);
+
+    for (let i = 0; i < rawChanges.length; i++) {
+      const rc = rawChanges[i];
+      const changeId = `c${i + 1}`;
+      const previews: { before?: string; after?: string } = {};
+      try {
+        if (rc.kind === "add_object" || rc.kind === "replace_object" || rc.kind === "remove_object") {
+          if (rc.baseObject) {
+            const beforeObj = this.baseWorld.objects[rc.lock.id];
+            if (beforeObj) {
+              previews.before = this.store.savePreview(proposalId, `${changeId}-before.png`, previewObject(beforeObj));
+            }
+          }
+          if (rc.object) {
+            const afterObj = this.objects[rc.lock.id];
+            if (afterObj) {
+              previews.after = this.store.savePreview(proposalId, `${changeId}-after.png`, previewObject(afterObj));
+            }
+          }
+        } else {
+          if (this.baseWorld.instances.length > 0) {
+            const beforePng = encodePng(
+              renderWorld(baseWorldForPreview, { camera: { preset: "iso" }, size: [480, 360], exactFit: true }),
+            );
+            previews.before = this.store.savePreview(proposalId, `${changeId}-before.png`, beforePng);
+          }
+          let afterInstances: Instance[];
+          if (rc.kind === "add_instance") {
+            afterInstances = [...this.baseWorld.instances.map(cloneInstance), cloneInstance(rc.instance!)];
+          } else if (rc.kind === "move_instance") {
+            afterInstances = this.baseWorld.instances.map((inst) =>
+              inst.id === rc.lock.id ? cloneInstance(rc.instance!) : cloneInstance(inst),
+            );
+          } else {
+            afterInstances = this.baseWorld.instances
+              .filter((inst) => inst.id !== rc.lock.id)
+              .map(cloneInstance);
+          }
+          const afterPng = previewWorld(afterInstances);
+          if (afterPng) previews.after = this.store.savePreview(proposalId, `${changeId}-after.png`, afterPng);
+        }
+      } catch {
+        // Previews are best-effort; a failed preview must not block the proposal.
+      }
+      changes.push({
+        id: changeId,
+        kind: rc.kind,
+        summary: rc.summary,
+        lock: rc.lock,
+        status: "pending",
+        ...(rc.baseObject ? { baseObject: rc.baseObject } : {}),
+        ...(rc.object ? { object: rc.object } : {}),
+        ...(rc.baseInstance ? { baseInstance: rc.baseInstance } : {}),
+        ...(rc.instance ? { instance: rc.instance } : {}),
+        previews,
+      });
+    }
+
+    const focusBounds = this.focusBoundsForChanges(rawChanges);
+    const proposal: ProposalRecord = {
+      id: proposalId,
+      runId: this.runId,
+      createdAt: new Date().toISOString(),
+      baseRevision: this.baseRevision,
+      summary,
+      status: proposalStatus(changes),
+      changes,
+      ...(focusBounds ? { focusBounds } : {}),
+      ...(this.revisingProposalId ? { supersedes: this.revisingProposalId } : {}),
+    };
+    this.store.saveProposal(proposal as unknown as Record<string, unknown> & { id: string });
+    if (this.revisingProposalId) {
+      const oldRaw = this.store.getProposal(this.revisingProposalId) as unknown as ProposalRecord | null;
+      if (oldRaw) {
+        if (!Array.isArray(oldRaw.changes)) oldRaw.changes = [];
+        const at = new Date().toISOString();
+        for (const oc of oldRaw.changes) {
+          if (oc.status === "pending") {
+            oc.status = "rejected";
+            oc.decision = { at, note: `superseded by revised proposal ${proposalId}` };
+          }
+        }
+        oldRaw.status = proposalStatus(oldRaw.changes);
+        oldRaw.supersededBy = proposalId;
+        this.store.saveProposal(oldRaw as unknown as Record<string, unknown> & { id: string });
+        // Keep plan steps pointing at the revised proposal so step-by-step review stays in sync.
+        for (const plan of this.store.listPlans()) {
+          let changed = false;
+          for (const step of plan.steps) {
+            if (step.proposalId === this.revisingProposalId) {
+              step.proposalId = proposalId;
+              step.status = "awaiting_review";
+              step.summary = summary;
+              changed = true;
+            }
+          }
+          if (changed) {
+            plan.updatedAt = at;
+            this.store.savePlan(plan);
+          }
+        }
+      }
+    }
+    this.submitted = proposal;
+    return ok(
+      JSON.stringify({
+        ok: true,
+        proposalId,
+        changeCount: changes.length,
+        changes: changes.map((c) => ({ id: c.id, kind: c.kind, summary: c.summary })),
+        note: "Proposal saved as pending for human review. Finish the turn with a short final message; do not edit further.",
+      }),
+    );
+  }
+
+  // --- dispatcher -----------------------------------------------------------
+
+  async execute(name: string, args: Record<string, unknown>): Promise<ToolResult> {
+    switch (name) {
+      case "run_script":
+        return this.runScriptTool(args);
+      case "render_view":
+        return this.renderViewTool(args);
+      case "inspect_object":
+        return this.inspectObjectTool(args);
+      case "edit_scene":
+        return this.editSceneTool(args);
+      case "read_reference":
+        return this.readReferenceTool(args);
+      case "add_reference":
+        return this.addReferenceTool(args);
+      case "annotate_parts":
+        return this.annotatePartsTool(args);
+      case "list_parts":
+        return this.listPartsTool(args);
+      case "inspect_selection":
+        return this.inspectSelectionTool(args);
+      case "read_object_script":
+        return this.readObjectScriptTool(args);
+      case "submit_proposal":
+        return this.submitProposalTool(args);
+      default:
+        return err(`Unknown tool "${name}".`);
+    }
+  }
+}
