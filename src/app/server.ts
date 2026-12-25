@@ -25,12 +25,12 @@ import {
   rejectChange,
   rejectChanges,
 } from "../agent/review.ts";
-import { cameraMetresToWorld, resolveSelection, validateCameraMetres, type SelectionGroup } from "../agent/selection.ts";
+import { pickWithSelectionCamera, resolveSelection, validateSelectionCameraMetres, type SelectionGroup } from "../agent/selection.ts";
 import type { CameraSpec, Vec3 } from "../core/camera.ts";
 import { instanceScale, rotatedDims, type ObjectVersion, type World } from "../core/model.ts";
 import { encodePng } from "../core/png.ts";
 import { buildNavGrid } from "../core/navigate.ts";
-import { pickRegion, renderWorld } from "../core/render.ts";
+import { renderWorld } from "../core/render.ts";
 import { partContainsVoxel, partVolume } from "../core/semantic.ts";
 import { ProjectStore, newId, objectMeta, sniffImageMime, type ReferenceMeta } from "../store/project.ts";
 
@@ -785,7 +785,12 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
 
     if (url.pathname === "/api/pick") {
       const body = await readJsonBody(req);
-      const camera = validateCameraMetres(body.camera);
+      let camera;
+      try {
+        camera = validateSelectionCameraMetres(body.camera);
+      } catch (e) {
+        throw new HttpError(400, e instanceof Error ? e.message : String(e));
+      }
       if (!Array.isArray(body.pixel) || body.pixel.length !== 2) throw new HttpError(400, "pixel must be [x, y]");
       const px = Math.round(Number(body.pixel[0]));
       const py = Math.round(Number(body.pixel[1]));
@@ -799,7 +804,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       }
       const mpu = world.metersPerUnit ?? 1;
       try {
-        const picks = pickRegion(world, cameraMetresToWorld(camera, mpu), [px, py, px, py], { step: 1 });
+        const picks = pickWithSelectionCamera(world, camera, [px, py, px, py], { step: 1 });
         if (picks.length === 0) {
           sendJson(res, 200, { ok: true, hit: null });
           return;

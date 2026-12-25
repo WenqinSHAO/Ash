@@ -193,8 +193,6 @@
   body.walk-mode #viewModes,
   body.walk-mode #presets,
   body.walk-mode #resetView,
-  body.walk-mode #selectModes,
-  body.walk-mode #clearSelections,
   body.walk-mode .clip-control,
   body.walk-mode #reviewPanel { display: none !important; }
   body.walk-mode .chat { box-shadow: inset 0 0 0 2px #2f5b68; }
@@ -412,7 +410,7 @@
         <div class="seg" id="walkPresets"></div>
         <button id="walkModeToggle" type="button" title="Toggle collision vs ghost fly">Collision: on</button>
         <button id="walkResetBtn" type="button" title="Find a free floor spot near the scene centre">Reset position</button>
-        <span class="plan-hint">WASD / arrows move · drag to look · Shift run · Q/E vertical in ghost mode</span>
+        <span class="plan-hint">WASD/arrows move · drag looks · click selects (Object/Part/Pin) · Area drag selects, shift/right-drag looks · Shift run · Q/E ghost vertical</span>
       </div>
       <div id="reviewPanel" class="review-panel" hidden>
         <div class="review-row">
@@ -2265,6 +2263,17 @@
   function cameraForSelection() {
     const meta = vp.meta;
     if (!meta) return null;
+    if (state.cameraMode === "walk" && state.walkPose) {
+      return {
+        projection: "perspective",
+        eyeMetres: walkEyeMetres(),
+        yaw: state.walkPose.yaw,
+        pitch: state.walkPose.pitch,
+        fov: WALK_FOV,
+        width: meta.width,
+        height: meta.height,
+      };
+    }
     return {
       yaw: meta.yaw,
       elevation: meta.elevation,
@@ -2285,7 +2294,38 @@
     return [clamp(px, 0, meta.width - 1), clamp(py, 0, meta.height - 1)];
   }
 
+  function perspectiveBasisJS(yawDeg, pitchDeg) {
+    const y = (yawDeg * Math.PI) / 180;
+    const p = (pitchDeg * Math.PI) / 180;
+    const sy = Math.sin(y), cy = Math.cos(y);
+    const sp = Math.sin(p), cp = Math.cos(p);
+    const forward = [-sy * cp, -cy * cp, sp];
+    const right = [cy, -sy, 0];
+    const up = [
+      forward[1] * right[2] - forward[2] * right[1],
+      forward[2] * right[0] - forward[0] * right[2],
+      forward[0] * right[1] - forward[1] * right[0],
+    ];
+    return { forward, right, up };
+  }
+
   function projectMetres(pt, meta) {
+    if (meta.projection === "perspective") {
+      const eye = meta.eyeMetres;
+      if (!eye) return null;
+      const b = perspectiveBasisJS(meta.yaw, meta.pitch || 0);
+      const dx = pt[0] - eye[0];
+      const dy = pt[1] - eye[1];
+      const dz = pt[2] - eye[2];
+      const depth = dx * b.forward[0] + dy * b.forward[1] + dz * b.forward[2];
+      const near = meta.nearMetres ?? 0.03;
+      if (depth <= near) return null;
+      const tanHalf = Math.tan((((meta.fov || 70) * Math.PI) / 180) / 2);
+      const aspect = meta.width / meta.height;
+      const ndcX = (dx * b.right[0] + dy * b.right[1] + dz * b.right[2]) / (depth * tanHalf * aspect);
+      const ndcY = (dx * b.up[0] + dy * b.up[1] + dz * b.up[2]) / (depth * tanHalf);
+      return [((ndcX + 1) / 2) * meta.width, ((1 - ndcY) / 2) * meta.height];
+    }
     const b = basis(meta.yaw, meta.elevation);
     const dx = pt[0] - meta.center[0];
     const dy = pt[1] - meta.center[1];
@@ -2323,35 +2363,50 @@
     ctx.setLineDash([Math.max(4, 6 * scaleF), Math.max(3, 4 * scaleF)]);
     let labelPos = null;
     const b = g.boundsMetres;
+    const semantic = g.snappedParts && g.snappedParts.length > 0 ? g.snappedParts[0].label || g.snappedParts[0].kind || g.snappedParts[0].partId : null;
+    const baseLabel = semantic || g.label || (g.kind === "part" ? g.kind : selectionKindWord(g.kind));
+    const drawTag = (text, pos) => {
+      if (pos) drawOverlayTag(ctx, text, pos[0], pos[1] - 4, color, scaleF);
+    };
+
     if (g.kind === "pin" && g.pin) {
-      const [sx, sy] = projectMetres(g.pin.worldMetres, meta);
-      const r = Math.max(4, 6 * scaleF);
-      ctx.setLineDash([]);
-      ctx.beginPath();
-      ctx.arc(sx, sy, r, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(sx - r * 1.8, sy);
-      ctx.lineTo(sx + r * 1.8, sy);
-      ctx.moveTo(sx, sy - r * 1.8);
-      ctx.lineTo(sx, sy + r * 1.8);
-      ctx.stroke();
-      labelPos = [sx + r + 4, sy - r];
+      const sp = projectMetres(g.pin.worldMetres, meta);
+      if (sp) {
+        const [sx, sy] = sp;
+        const r = Math.max(4, 6 * scaleF);
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.arc(sx, sy, r, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(sx - r * 1.8, sy);
+        ctx.lineTo(sx + r * 1.8, sy);
+        ctx.moveTo(sx, sy - r * 1.8);
+        ctx.lineTo(sx, sy + r * 1.8);
+        ctx.stroke();
+        labelPos = [sx + r + 4, sy - r];
+      }
     } else if ((g.kind === "area" || g.kind === "part") && b) {
       let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-      for (const x of [b.min[0], b.max[0]]) for (const y of [b.min[1], b.max[1]]) for (const z of [b.min[2], b.max[2]]) {
-        const [sx, sy] = projectMetres([x, y, z], meta);
-        if (sx < minX) minX = sx;
-        if (sx > maxX) maxX = sx;
-        if (sy < minY) minY = sy;
-        if (sy > maxY) maxY = sy;
+      for (const x of [b.min[0], b.max[0]]) {
+        for (const y of [b.min[1], b.max[1]]) {
+          for (const z of [b.min[2], b.max[2]]) {
+            const sp = projectMetres([x, y, z], meta);
+            if (!sp) continue;
+            if (sp[0] < minX) minX = sp[0];
+            if (sp[0] > maxX) maxX = sp[0];
+            if (sp[1] < minY) minY = sp[1];
+            if (sp[1] > maxY) maxY = sp[1];
+          }
+        }
       }
-      ctx.strokeRect(minX, minY, Math.max(1, maxX - minX), Math.max(1, maxY - minY));
-      labelPos = [minX, minY - 4];
+      if (Number.isFinite(minX)) {
+        ctx.strokeRect(minX, minY, Math.max(1, maxX - minX), Math.max(1, maxY - minY));
+        labelPos = [minX, minY - 4];
+      }
     } else if ((g.kind === "instances" || g.kind === "object") && state.data) {
       const wanted = g.kind === "instances" && g.raw && g.raw.kind === "instances" ? new Set(g.raw.instanceIds) : null;
       const objIds = g.kind === "object" && g.raw && g.raw.kind === "object" ? new Set(g.raw.objectIds) : null;
-      let first = null;
       let matched = false;
       if (g.view !== "proposal") {
         for (const inst of state.data.world.instances || []) {
@@ -2367,17 +2422,20 @@
           ].map((pt) => projectMetres(pt, meta));
           const edges = [[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]];
           ctx.beginPath();
+          let first = null;
           for (const [a, c] of edges) {
-            ctx.moveTo(corners[a][0], corners[a][1]);
-            ctx.lineTo(corners[c][0], corners[c][1]);
+            const pa = corners[a];
+            const pc = corners[c];
+            if (!pa || !pc) continue;
+            ctx.moveTo(pa[0], pa[1]);
+            ctx.lineTo(pc[0], pc[1]);
+            if (!first) first = pa;
           }
           ctx.stroke();
-          if (!first) first = corners[0];
+          if (first) drawTag(`#${idx + 1} ${inst.id}`, first);
         }
       }
       if (!matched && b) {
-        // Proposal-preview selections may refer to instances/objects not in the accepted world yet:
-        // draw the resolved preview bounds instead.
         const pts = {};
         for (const xi of [0, 1]) {
           for (const yi of [0, 1]) {
@@ -2392,24 +2450,23 @@
           ["000", "001"], ["100", "101"], ["110", "111"], ["010", "011"],
         ];
         ctx.beginPath();
+        let first = null;
         for (const [a, c] of pairs) {
-          ctx.moveTo(pts[a][0], pts[a][1]);
-          ctx.lineTo(pts[c][0], pts[c][1]);
+          const pa = pts[a];
+          const pc = pts[c];
+          if (!pa || !pc) continue;
+          ctx.moveTo(pa[0], pa[1]);
+          ctx.lineTo(pc[0], pc[1]);
+          if (!first) first = pa;
         }
         ctx.stroke();
-        first = pts["001"];
+        if (first) labelPos = [first[0], first[1] - 4];
       }
-      if (first) labelPos = [first[0], first[1] - 4];
     } else if (b) {
-      const [sx, sy] = projectMetres([(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, b.max[2]], meta);
-      labelPos = [sx, sy];
+      const sp = projectMetres([(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, b.max[2]], meta);
+      if (sp) labelPos = sp;
     }
-    if (labelPos) {
-      const snap = g.snappedParts && g.snappedParts.length > 0 ? g.snappedParts[0] : null;
-      const semantic = snap ? snap.label || snap.kind || snap.partId : null;
-      const labelText = semantic || (g.kind === "part" ? g.label || g.kind : selectionKindWord(g.kind));
-      drawOverlayTag(ctx, `#${idx + 1} ${labelText}`, labelPos[0], labelPos[1], color, scaleF);
-    }
+    if (labelPos) drawTag(`#${idx + 1} ${baseLabel}`, labelPos);
     ctx.restore();
   }
 
@@ -2419,7 +2476,6 @@
     const ctx = overlay.getContext("2d");
     ctx.clearRect(0, 0, overlay.width, overlay.height);
     const meta = vp.meta;
-    if (state.cameraMode === "walk") return;
     if (!meta || (vp.mode !== "accepted" && vp.mode !== "proposal")) return;
     const scaleF = Math.max(0.8, meta.width / 800);
     if (state.marquee) {
@@ -2486,7 +2542,17 @@
     selectionsChanged();
   }
 
-  async function toggleInstanceSelection(id) {
+  let selectionToggleQueue = Promise.resolve();
+  function enqueueSelectionToggle(fn) {
+    selectionToggleQueue = selectionToggleQueue.then(fn, () => fn());
+    return selectionToggleQueue;
+  }
+
+  function toggleInstanceSelection(id) {
+    return enqueueSelectionToggle(async () => toggleInstanceSelectionNow(id));
+  }
+
+  async function toggleInstanceSelectionNow(id) {
     const existingIdx = state.selections.findIndex((g) => g.kind === "instances");
     const existing = existingIdx >= 0 ? state.selections[existingIdx] : null;
     const currentIds = existing && existing.raw && existing.raw.kind === "instances" ? existing.raw.instanceIds.slice() : [];
@@ -2507,7 +2573,11 @@
     }
   }
 
-  async function toggleObjectSelection(id) {
+  function toggleObjectSelection(id) {
+    return enqueueSelectionToggle(async () => toggleObjectSelectionNow(id));
+  }
+
+  async function toggleObjectSelectionNow(id) {
     const existingIdx = state.selections.findIndex((g) => g.kind === "object");
     const existing = existingIdx >= 0 ? state.selections[existingIdx] : null;
     const currentIds = existing && existing.raw && existing.raw.kind === "object" ? existing.raw.objectIds.slice() : [];
@@ -2567,7 +2637,6 @@
   }
 
   async function handleViewportClick(d) {
-    if (state.cameraMode === "walk") return;
     if (vp.mode !== "accepted" && vp.mode !== "proposal") return;
     const camera = cameraForSelection();
     if (!camera || !d.startPx) return;
@@ -2606,8 +2675,34 @@
   canvasEl.addEventListener("contextmenu", (e) => e.preventDefault());
   canvasEl.addEventListener("pointerdown", (e) => {
     if (state.cameraMode === "walk") {
-      if (e.button !== 0 || !state.walkPose) return;
-      state.walkLooking = { x: e.clientX, y: e.clientY, pointerId: e.pointerId };
+      if (!state.walkPose) return;
+      if (e.button !== 0 && e.button !== 2) return;
+      if (state.selectMode === "area" && e.button === 0 && !e.shiftKey) {
+        const pStart = pixelFromEvent(e);
+        if (!pStart) return;
+        vp.dragging = {
+          mode: "area",
+          x: e.clientX,
+          y: e.clientY,
+          pointerId: e.pointerId,
+          startPx: pStart,
+          startClientX: e.clientX,
+          startClientY: e.clientY,
+        };
+        try { canvasEl.setPointerCapture(e.pointerId); } catch (_) {}
+        e.preventDefault();
+        return;
+      }
+      const pStart = pixelFromEvent(e);
+      state.walkLooking = {
+        x: e.clientX,
+        y: e.clientY,
+        startClientX: e.clientX,
+        startClientY: e.clientY,
+        startPx: pStart,
+        pointerId: e.pointerId,
+        moved: false,
+      };
       try { canvasEl.setPointerCapture(e.pointerId); } catch (_) {}
       canvasEl.style.cursor = "grabbing";
       e.preventDefault();
@@ -2651,8 +2746,17 @@
   });
   canvasEl.addEventListener("pointermove", (e) => {
     if (state.cameraMode === "walk") {
+      if (vp.dragging && vp.dragging.mode === "area" && e.pointerId === vp.dragging.pointerId) {
+        const cur = pixelFromEvent(e);
+        if (!cur) return;
+        state.marquee = { x0: vp.dragging.startPx[0], y0: vp.dragging.startPx[1], x1: cur[0], y1: cur[1] };
+        drawOverlay();
+        return;
+      }
       const look = state.walkLooking;
       if (look && e.pointerId === look.pointerId && state.walkPose) {
+        if (Math.abs(e.clientX - look.startClientX) > 3 || Math.abs(e.clientY - look.startClientY) > 3) look.moved = true;
+        if (!look.moved) return;
         const dx = e.clientX - look.x;
         const dy = e.clientY - look.y;
         look.x = e.clientX;
@@ -2703,12 +2807,42 @@
   });
   function endVpDrag(e) {
     if (state.cameraMode === "walk") {
+      if (vp.dragging && vp.dragging.mode === "area" && (!e || e.pointerId === undefined || e.pointerId === vp.dragging.pointerId)) {
+        const d = vp.dragging;
+        vp.dragging = null;
+        try { canvasEl.releasePointerCapture(d.pointerId); } catch (_) {}
+        const r = state.marquee;
+        state.marquee = null;
+        drawOverlay();
+        if (r && Math.abs(r.x1 - r.x0) >= 4 && Math.abs(r.y1 - r.y0) >= 4) {
+          const camera = cameraForSelection();
+          if (camera) {
+            void addSelectionSeed({
+              kind: "area",
+              camera,
+              rect: [Math.min(r.x0, r.x1), Math.min(r.y0, r.y1), Math.max(r.x0, r.x1), Math.max(r.y0, r.y1)],
+            });
+          }
+        }
+        return;
+      }
       const look = state.walkLooking;
       if (look && (!e || e.pointerId === undefined || e.pointerId === look.pointerId)) {
         try { canvasEl.releasePointerCapture(look.pointerId); } catch (_) {}
         state.walkLooking = null;
         canvasEl.style.cursor = "";
-        scheduleWalkSettle(40);
+        if (
+          e &&
+          e.type === "pointerup" &&
+          !look.moved &&
+          look.startPx &&
+          (state.selectMode === "object" || state.selectMode === "part" || state.selectMode === "pin")
+        ) {
+          clearTimeout(state.walkSettleTimer);
+          void handleViewportClick({ startPx: look.startPx });
+        } else {
+          scheduleWalkSettle(40);
+        }
       }
       return;
     }
@@ -3783,8 +3917,11 @@
       state.selections.forEach((g, idx) => {
         const color = SELECTION_COLORS[idx % SELECTION_COLORS.length];
         const viewTag = g.view === "proposal" ? " (After)" : "";
-        const instTag = g.kind === "part" && g.raw && g.raw.kind === "part" && g.raw.instanceId ? ` @ ${g.raw.instanceId}` : "";
-        const label = (g.kind === "part" ? g.label || `${selectionKindWord(g.kind)} ${idx + 1}` : `${selectionKindWord(g.kind)} ${idx + 1}`) + instTag + viewTag;
+        let label = g.label || `${selectionKindWord(g.kind)} ${idx + 1}`;
+        if (g.kind === "part" && g.raw && g.raw.kind === "part" && g.raw.instanceId && !label.includes("@")) {
+          label += ` @ ${g.raw.instanceId}`;
+        }
+        label += viewTag;
         const chip = document.createElement("span");
         chip.className = "chip context sel";
         chip.title = g.summary || label;

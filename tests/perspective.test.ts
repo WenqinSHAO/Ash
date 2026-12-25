@@ -17,7 +17,8 @@ import {
   worldSolidAtMetres,
 } from "../src/core/navigate.ts";
 import { addObject, createWorld, placeInstance } from "../src/core/model.ts";
-import { renderWorld } from "../src/core/render.ts";
+import { pickPerspective, renderWorld } from "../src/core/render.ts";
+import { picksForSelection, resolveSelection, validateSelectionCameraMetres } from "../src/agent/selection.ts";
 import { parseColor } from "../src/core/color.ts";
 import { runScript } from "../src/dsl/sandbox.ts";
 
@@ -228,4 +229,62 @@ test("walk navigation: body collision, low eye heights, wall sliding, step-up an
   const nearWall = findWalkStart(grid, { x: 1.55, y: 0.5 }, adult);
   assert.ok(nearWall);
   assert.ok(!bodyCollides(grid, nearWall!.x, nearWall!.y, nearWall!.footZ, adult));
+});
+
+test("perspective picking and selection cameras: pin/area picks match the rendered view", () => {
+  const world = cubeWorld();
+  const mpu = 0.001;
+  const camera = {
+    eye: [0.5 / mpu, 3 / mpu, 0.5 / mpu] as [number, number, number],
+    yaw: 0,
+    pitch: 0,
+    fov: 70,
+    near: 0.03 / mpu,
+    far: 50 / mpu,
+    width: 100,
+    height: 100,
+  };
+  const centre = pickPerspective(world, camera, [50, 50, 50, 50], { step: 1 });
+  assert.equal(centre.length, 1);
+  assert.equal(centre[0].instanceId, "red#1");
+  assert.equal(centre[0].objectId, "red");
+  const corner = pickPerspective(world, camera, [0, 0, 0, 0], { step: 1 });
+  assert.deepEqual(corner, [], "corner ray misses the cube");
+  const region = pickPerspective(world, camera, [35, 35, 65, 65], { step: 1 });
+  assert.ok(region.length > 1, "area pick returns multiple visible voxels");
+  assert.ok(region.every((p) => p.instanceId === "red#1"));
+
+  // A nearer object occludes the red cube in perspective picking too.
+  const world2 = cubeWorld();
+  placeInstance(world2, { objectId: "blue", at: [0, 1500, 0], id: "blue#1" });
+  const nearest = pickPerspective(world2, camera, [50, 50, 50, 50], { step: 1 });
+  assert.equal(nearest[0].instanceId, "blue#1");
+
+  // Selection seeds can carry perspective cameras and re-pick identically.
+  const cameraM = { projection: "perspective" as const, eyeMetres: [0.5, 3, 0.5] as [number, number, number], yaw: 0, pitch: 0, fov: 70, width: 100, height: 100 };
+  assert.equal((validateSelectionCameraMetres(cameraM) as { projection?: string }).projection, "perspective");
+  const pin = resolveSelection(world, { kind: "pin", camera: cameraM, pixel: [50, 50] }, 1, 1);
+  assert.equal(pin.kind, "pin");
+  assert.equal(pin.pin!.instanceId, "red#1");
+  assert.equal(pin.pin!.localVoxel.length, 3);
+  assert.equal((pin.raw as { camera: { projection?: string } }).camera.projection, "perspective");
+  const pinPicks = picksForSelection(world, pin);
+  assert.equal(pinPicks.length, 1);
+  assert.equal(pinPicks[0].instanceId, "red#1");
+
+  const area = resolveSelection(world, { kind: "area", camera: cameraM, rect: [35, 35, 65, 65] }, 2, 1);
+  assert.equal(area.kind, "area");
+  assert.equal(area.hits![0].instanceId, "red#1");
+  assert.ok(area.hits![0].voxelCount > 1);
+  assert.equal((area.raw as { camera: { projection?: string } }).camera.projection, "perspective");
+  assert.equal(picksForSelection(world, area).length, region.length);
+
+  assert.throws(
+    () => resolveSelection(world, { kind: "pin", camera: { projection: "perspective", eyeMetres: [0, 0, 0], yaw: 0, pitch: 95, fov: 70, width: 10, height: 10 }, pixel: [1, 1] }, 1, 1),
+    /pitch/,
+  );
+  assert.throws(
+    () => resolveSelection(world, { kind: "pin", camera: { projection: "perspective", eyeMetres: [0, 0, 0], yaw: 0, pitch: 0, fov: 5, width: 10, height: 10 }, pixel: [1, 1] }, 1, 1),
+    /fov/,
+  );
 });

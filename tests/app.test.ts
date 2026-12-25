@@ -1113,6 +1113,43 @@ test("M1 app server: perspective render endpoint and walkthrough nav grid", asyn
     const objectPersp = await fetch(app.url + "/api/render?view=object&objectId=bedroom&projection=perspective&eye=0,0,0&w=100&h=80");
     assert.equal(objectPersp.status, 400);
 
+    // perspective picking + selection (walk camera): look down at the floor
+    const walkCamera = { projection: "perspective", eyeMetres: [2, 2, 1.65], yaw: 0, pitch: -60, fov: 70, width: 200, height: 150 };
+    const pickPersp = await fetch(app.url + "/api/pick", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ camera: walkCamera, pixel: [100, 75] }),
+    });
+    assert.equal(pickPersp.status, 200);
+    const pickHit = (await pickPersp.json()).hit;
+    assert.ok(pickHit, "perspective pick should hit the floor/room");
+    assert.ok(["bed", "bedroom"].includes(pickHit.instanceId));
+    const pinPerspRes = await fetch(app.url + "/api/select", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ seed: { kind: "pin", camera: walkCamera, pixel: [100, 75] }, index: 7 }),
+    });
+    assert.equal(pinPerspRes.status, 200);
+    const pinPersp = (await pinPerspRes.json()).selection;
+    assert.equal(pinPersp.pin.instanceId, pickHit.instanceId);
+    assert.equal(pinPersp.raw.camera.projection, "perspective");
+    const areaPerspRes = await fetch(app.url + "/api/select", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ seed: { kind: "area", camera: walkCamera, rect: [80, 60, 120, 90] }, index: 8 }),
+    });
+    assert.equal(areaPerspRes.status, 200);
+    const areaPersp = (await areaPerspRes.json()).selection;
+    assert.equal(areaPersp.kind, "area");
+    assert.equal(areaPersp.raw.camera.projection, "perspective");
+    assert.ok(areaPersp.hits.length > 0);
+    const badPerspPick = await fetch(app.url + "/api/pick", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ camera: { ...walkCamera, pitch: 120 }, pixel: [100, 75] }),
+    });
+    assert.equal(badPerspPick.status, 400);
+
     // navigation occupancy grid
     const navRes = await fetch(app.url + "/api/nav?cell=0.1");
     assert.equal(navRes.status, 200);

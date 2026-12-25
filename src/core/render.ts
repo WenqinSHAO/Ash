@@ -868,3 +868,245 @@ export function pickRegion(
   }
   return picks;
 }
+
+export interface PerspectivePickCamera {
+  eye: Vec3;
+  yaw: number;
+  pitch?: number;
+  fov?: number;
+  near?: number;
+  far?: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * Perspective counterpart of pickRegion: cast pinhole rays from the walkthrough
+ * camera and return the unique visible voxels for sampled pixels (inclusive
+ * pixel coordinates in the width × height image).
+ */
+export function pickPerspective(
+  world: World,
+  camera: PerspectivePickCamera,
+  pixelRect?: [number, number, number, number],
+  options: PickOptions = {},
+): VoxelPick[] {
+  if (world.instances.length === 0) return [];
+  const { width: W, height: H } = camera;
+  if (!Number.isInteger(W) || !Number.isInteger(H) || W < 1 || H < 1 || W > 8192 || H > 8192) {
+    throw new Error("pick camera size must be positive integers within 8192");
+  }
+  const cam = resolvePerspectiveCamera({ eye: camera.eye, yaw: camera.yaw, pitch: camera.pitch, fov: camera.fov, near: camera.near, far: camera.far });
+  const basis = perspectiveBasis(cam.yaw, cam.pitch);
+  const { forward: f, right: r, up: u } = basis;
+  const eye = cam.eye;
+  const tanHalf = Math.tan(((cam.fov * Math.PI) / 180) / 2);
+  const aspect = W / H;
+
+  interface PickItem {
+    object: ObjectVersion;
+    origin: [number, number, number];
+    yaw: Yaw;
+    scale: number;
+    aabb: AABB;
+    instanceId: string;
+    objectId: string;
+    x0: number;
+    x1: number;
+    y0: number;
+    y1: number;
+  }
+  const items: PickItem[] = [];
+  for (const inst of world.instances) {
+    const object = world.objects[inst.objectId];
+    if (!object) throw new Error(`instance "${inst.id}" references unknown object "${inst.objectId}"`);
+    const scale = instanceScale(object, world);
+    const aabb = instanceAABB(object, inst, scale);
+    let minSx = Infinity, maxSx = -Infinity, minSy = Infinity, maxSy = -Infinity;
+    let full = false;
+    for (const cx of [aabb.min[0], aabb.max[0]]) {
+      for (const cy of [aabb.min[1], aabb.max[1]]) {
+        for (const cz of [aabb.min[2], aabb.max[2]]) {
+          const dx = cx - eye[0], dy = cy - eye[1], dz = cz - eye[2];
+          const depth = dx * f[0] + dy * f[1] + dz * f[2];
+          if (depth <= Math.max(cam.near, 1e-6)) {
+            full = true;
+            break;
+          }
+          const sx = (dx * r[0] + dy * r[1] + dz * r[2]) / (depth * tanHalf * aspect);
+          const sy = (dx * u[0] + dy * u[1] + dz * u[2]) / (depth * tanHalf);
+          if (sx < minSx) minSx = sx;
+          if (sx > maxSx) maxSx = sx;
+          if (sy < minSy) minSy = sy;
+          if (sy > maxSy) maxSy = sy;
+        }
+        if (full) break;
+      }
+      if (full) break;
+    }
+    let x0: number, x1: number, y0: number, y1: number;
+    if (full) {
+      x0 = 0; x1 = W - 1; y0 = 0; y1 = H - 1;
+    } else {
+      x0 = Math.floor(((minSx + 1) / 2) * W) - 1;
+      x1 = Math.ceil(((maxSx + 1) / 2) * W) + 1;
+      y0 = Math.floor(((1 - maxSy) / 2) * H) - 1;
+      y1 = Math.ceil(((1 - minSy) / 2) * H) + 1;
+    }
+    if (x1 < 0 || x0 >= W || y1 < 0 || y0 >= H) continue;
+    items.push({
+      object,
+      origin: inst.origin,
+      yaw: inst.yaw,
+      scale,
+      aabb,
+      instanceId: inst.id,
+      objectId: inst.objectId,
+      x0: Math.max(0, x0),
+      x1: Math.min(W - 1, x1),
+      y0: Math.max(0, y0),
+      y1: Math.min(H - 1, y1),
+    });
+  }
+
+  let rect = pixelRect ?? [0, 0, W - 1, H - 1];
+  const x0 = Math.max(0, Math.round(Math.min(rect[0], rect[2])));
+  const y0 = Math.max(0, Math.round(Math.min(rect[1], rect[3])));
+  const x1 = Math.min(W - 1, Math.round(Math.max(rect[0], rect[2])));
+  const y1 = Math.min(H - 1, Math.round(Math.max(rect[1], rect[3])));
+  if (x0 > x1 || y0 > y1) return [];
+
+  const sampleCount = (x1 - x0 + 1) * (y1 - y0 + 1);
+  const maxSamples = Math.max(1, options.maxSamples ?? 25000);
+  let step = options.step ?? 1;
+  if (!Number.isInteger(step) || step < 1) throw new Error("pick step must be a positive integer");
+  if (options.step === undefined && sampleCount > maxSamples) {
+    step = Math.max(1, Math.ceil(Math.sqrt(sampleCount / maxSamples)));
+  }
+  let clip: [number, number] | undefined;
+  if (options.zRange !== undefined) {
+    const [z0, z1] = options.zRange;
+    if (!Number.isFinite(z0) || !Number.isFinite(z1) || z0 >= z1) throw new Error("pick zRange must be [z0, z1] with z0 < z1");
+    clip = [z0, z1];
+  }
+
+  const n = items.length;
+  const hitIndex = new Int32Array(n);
+  const hitEnter = new Float64Array(n);
+  const hitExit = new Float64Array(n);
+  const seen = new Set<string>();
+  const picks: VoxelPick[] = [];
+  const near = cam.near;
+  const far = cam.far;
+  const ex = eye[0], ey = eye[1], ez = eye[2];
+
+  for (let py = y0; py <= y1; py += step) {
+    const ndcY = 1 - (2 * (py + 0.5)) / H;
+    for (let px = x0; px <= x1; px += step) {
+      const ndcX = (2 * (px + 0.5)) / W - 1;
+      const dir = perspectiveRayDirection(basis, cam.fov, aspect, ndcX, ndcY);
+      const ddx = dir[0], ddy = dir[1], ddz = dir[2];
+      const invX = ddx !== 0 ? 1 / ddx : 0;
+      const invY = ddy !== 0 ? 1 / ddy : 0;
+      const invZ = ddz !== 0 ? 1 / ddz : 0;
+
+      let count = 0;
+      for (let i = 0; i < n; i++) {
+        const item = items[i];
+        if (px < item.x0 || px > item.x1 || py < item.y0 || py > item.y1) continue;
+        const a = item.aabb;
+        let tmin = -Infinity;
+        let tmax = Infinity;
+        if (ddx === 0) {
+          if (ex < a.min[0] || ex > a.max[0]) continue;
+        } else {
+          let t1 = (a.min[0] - ex) * invX;
+          let t2 = (a.max[0] - ex) * invX;
+          if (t1 > t2) [t1, t2] = [t2, t1];
+          if (t1 > tmin) tmin = t1;
+          if (t2 < tmax) tmax = t2;
+          if (tmin > tmax) continue;
+        }
+        if (ddy === 0) {
+          if (ey < a.min[1] || ey > a.max[1]) continue;
+        } else {
+          let t1 = (a.min[1] - ey) * invY;
+          let t2 = (a.max[1] - ey) * invY;
+          if (t1 > t2) [t1, t2] = [t2, t1];
+          if (t1 > tmin) tmin = t1;
+          if (t2 < tmax) tmax = t2;
+          if (tmin > tmax) continue;
+        }
+        if (ddz === 0) {
+          if (ez < a.min[2] || ez > a.max[2]) continue;
+        } else {
+          let t1 = (a.min[2] - ez) * invZ;
+          let t2 = (a.max[2] - ez) * invZ;
+          if (t1 > t2) [t1, t2] = [t2, t1];
+          if (t1 > tmin) tmin = t1;
+          if (t2 < tmax) tmax = t2;
+          if (tmin > tmax) continue;
+        }
+        if (tmax < near || tmin > far) continue;
+        const te = Math.max(tmin, 0, near);
+        const tx = Math.min(tmax, far);
+        if (te >= tx) continue;
+        let k = count;
+        while (k > 0 && hitEnter[k - 1] > te) {
+          hitIndex[k] = hitIndex[k - 1];
+          hitEnter[k] = hitEnter[k - 1];
+          hitExit[k] = hitExit[k - 1];
+          k--;
+        }
+        hitIndex[k] = i;
+        hitEnter[k] = te;
+        hitExit[k] = tx;
+        count++;
+      }
+      if (count === 0) continue;
+
+      let bestT = far;
+      let foundColor = 0;
+      let foundCell: [number, number, number] | null = null;
+      let foundItem: PickItem | null = null;
+      for (let k = 0; k < count; k++) {
+        const te = hitEnter[k];
+        if (te >= bestT) break;
+        const item = items[hitIndex[k]];
+        const obj = item.object;
+        const s = item.scale;
+        const rx = (ex - item.origin[0]) / s;
+        const ry = (ey - item.origin[1]) / s;
+        const rz = (ez - item.origin[2]) / s;
+        const [lx, ly] = worldToLocalPoint(rx, ry, obj.w, obj.d, item.yaw);
+        const [ldx0, ldy0] = worldToLocalVector(ddx, ddy, item.yaw);
+        const found = firstOpaque(obj, lx, ly, rz, ldx0 / s, ldy0 / s, ddz / s, te, hitExit[k], item.origin[2], s, clip, bestT);
+        if (found !== null && found.t < bestT) {
+          bestT = found.t;
+          foundColor = found.color;
+          foundCell = [found.cx, found.cy, found.cz];
+          foundItem = item;
+        }
+      }
+      if (foundItem && foundCell) {
+        const key = `${foundItem.instanceId}:${foundCell[0]},${foundCell[1]},${foundCell[2]}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          const s = foundItem.scale;
+          picks.push({
+            instanceId: foundItem.instanceId,
+            objectId: foundItem.objectId,
+            local: foundCell,
+            world: [
+              foundItem.origin[0] + s * (foundCell[0] + 0.5),
+              foundItem.origin[1] + s * (foundCell[1] + 0.5),
+              foundItem.origin[2] + s * (foundCell[2] + 0.5),
+            ],
+            color: foundColor,
+          });
+        }
+      }
+    }
+  }
+  return picks;
+}

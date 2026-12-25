@@ -113,10 +113,13 @@ test("resolveSelection: pin, area, instances, object and validation", () => {
 
   // instances + object
   const inst = resolveSelection(world, { kind: "instances", instanceIds: ["prop", "room"] }, 4, 7);
-  assert.equal(inst.label, "instances 4");
+  assert.equal(inst.label, "prop +1");
   assert.equal(inst.summary, "Instances: prop, room");
-  assert.ok(Math.abs(inst.boundsMetres!.max[2] - 0.12) < 1e-9);
+  const singleInst = resolveSelection(world, { kind: "instances", instanceIds: ["prop"] }, 6, 7);
+  assert.equal(singleInst.label, "prop", "single instance selection is labelled with the instance name");
   const obj = resolveSelection(world, { kind: "object", objectIds: ["room"] }, 5, 7);
+  assert.equal(obj.label, "room");
+  assert.ok(Math.abs(inst.boundsMetres!.max[2] - 0.12) < 1e-9);
   assert.equal(obj.summary, "Objects: room");
   assert.equal(obj.boundsMetres, undefined);
 

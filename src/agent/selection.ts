@@ -4,7 +4,7 @@
 // exact geometry the user pointed at.
 
 import { instanceAABB, instanceScale, type AABB, type Instance, type ObjectVersion, type World } from "../core/model.ts";
-import { pickRegion, type PickCamera, type VoxelPick } from "../core/render.ts";
+import { pickPerspective, pickRegion, type PickCamera, type PerspectivePickCamera, type VoxelPick } from "../core/render.ts";
 import {
   boxesWorldBoundsMetres,
   describePartRef,
@@ -25,6 +25,7 @@ export const SELECTION_COLORS = [
 ];
 
 export interface PickCameraMetres {
+  projection?: "orthographic";
   yaw: number;
   elevation: number;
   centerMetres: [number, number, number];
@@ -34,14 +35,26 @@ export interface PickCameraMetres {
   height: number;
 }
 
+export interface PerspectivePickCameraMetres {
+  projection: "perspective";
+  eyeMetres: [number, number, number];
+  yaw: number;
+  pitch: number;
+  fov: number;
+  width: number;
+  height: number;
+}
+
+export type SelectionCameraMetres = PickCameraMetres | PerspectivePickCameraMetres;
+
 export type SelectionSeed =
   | { kind: "instances"; instanceIds: string[]; label?: string }
   | { kind: "object"; objectIds: string[]; label?: string }
   | { kind: "part"; objectId: string; partId: string; instanceId?: string; label?: string }
-  | { kind: "pin"; camera: PickCameraMetres; pixel: [number, number]; label?: string }
+  | { kind: "pin"; camera: SelectionCameraMetres; pixel: [number, number]; label?: string }
   | {
       kind: "area";
-      camera: PickCameraMetres;
+      camera: SelectionCameraMetres;
       rect: [number, number, number, number];
       zRange?: [number, number];
       label?: string;
@@ -119,6 +132,50 @@ export function validateCameraMetres(v: unknown): PickCameraMetres {
     throw new Error("camera.width/height must be positive integers within 8192");
   }
   return { yaw, elevation, centerMetres, scalePxPerM, width, height };
+}
+
+export function validateSelectionCameraMetres(v: unknown): SelectionCameraMetres {
+  if (!isRecord(v)) throw new Error("camera must be an object with the rendered view parameters");
+  if (v.projection === "perspective") {
+    const eyeMetres = triple(v.eyeMetres, "camera.eyeMetres");
+    const yaw = num(v.yaw, "camera.yaw");
+    const pitch = num(v.pitch, "camera.pitch");
+    if (pitch < -90 || pitch > 90) throw new Error("camera.pitch must be between -90 and 90");
+    const fov = num(v.fov, "camera.fov");
+    if (fov < 10 || fov > 150) throw new Error("camera.fov must be between 10 and 150");
+    const width = num(v.width, "camera.width");
+    const height = num(v.height, "camera.height");
+    if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 || width > 8192 || height > 8192) {
+      throw new Error("camera.width/height must be positive integers within 8192");
+    }
+    return { projection: "perspective", eyeMetres, yaw, pitch, fov, width, height };
+  }
+  return validateCameraMetres(v);
+}
+
+/** Cast the selection camera's rays (ortho or perspective) over a pixel rect. */
+export function pickWithSelectionCamera(
+  world: World,
+  cameraRaw: unknown,
+  pixelRect?: [number, number, number, number],
+  options: Parameters<typeof pickRegion>[3] = {},
+): VoxelPick[] {
+  const camera = validateSelectionCameraMetres(cameraRaw);
+  const mpu = world.metersPerUnit ?? 1;
+  if (camera.projection === "perspective") {
+    const pcam: PerspectivePickCamera = {
+      eye: [camera.eyeMetres[0] / mpu, camera.eyeMetres[1] / mpu, camera.eyeMetres[2] / mpu],
+      yaw: camera.yaw,
+      pitch: camera.pitch,
+      fov: camera.fov,
+      near: 0.03 / mpu,
+      far: 300 / mpu,
+      width: camera.width,
+      height: camera.height,
+    };
+    return pickPerspective(world, pcam, pixelRect, options);
+  }
+  return pickRegion(world, cameraMetresToWorld(camera, mpu), pixelRect, options);
 }
 
 export function cameraMetresToWorld(camera: PickCameraMetres, mpu: number): PickCamera {
@@ -257,10 +314,11 @@ export function resolveSelection(world: World, seedInput: unknown, index: number
     }
     const boundsMetres = unionAABBs(boxes);
     const raw: SelectionSeed = { kind: "instances", instanceIds, ...(labelInput ? { label: labelInput } : {}) };
+    const defaultLabel = instanceIds.length === 1 ? instanceIds[0] : `${instanceIds[0]} +${instanceIds.length - 1}`;
     return {
       ...base,
       kind: "instances",
-      label: labelInput ?? `instances ${index}`,
+      label: labelInput ?? defaultLabel.slice(0, 80),
       raw,
       summary: `Instances: ${instanceIds.join(", ")}`,
       ...(boundsMetres ? { boundsMetres } : {}),
@@ -273,10 +331,11 @@ export function resolveSelection(world: World, seedInput: unknown, index: number
       if (!world.objects[id]) throw new Error(`selected object "${id}" does not exist in the accepted world`);
     }
     const raw: SelectionSeed = { kind: "object", objectIds, ...(labelInput ? { label: labelInput } : {}) };
+    const defaultLabel = objectIds.length === 1 ? objectIds[0] : `${objectIds[0]} +${objectIds.length - 1}`;
     return {
       ...base,
       kind: "object",
-      label: labelInput ?? `object ${index}`,
+      label: labelInput ?? defaultLabel.slice(0, 80),
       raw,
       summary: `Objects: ${objectIds.join(", ")}`,
     };
@@ -317,7 +376,7 @@ export function resolveSelection(world: World, seedInput: unknown, index: number
     return {
       ...base,
       kind: "part",
-      label: labelInput ?? (part.label || `${part.kind} ${index}`),
+      label: labelInput ?? (part.label || `${part.id}${instanceId ? ` @ ${instanceId}` : ""}`),
       raw,
       summary: `Part · ${part.kind}${part.label ? ` "${part.label}"` : ""} (${part.id}) on ${where} · ${spanText(boundsMetres)} (${boundsText(boundsMetres)})`,
       boundsMetres,
@@ -326,7 +385,7 @@ export function resolveSelection(world: World, seedInput: unknown, index: number
   }
 
   if (kind === "pin") {
-    const camera = validateCameraMetres(seedInput.camera);
+    const camera = validateSelectionCameraMetres(seedInput.camera);
     if (!Array.isArray(seedInput.pixel) || seedInput.pixel.length !== 2) throw new Error("pin.pixel must be [x, y] in image pixels");
     const px = Math.round(num(seedInput.pixel[0], "pin.pixel[0]"));
     const py = Math.round(num(seedInput.pixel[1], "pin.pixel[1]"));
@@ -334,7 +393,7 @@ export function resolveSelection(world: World, seedInput: unknown, index: number
       throw new Error("pin pixel is outside the rendered image");
     }
     const mpu = world.metersPerUnit ?? 1;
-    const picks = pickRegion(world, cameraMetresToWorld(camera, mpu), [px, py, px, py], { step: 1 });
+    const picks = pickWithSelectionCamera(world, camera, [px, py, px, py], { step: 1 });
     if (picks.length === 0) throw new Error("No opaque voxel under that point — click on visible geometry.");
     const pick = picks[0];
     const boundsMetres = picksBoundsMetres(picks, world);
@@ -369,7 +428,7 @@ export function resolveSelection(world: World, seedInput: unknown, index: number
   }
 
   if (kind === "area") {
-    const camera = validateCameraMetres(seedInput.camera);
+    const camera = validateSelectionCameraMetres(seedInput.camera);
     if (!Array.isArray(seedInput.rect) || seedInput.rect.length !== 4) {
       throw new Error("area.rect must be [x0, y0, x1, y1] in image pixels");
     }
@@ -393,7 +452,7 @@ export function resolveSelection(world: World, seedInput: unknown, index: number
       zRange = [z0, z1];
     }
     const mpu = world.metersPerUnit ?? 1;
-    const picks = pickRegion(world, cameraMetresToWorld(camera, mpu), [x0, y0, x1, y1], {
+    const picks = pickWithSelectionCamera(world, camera, [x0, y0, x1, y1], {
       ...(zRange ? { zRange: [zRange[0] / mpu, zRange[1] / mpu] as [number, number] } : {}),
       maxSamples: 25000,
     });
@@ -429,12 +488,11 @@ export function picksForSelection(world: World, group: SelectionGroup): VoxelPic
   const raw = group.raw;
   if (raw.kind !== "pin" && raw.kind !== "area") return [];
   const mpu = world.metersPerUnit ?? 1;
-  const camera = cameraMetresToWorld(raw.camera, mpu);
   if (raw.kind === "pin") {
-    return pickRegion(world, camera, [raw.pixel[0], raw.pixel[1], raw.pixel[0], raw.pixel[1]], { step: 1 });
+    return pickWithSelectionCamera(world, raw.camera, [raw.pixel[0], raw.pixel[1], raw.pixel[0], raw.pixel[1]], { step: 1 });
   }
   const zRange = raw.zRange ? ([raw.zRange[0] / mpu, raw.zRange[1] / mpu] as [number, number]) : undefined;
-  return pickRegion(world, camera, raw.rect, { ...(zRange ? { zRange } : {}), maxSamples: 25000 });
+  return pickWithSelectionCamera(world, raw.camera, raw.rect, { ...(zRange ? { zRange } : {}), maxSamples: 25000 });
 }
 
 export function findSelection(groups: SelectionGroup[], key: string): SelectionGroup | undefined {

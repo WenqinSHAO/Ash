@@ -813,13 +813,19 @@ export class TurnSession {
     const lines: string[] = [];
     lines.push(`Selection ${group.id} · "${group.label}" · ${group.kind} · accepted revision ${group.revision}`);
     lines.push(describeSelectionForContext(group));
+    const rawCam = group.raw.kind === "area" || group.raw.kind === "pin" ? group.raw.camera : null;
+    const camDesc = rawCam
+      ? rawCam.projection === "perspective"
+        ? `perspective eye (${rawCam.eyeMetres.join(", ")}) m yaw ${rawCam.yaw}° pitch ${rawCam.pitch}° fov ${rawCam.fov}°`
+        : `camera yaw ${rawCam.yaw}° elevation ${rawCam.elevation}°`
+      : "";
     if (group.raw.kind === "area") {
       const r = group.raw.rect;
       lines.push(
-        `raw: area rect [${r.join(", ")}] px in ${group.raw.camera.width}×${group.raw.camera.height} image, camera yaw ${group.raw.camera.yaw}° elevation ${group.raw.camera.elevation}°${group.raw.zRange ? `, zRange ${group.raw.zRange.join("..")} m` : ""}`,
+        `raw: area rect [${r.join(", ")}] px in ${group.raw.camera.width}×${group.raw.camera.height} image, ${camDesc}${group.raw.zRange ? `, zRange ${group.raw.zRange.join("..")} m` : ""}`,
       );
     } else if (group.raw.kind === "pin") {
-      lines.push(`raw: pin pixel [${group.raw.pixel.join(", ")}] px in ${group.raw.camera.width}×${group.raw.camera.height} image`);
+      lines.push(`raw: pin pixel [${group.raw.pixel.join(", ")}] px in ${group.raw.camera.width}×${group.raw.camera.height} image, ${camDesc}`);
     }
     if (picks.length > 0) {
       const hits = hitsFromPicks(picks);

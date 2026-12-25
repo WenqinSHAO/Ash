@@ -435,6 +435,7 @@ and run record so history and replay keep the exact referents.
   world), per-change Accept/Reject, Accept all / Reject all, and a “Comment in
   chat…” shortcut. The single chat composer sends the comment (routed via a
   target chip), starting a revision turn (§4).
+- **Selection labels and walk picking**: default labels use the actual instance/object names (single instance `bed`; multiple `bed +1` with `Instances: bed, bedroom` in the summary; objects likewise) instead of generic `instances N`; overlay tags are drawn per matched instance name. Consecutive instance/object toggles are queued so rapid multi-selection cannot race. In Walk mode pin/area selections use a perspective selection camera (`projection: "perspective"`, eye/yaw/pitch/fov/width/height); `/api/pick` and `/api/select` cast perspective rays (`pickPerspective`) and overlays project selection bounds through the same perspective camera.
 - **Instance-scoped semantic parts**: a part selection seed may carry
   `instanceId` (`{ kind: "part", objectId, partId, instanceId? }`); with it the
   selection resolves to the part boxes on that one placement (bounds, overlay,

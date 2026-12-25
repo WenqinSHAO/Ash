@@ -40,7 +40,7 @@ Open the printed address (default **http://127.0.0.1:4400**). Then:
 
 ### Walking inside a scene (perspective view)
 
-Use the **Orbit / Walk** toggle in the viewport toolbar. Orbit stays the default for object inspection, placement and Before/After review; **Walk** enters a perspective walkthrough of the accepted scene:
+Use the **Orbit / Walk** toggle in the viewport toolbar. Orbit stays the default for object inspection, placement and Before/After review; **Walk** enters a perspective walkthrough of the accepted scene. Selection tools stay available in Walk: Object/Part/Pin click selects (drag looks), Area drag selects a rectangle (shift/right-drag looks), and overlays project through the perspective camera:
 
 - **WASD / arrow keys** move, **Shift** runs, **mouse drag** looks around (yaw/pitch).
 - Eye-height presets: **Adult 1.65 m**, **Child 1.1 m**, **Cat 0.28 m**, **Lie down 0.22 m** (switches are refused where there isn't enough headroom). The body collision volume follows the preset, so the cat/lie-down views can go under tables that block the adult.
@@ -58,7 +58,7 @@ Project data lives in the `--project` folder (created if missing): `project.json
 - **Thin DeepSeek harness** — streaming Chat Completions, images both ways (uploaded refs in, renders out), one turn at a time, 20-minute turn / 5-minute idle limits, budgets (16 scripts, 12 renders, 6 references, 48 tool calls, 48 model steps), full run records. **Adaptive plan mode / subtasks**: plan mode is not always on — small edits, questions and reference lookups go straight to direct tool use; for genuinely large or multi-part requests the lead calls `plan_tasks` to propose a plan (goal + 2–6 ordered subtasks, instructions up to 6000 chars, reference ids named in an instruction auto-attached when that step runs) and stops so the **user validates the plan** in the plan panel: approve (starts step 1), reject, or request changes (revised plan supersedes the old one). Each approved step runs as its own focused turn from the current accepted world and produces its own proposal; the user accepts/rejects each step's proposal before the next step can run (retry/skip/cancel available). Completed/rejected/cancelled plans leave the plan panel (summarized in History); step messages stay in chat with plan-step badges. No manual chunking by the user, and nothing is accepted all at once. `--mock` swaps in a scripted client for keyless demos/tests.
 - **Review engine** — draft overlay per turn, typed diff vs the frozen base, target locks, retryable out-of-order accepts, per-change/batch accept/reject, conflicts, one revision per accepted change/batch, undo/redo, previews generated automatically.
 - **Object library & sandboxed editing**: clicking a model in Objects opens a sidebar **Inspector card** (thumbnail preview, stats, placements list with jump-to-placement, semantic part tree) without disturbing the viewport/chat; **Place in scene** adds a `Model · id` chip to the Scene composer, switches to Scene/Instances with tab highlighting synced, selects the model's existing placements as an instance selection group (reusing normal instance selection — highlighted/overlaid in the viewport and selected in the sidebar) and frames the camera on them, and lets you mark pins/areas and say where/how (the agent resolves placement and batch instructions like “all chairs like this”) and **Edit object** enters the full isolated Object-edit view (per-model `Object · id` chat tab, sandboxed candidate; `propose_object_edit` returns a summary and an agent-proposed name/id). Candidate review uses the viewport Before/After on the isolated model with save choices: update the model & all its placements (new object version), save as a new object using the agent’s proposed name/id (original and placements untouched), or discard.
-- **Tests (54)** — core renderer/DSL, voxel picking, selection resolution (pin/area/instances/object), viewer, M1 mock demo flow, locks/conflicts/review, selection tools and context, web/reference tools, app server + UI-relevant routes, fake DeepSeek SSE endpoint + full harness turn, headless-Chrome UI flows (manual check scripts).
+- **Tests (55)** — core renderer/DSL, voxel picking, selection resolution (pin/area/instances/object), viewer, M1 mock demo flow, locks/conflicts/review, selection tools and context, web/reference tools, app server + UI-relevant routes, fake DeepSeek SSE endpoint + full harness turn, headless-Chrome UI flows (manual check scripts).
 
 M1 does **not** include: perspective walkthrough/navigation or collision, LOD tiers, progressive refinement operations/parent-child attachments, Codex backend, multi-project library, in-place revision of pending proposals, manual pixel painting, palette lint, export sheets, or a hardened sandbox (`node:vm` is still not a security boundary for untrusted scripts).
 
@@ -66,7 +66,7 @@ M1 does **not** include: perspective walkthrough/navigation or collision, LOD ti
 
 ```bash
 npm install          # only for typescript + @types/node (typechecking)
-npm test             # 54 unit/integration tests
+npm test             # 55 unit/integration tests
 npm run typecheck
 npm run m0           # build & render the six samples, contact sheet, and scene
 ```
