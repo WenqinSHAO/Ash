@@ -327,8 +327,26 @@ operations are planned and reserved here.
 - Implemented in core: object `density`, world `metersPerUnit`, derived
   per-instance scale, mixed-density raycast rendering, `DENSITY` in scripts,
   world-space clip.
-- Not yet implemented: perspective camera, movement/collision, LOD resolver,
-  refinement operations, parent/child attachments.
+- Implemented perspective/walkthrough slice: `PerspectiveCameraSpec`
+  (eye/yaw/pitch/fov/near/far + basis/ray helpers), `RenderOptions.perspective`
+  pinhole rendering through the same per-instance DDA (nearest hit, near/far
+  clipping, mixed densities, clip), metre-grid navigation data
+  (`buildNavGrid`, packed occupancy bitset), walk helpers (ground-prioritised
+  `findWalkStart`, `navFloorHeight`, `bodyCollides`, `moveWalk` with floor
+  following, step height, wall collision and axis sliding), and eye-height
+  presets (`WALK_PRESETS`: Adult 1.65 m, Child 1.1 m, Cat 0.28 m, Lie down
+  0.22 m). App endpoints: `GET /api/render?projection=perspective&eye=…`
+  (metres) and cached `GET /api/nav`; perspective frames use screen-space AABB culling + inverse-direction
+  slabs; app **Orbit / Walk** toggle (200×150 fast / 480×360 settle frames)
+  with WASD / arrows, Shift run, mouse-drag look, eye-height presets (headroom checked),
+  Collision / Ghost toggle (Q/E vertical in ghost), reset position, and a
+  ground-level start search. Walk mode explores the accepted scene only;
+  orthographic stays default/canonical for objects and review. Cutaway models
+  (missing walls/ceilings) remain open in perspective.
+- Not yet implemented in navigation: saved viewpoints/bookmarks, agent
+  `render_view` perspective interior views, perspective selection/picking,
+  custom eye-height slider; also LOD resolver, refinement operations,
+  parent/child attachments.
 
 ## 8. Selection, semantic parts and gravity
 

@@ -29,6 +29,7 @@ import { cameraMetresToWorld, resolveSelection, validateCameraMetres, type Selec
 import type { CameraSpec, Vec3 } from "../core/camera.ts";
 import { instanceScale, rotatedDims, type ObjectVersion, type World } from "../core/model.ts";
 import { encodePng } from "../core/png.ts";
+import { buildNavGrid } from "../core/navigate.ts";
 import { pickRegion, renderWorld } from "../core/render.ts";
 import { partContainsVoxel, partVolume } from "../core/semantic.ts";
 import { ProjectStore, newId, objectMeta, sniffImageMime, type ReferenceMeta } from "../store/project.ts";
@@ -178,6 +179,11 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
   const makeClient = options.makeClient ?? ((): AgentClient => (mock ? new MockDeepSeekClient() : new DeepSeekClient()));
 
   let activeRun: { id: string; startedAt: string; request: string; activity: ActivityEntry[]; planId?: string; subtaskId?: string; objectEditId?: string } | null = null;
+  let navCache: {
+    revision: number;
+    cellMetres: number;
+    grid: { min: [number, number, number]; dims: [number, number, number]; bits: Uint8Array };
+  } | null = null;
 
   function buildState(): Record<string, unknown> {
     const info = store.info();
@@ -321,6 +327,62 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       throw new HttpError(400, "No placed geometry yet — ask the agent to build and place something first.");
     }
     const mpu = world.metersPerUnit ?? 1;
+    const projection = url.searchParams.get("projection") ?? "orthographic";
+    if (projection !== "orthographic" && projection !== "perspective") {
+      throw new HttpError(400, "projection must be orthographic or perspective");
+    }
+    if (projection === "perspective") {
+      if (view === "object") throw new HttpError(400, "perspective rendering is available for world views only");
+      const eyeM = tripleParam(url, "eye");
+      if (!eyeM) throw new HttpError(400, "perspective render needs eye=x,y,z in metres");
+      const yaw = floatParam(url, "yaw") ?? 0;
+      const pitch = floatParam(url, "pitch") ?? 0;
+      const fov = floatParam(url, "fov") ?? 70;
+      const nearM = floatParam(url, "near") ?? 0.03;
+      const farM = floatParam(url, "far") ?? 1000;
+      if (!(nearM > 0) || !(farM > nearM)) throw new HttpError(400, "near must be > 0 and far must be > near");
+      const clipM = clipParam(url, "clip");
+      const clip = clipM ? ([clipM[0] / mpu, clipM[1] / mpu] as [number, number]) : undefined;
+      const t0 = performance.now();
+      let img;
+      try {
+        img = renderWorld(world, {
+          perspective: {
+            eye: [eyeM[0] / mpu, eyeM[1] / mpu, eyeM[2] / mpu],
+            yaw,
+            pitch,
+            fov,
+            near: nearM / mpu,
+            far: farM / mpu,
+          },
+          size: [w, h],
+          ...(clip ? { clip } : {}),
+        });
+      } catch (e) {
+        throw new HttpError(400, e instanceof Error ? e.message : String(e));
+      }
+      const ms = performance.now() - t0;
+      const png = encodePng(img);
+      const pmeta = img.meta.perspective!;
+      return {
+        png,
+        meta: {
+          view,
+          proposalId,
+          projection: "perspective",
+          eyeMetres: eyeM,
+          yaw: pmeta.yaw,
+          pitch: pmeta.pitch,
+          fov: pmeta.fov,
+          nearMetres: nearM,
+          farMetres: farM,
+          width: img.width,
+          height: img.height,
+          opaquePixels: img.meta.opaquePixels,
+          ms: Math.round(ms),
+        },
+      };
+    }
     const camera: CameraSpec = {};
     const yaw = floatParam(url, "yaw");
     const elevation = floatParam(url, "elevation");
@@ -620,6 +682,33 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
           "X-Ash-Meta": JSON.stringify(meta),
         });
         res.end(png);
+        return;
+      }
+      if (url.pathname === "/api/nav") {
+        const rev = store.info().currentRevision;
+        const cellRaw = floatParam(url, "cell");
+        const cellMetres = cellRaw ?? 0.05;
+        if (!(cellMetres >= 0.02 && cellMetres <= 0.25)) throw new HttpError(400, "cell must be between 0.02 and 0.25 m");
+        if (!navCache || navCache.revision !== rev || navCache.cellMetres !== cellMetres) {
+          try {
+            const grid = buildNavGrid(store.loadCurrentWorld(), { cellMetres });
+            navCache = {
+              revision: rev,
+              cellMetres,
+              grid: { min: grid.min, dims: grid.dims, bits: grid.bits },
+            };
+          } catch (e) {
+            throw new HttpError(400, e instanceof Error ? e.message : String(e));
+          }
+        }
+        sendJson(res, 200, {
+          ok: true,
+          revision: rev,
+          cellMetres: navCache.cellMetres,
+          min: navCache.grid.min,
+          dims: navCache.grid.dims,
+          occupancyBase64: Buffer.from(navCache.grid.bits).toString("base64"),
+        });
         return;
       }
       const staticPrefixes = ["previews/", "renders/", "references/"];

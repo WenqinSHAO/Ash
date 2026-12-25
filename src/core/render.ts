@@ -1,10 +1,19 @@
-// Orthographic voxel raycast renderer. Pure and deterministic.
+// Voxel raycast renderer (orthographic + perspective). Pure and deterministic.
 //
 // Each opaque pixel of layer z is the unit cube [x,x+1] × [y,y+1] × [z,z+1].
 // One ray per output pixel; the nearest opaque voxel wins. No lighting,
 // shading, blending or anti-aliasing.
 
-import { cameraBasis, resolveCamera, type CameraInput, type Vec3 } from "./camera.ts";
+import {
+  cameraBasis,
+  perspectiveBasis,
+  perspectiveRayDirection,
+  resolveCamera,
+  resolvePerspectiveCamera,
+  type CameraInput,
+  type PerspectiveCameraSpec,
+  type Vec3,
+} from "./camera.ts";
 import { makeImage, type Image } from "./png.ts";
 import {
   instanceAABB,
@@ -21,6 +30,11 @@ import {
 
 export interface RenderOptions {
   camera?: CameraInput;
+  /**
+   * Perspective/walkthrough camera. When set, overrides the orthographic
+   * camera and renders with pinhole rays from `eye` through pixel centres.
+   */
+  perspective?: PerspectiveCameraSpec;
   /** Output image size in pixels; default [384, 288]; max 1024×1024. */
   size?: [number, number];
   /**
@@ -41,6 +55,7 @@ export interface RenderOptions {
 }
 
 export interface RenderMeta {
+  projection?: "orthographic" | "perspective";
   yaw: number;
   elevation: number;
   scale: number;
@@ -48,6 +63,14 @@ export interface RenderMeta {
   bounds: AABB;
   size: [number, number];
   opaquePixels: number;
+  perspective?: {
+    eye: Vec3;
+    yaw: number;
+    pitch: number;
+    fov: number;
+    near: number;
+    far: number;
+  };
 }
 
 export interface RenderResult extends Image {
@@ -240,16 +263,251 @@ function firstOpaque(
   return null;
 }
 
+function renderPerspectiveItems(items: RenderItem[], bounds: AABB, options: RenderOptions): RenderResult {
+  const [W, H] = validateSize(options.size);
+  const clip = validateClip(options.clip);
+  const cam = resolvePerspectiveCamera(options.perspective!);
+  const basis = perspectiveBasis(cam.yaw, cam.pitch);
+  const { forward: f, right: r, up: u } = basis;
+  const eye = cam.eye;
+  const ex = eye[0], ey = eye[1], ez = eye[2];
+  const aspect = W / H;
+  const tanHalf = Math.tan(((cam.fov * Math.PI) / 180) / 2);
+
+  // Project each item's AABB to a conservative screen-space box once; pixels
+  // then only test items whose box covers them. Items touching/behind the near
+  // plane get the full screen.
+  interface VisibleItem {
+    item: RenderItem;
+    x0: number;
+    x1: number;
+    y0: number;
+    y1: number;
+  }
+  const visible: VisibleItem[] = [];
+  for (const item of items) {
+    const a = item.aabb;
+    let minSx = Infinity, maxSx = -Infinity, minSy = Infinity, maxSy = -Infinity;
+    let full = false;
+    for (const cx of [a.min[0], a.max[0]]) {
+      for (const cy of [a.min[1], a.max[1]]) {
+        for (const cz of [a.min[2], a.max[2]]) {
+          const dx = cx - ex, dy = cy - ey, dz = cz - ez;
+          const depth = dx * f[0] + dy * f[1] + dz * f[2];
+          if (depth <= Math.max(cam.near, 1e-6)) {
+            full = true;
+            break;
+          }
+          const sx = (dx * r[0] + dy * r[1] + dz * r[2]) / (depth * tanHalf * aspect);
+          const sy = (dx * u[0] + dy * u[1] + dz * u[2]) / (depth * tanHalf);
+          if (sx < minSx) minSx = sx;
+          if (sx > maxSx) maxSx = sx;
+          if (sy < minSy) minSy = sy;
+          if (sy > maxSy) maxSy = sy;
+        }
+        if (full) break;
+      }
+      if (full) break;
+    }
+    let x0: number, x1: number, y0: number, y1: number;
+    if (full) {
+      x0 = 0;
+      x1 = W - 1;
+      y0 = 0;
+      y1 = H - 1;
+    } else {
+      x0 = Math.floor(((minSx + 1) / 2) * W) - 1;
+      x1 = Math.ceil(((maxSx + 1) / 2) * W) + 1;
+      y0 = Math.floor(((1 - maxSy) / 2) * H) - 1;
+      y1 = Math.ceil(((1 - minSy) / 2) * H) + 1;
+    }
+    if (x1 < 0 || x0 >= W || y1 < 0 || y0 >= H) continue;
+    visible.push({
+      item,
+      x0: Math.max(0, x0),
+      x1: Math.min(W - 1, x1),
+      y0: Math.max(0, y0),
+      y1: Math.min(H - 1, y1),
+    });
+  }
+
+  const image = makeImage(W, H, 0);
+  const pixels = image.pixels;
+  if (visible.length === 0) {
+    return {
+      width: W,
+      height: H,
+      pixels,
+      meta: {
+        projection: "perspective",
+        yaw: cam.yaw,
+        elevation: 0,
+        scale: 0,
+        target: eye,
+        bounds,
+        size: [W, H],
+        opaquePixels: 0,
+        perspective: { eye, yaw: cam.yaw, pitch: cam.pitch, fov: cam.fov, near: cam.near, far: cam.far },
+      },
+    };
+  }
+  const n = visible.length;
+  const hitIndex = new Int32Array(n);
+  const hitEnter = new Float64Array(n);
+  const hitExit = new Float64Array(n);
+  let opaquePixels = 0;
+  const near = cam.near;
+  const far = cam.far;
+
+  for (let py = 0; py < H; py++) {
+    const ndcY = 1 - (2 * (py + 0.5)) / H;
+    for (let px = 0; px < W; px++) {
+      const ndcX = (2 * (px + 0.5)) / W - 1;
+      const dir = perspectiveRayDirection(basis, cam.fov, aspect, ndcX, ndcY);
+      const ddx = dir[0], ddy = dir[1], ddz = dir[2];
+      const invX = ddx !== 0 ? 1 / ddx : 0;
+      const invY = ddy !== 0 ? 1 / ddy : 0;
+      const invZ = ddz !== 0 ? 1 / ddz : 0;
+
+      let count = 0;
+      for (let i = 0; i < n; i++) {
+        const vi = visible[i];
+        if (px < vi.x0 || px > vi.x1 || py < vi.y0 || py > vi.y1) continue;
+        const a = vi.item.aabb;
+        let tmin = -Infinity;
+        let tmax = Infinity;
+        if (ddx === 0) {
+          if (ex < a.min[0] || ex > a.max[0]) continue;
+        } else {
+          let t1 = (a.min[0] - ex) * invX;
+          let t2 = (a.max[0] - ex) * invX;
+          if (t1 > t2) {
+            const tt = t1;
+            t1 = t2;
+            t2 = tt;
+          }
+          if (t1 > tmin) tmin = t1;
+          if (t2 < tmax) tmax = t2;
+          if (tmin > tmax) continue;
+        }
+        if (ddy === 0) {
+          if (ey < a.min[1] || ey > a.max[1]) continue;
+        } else {
+          let t1 = (a.min[1] - ey) * invY;
+          let t2 = (a.max[1] - ey) * invY;
+          if (t1 > t2) {
+            const tt = t1;
+            t1 = t2;
+            t2 = tt;
+          }
+          if (t1 > tmin) tmin = t1;
+          if (t2 < tmax) tmax = t2;
+          if (tmin > tmax) continue;
+        }
+        if (ddz === 0) {
+          if (ez < a.min[2] || ez > a.max[2]) continue;
+        } else {
+          let t1 = (a.min[2] - ez) * invZ;
+          let t2 = (a.max[2] - ez) * invZ;
+          if (t1 > t2) {
+            const tt = t1;
+            t1 = t2;
+            t2 = tt;
+          }
+          if (t1 > tmin) tmin = t1;
+          if (t2 < tmax) tmax = t2;
+          if (tmin > tmax) continue;
+        }
+        if (tmax < near || tmin > far) continue;
+        const te = tmin > 0 ? tmin : 0;
+        const teN = te > near ? te : near;
+        const tx = tmax < far ? tmax : far;
+        if (teN >= tx) continue;
+        let k = count;
+        while (k > 0 && hitEnter[k - 1] > teN) {
+          hitIndex[k] = hitIndex[k - 1];
+          hitEnter[k] = hitEnter[k - 1];
+          hitExit[k] = hitExit[k - 1];
+          k--;
+        }
+        hitIndex[k] = i;
+        hitEnter[k] = teN;
+        hitExit[k] = tx;
+        count++;
+      }
+      if (count === 0) continue;
+
+      let color = 0;
+      let bestT = far;
+      for (let k = 0; k < count; k++) {
+        const te = hitEnter[k];
+        if (te >= bestT) break;
+        const item = visible[hitIndex[k]].item;
+        const obj = item.object;
+        const s = item.scale;
+        const rx = (ex - item.origin[0]) / s;
+        const ry = (ey - item.origin[1]) / s;
+        const rz = (ez - item.origin[2]) / s;
+        const [lx, ly] = worldToLocalPoint(rx, ry, obj.w, obj.d, item.yaw);
+        const [ldx0, ldy0] = worldToLocalVector(ddx, ddy, item.yaw);
+        const found = firstOpaque(
+          obj,
+          lx,
+          ly,
+          rz,
+          ldx0 / s,
+          ldy0 / s,
+          ddz / s,
+          te,
+          hitExit[k],
+          item.origin[2],
+          s,
+          clip,
+          bestT,
+        );
+        if (found !== null && found.t < bestT) {
+          bestT = found.t;
+          color = found.color;
+        }
+      }
+      if (color !== 0) {
+        pixels[py * W + px] = color;
+        opaquePixels++;
+      }
+    }
+  }
+
+  return {
+    width: W,
+    height: H,
+    pixels,
+    meta: {
+      projection: "perspective",
+      yaw: cam.yaw,
+      elevation: 0,
+      scale: 0,
+      target: eye,
+      bounds,
+      size: [W, H],
+      opaquePixels,
+      perspective: { eye, yaw: cam.yaw, pitch: cam.pitch, fov: cam.fov, near: cam.near, far: cam.far },
+    },
+  };
+}
+
 function renderItems(items: RenderItem[], options: RenderOptions): RenderResult {
   if (items.length === 0) throw new Error("nothing to render");
+  const bounds = unionAABB(items.map((it) => it.aabb));
+  if (!bounds) throw new Error("nothing to render");
+  if (options.perspective !== undefined) {
+    return renderPerspectiveItems(items, bounds, options);
+  }
   const [W, H] = validateSize(options.size);
   const clip = validateClip(options.clip);
   const cam = resolveCamera(options.camera);
   const basis = cameraBasis(cam.yaw, cam.elevation);
   const { forward: f, right: r, up: u } = basis;
 
-  const bounds = unionAABB(items.map((it) => it.aabb));
-  if (!bounds) throw new Error("nothing to render");
   const center: Vec3 = [
     (bounds.min[0] + bounds.max[0]) / 2,
     (bounds.min[1] + bounds.max[1]) / 2,

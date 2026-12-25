@@ -193,3 +193,28 @@ tab highlighting fixed, reuses the instance selection group to select/frame all
 placements of the attached model, and attaches the model reference chip to the
 Scene composer. No separate placement banner: the model chip + instance
 selection chips/overlay are the single source of truth.
+
+Perspective walkthrough slice (25 Dec 2026): perspective camera (eye/yaw/pitch/
+FOV, same yaw convention as ortho) rendered through the existing per-instance
+voxel DDA with near/far clipping; metre occupancy nav grid (`/api/nav`) with
+floor following, body collision, step-up, wall sliding and ground-prioritised
+start search; app Orbit/Walk toggle with WASD/arrows, Shift run, drag look,
+Adult/Child/Cat/Lie-down eye-height presets, Collision/Ghost toggle, Q/E
+vertical in ghost and reset position. Core tests cover perspective basis/rays,
+nearest hit, near clipping, nav grid occupancy/floor, low-body clearance under
+a table, wall sliding, step-up and start selection; app tests cover the
+perspective render and nav endpoints; headless Chrome verifies walk entry,
+movement, mouse look, presets, ghost toggle and returning to orbit. Saved
+viewpoints, agent perspective render_view and perspective picking remain
+planned; the walkthrough requires a metric world and is capped by nav-grid
+cell count.
+
+Walkthrough responsiveness fixes (25 Dec 2026): perspective raycasting now
+projects item AABBs to conservative screen boxes once per frame and uses
+inverse-direction slab tests; walk frames render at 200×150 while moving and
+settle to 480×360 (apartment fast frames ~30 ms, full ~160 ms). Walk collision
+switched from a sparse 8-point ring to exact circle-vs-occupied-cell overlap
+with a step-height threshold, body radii were slimmed (Adult 0.16 m, Child
+0.14 m, Cat 0.10 m, Lie 0.18 m), and start search now prefers a ground-level
+spot with 0.15 m clearance so it no longer drops you into a one-cell furniture
+pocket.

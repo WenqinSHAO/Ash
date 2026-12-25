@@ -182,6 +182,23 @@
   body.object-edit-mode #selectModes,
   body.object-edit-mode #clearSelections,
   body.object-edit-mode .clip-control { display: none !important; }
+  .walk-bar {
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    padding: 5px 12px; background: #182128; border-bottom: 1px solid var(--line);
+  }
+  .walk-bar[hidden] { display: none; }
+  .walk-bar .walk-label { font-weight: 600; font-size: 12px; color: #9fd4e2; }
+  .walk-bar button { padding: 3px 8px; font-size: 12px; }
+  .walk-bar .seg button.active { border-color: #4a7a8a; background: #22333c; }
+  body.walk-mode #viewModes,
+  body.walk-mode #presets,
+  body.walk-mode #resetView,
+  body.walk-mode #selectModes,
+  body.walk-mode #clearSelections,
+  body.walk-mode .clip-control,
+  body.walk-mode #reviewPanel { display: none !important; }
+  body.walk-mode .chat { box-shadow: inset 0 0 0 2px #2f5b68; }
+  body.walk-mode .chat-head { background: #1b2a31; }
   .inspector-thumb {
     display: block; width: 100%; max-height: 170px; object-fit: contain; background: #22252b;
     border: 1px solid var(--line); border-radius: 6px; margin: 6px 0 4px; image-rendering: pixelated; cursor: zoom-in;
@@ -378,6 +395,7 @@
         <button id="backToSceneBtn" type="button">← Back to Scene</button>
       </div>
       <div class="viewport-toolbar">
+        <div class="seg" id="cameraModes"></div>
         <div class="seg" id="viewModes"></div>
         <div class="seg" id="presets"></div>
         <button id="resetView" type="button" title="Reset camera">Reset</button>
@@ -388,6 +406,13 @@
           <span id="clipVal">off</span>
         </label>
         <span id="vpStats"></span>
+      </div>
+      <div id="walkBar" class="walk-bar" hidden>
+        <span class="walk-label">Walk</span>
+        <div class="seg" id="walkPresets"></div>
+        <button id="walkModeToggle" type="button" title="Toggle collision vs ghost fly">Collision: on</button>
+        <button id="walkResetBtn" type="button" title="Find a free floor spot near the scene centre">Reset position</button>
+        <span class="plan-hint">WASD / arrows move · drag to look · Shift run · Q/E vertical in ghost mode</span>
       </div>
       <div id="reviewPanel" class="review-panel" hidden>
         <div class="review-row">
@@ -458,6 +483,16 @@
   const FAST = { w: 400, h: 300 };
 
   const SELECTION_COLORS = ["#e6c07a", "#7fb7c9", "#b9a6e8", "#8fce9a", "#ef9a9a", "#e6a56b", "#8fd3d0", "#d7a6d0"];
+  const WALK_PRESETS = [
+    { id: "adult", label: "Adult", eyeHeightM: 1.65, radiusM: 0.16, heightM: 1.75 },
+    { id: "child", label: "Child", eyeHeightM: 1.1, radiusM: 0.14, heightM: 1.2 },
+    { id: "cat", label: "Cat", eyeHeightM: 0.28, radiusM: 0.1, heightM: 0.38 },
+    { id: "lie", label: "Lie down", eyeHeightM: 0.22, radiusM: 0.18, heightM: 0.32 },
+  ];
+  const WALK_STEP_HEIGHT_M = 0.25;
+  const WALK_SPEED_MPS = 2.2;
+  const WALK_FLY_SPEED_MPS = 1.8;
+  const WALK_FOV = 70;
   function selectionKindWord(kind) {
     return { instances: "instances", object: "object", pin: "pin", area: "area" }[kind] || kind;
   }
@@ -493,6 +528,18 @@
     openObjectTabs: [], // object ids with open Object-edit tabs
     modelRefs: [], // library model references attached to the Scene composer (objectIds)
     lastSceneMode: "accepted",
+    cameraMode: "orbit", // "orbit" | "walk"
+    walkPose: null, // { x, y, footZ, yaw, pitch, presetId, eyeHeightM, radiusM, heightM } in metres
+    walkPresetId: "adult",
+    walkCollide: true,
+    walkGrid: null, // { revision, cellMetres, min, dims, bits }
+    walkKeys: new Set(),
+    walkRaf: 0,
+    walkLastFrame: 0,
+    walkLastFastRender: 0,
+    walkSettleTimer: 0,
+    walkLooking: null,
+    savedOrbitNav: null,
     toastTimer: 0,
     viewSig: "",
   };
@@ -538,7 +585,10 @@
     }
     const target = e.target;
     if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT")) return;
-    if (e.key === "r" || e.key === "R") resetCamera();
+    if (e.key === "r" || e.key === "R") {
+      if (state.cameraMode === "walk") resetWalkPosition();
+      else resetCamera();
+    }
   });
 
   // ------------------------------------------------------------------ state
@@ -572,6 +622,10 @@
     state.data = data;
     document.title = "Ash · " + data.project.name;
 
+    if (prev && prev.revision.current !== data.revision.current && state.cameraMode === "walk") {
+      exitWalkMode();
+      toast("World changed — returned to orbit view.", false);
+    }
     // Viewport mode validity + auto-follow a newly arrived pending proposal.
     const pending = pendingProposals(data);
     const pendingIds = pending.map((p) => p.id);
@@ -627,7 +681,7 @@
     }
     if (state.seenPending === null) {
       state.seenPending = new Set(pendingIds);
-      if (pending.length > 0 && !state.reviewProposalId && state.chatTab === "scene") {
+      if (pending.length > 0 && !state.reviewProposalId && state.chatTab === "scene" && state.cameraMode === "orbit") {
         const p0 = pending[0];
         state.reviewProposalId = p0.id;
         vp.mode = "proposal";
@@ -640,7 +694,7 @@
     } else {
       const fresh = pending.filter((p) => !state.seenPending.has(p.id));
       for (const id of pendingIds) state.seenPending.add(id);
-      if (fresh.length > 0 && !data.activeRun && state.chatTab === "scene" && vp.mode !== "object") {
+      if (fresh.length > 0 && !data.activeRun && state.chatTab === "scene" && vp.mode !== "object" && state.cameraMode === "orbit") {
         const targetP = fresh[fresh.length - 1];
         state.reviewProposalId = targetP.id;
         vp.mode = "proposal";
@@ -664,6 +718,7 @@
     renderChat();
     renderViewModeButtons();
     renderReviewPanel();
+    renderCameraModeChrome();
     syncClipRange();
     drawOverlay();
 
@@ -675,6 +730,7 @@
       vp.proposalId,
       vp.objectId,
       vp.objectVariant,
+      state.cameraMode,
       state.chatTab,
       activeEditRec?.candidate?.object?.hash || null,
       (data.world.instances || []).length,
@@ -1138,6 +1194,7 @@
   }
 
   function selectReviewProposal(p, frame) {
+    if (state.cameraMode === "walk") exitWalkMode();
     state.reviewProposalId = p.id;
     state.composerTarget = { type: "proposal", id: p.id };
     snapshotCameraExplicit();
@@ -1454,9 +1511,472 @@
     }
   }
 
+  // ------------------------------------------------------------- walk mode
+
+  function walkEyeMetres() {
+    const p = state.walkPose;
+    return [p.x, p.y, p.footZ + p.eyeHeightM];
+  }
+
+  function navIndex(g, ix, iy, iz) {
+    return ix + g.dims[0] * (iy + g.dims[1] * iz);
+  }
+  function navCellSolid(g, ix, iy, iz) {
+    const [nx, ny, nz] = g.dims;
+    if (ix < 0 || iy < 0 || iz < 0 || ix >= nx || iy >= ny || iz >= nz) return false;
+    const idx = navIndex(g, ix, iy, iz);
+    return ((g.bits[idx >> 3] >> (idx & 7)) & 1) === 1;
+  }
+  function navSolidAt(g, x, y, z) {
+    return navCellSolid(
+      g,
+      Math.floor((x - g.min[0]) / g.cellMetres),
+      Math.floor((y - g.min[1]) / g.cellMetres),
+      Math.floor((z - g.min[2]) / g.cellMetres),
+    );
+  }
+  function navFloorHeight(g, x, y, maxZ) {
+    const ix = Math.floor((x - g.min[0]) / g.cellMetres);
+    const iy = Math.floor((y - g.min[1]) / g.cellMetres);
+    const [nx, ny, nz] = g.dims;
+    if (ix < 0 || iy < 0 || ix >= nx || iy >= ny) return null;
+    let iz = Math.min(nz - 1, Math.floor((maxZ - g.min[2]) / g.cellMetres - 1e-9));
+    for (; iz >= 0; iz--) {
+      if (navCellSolid(g, ix, iy, iz)) return g.min[2] + (iz + 1) * g.cellMetres;
+    }
+    return null;
+  }
+  function navBodyCollides(g, x, y, footZ, body, stepHeightM = WALK_STEP_HEIGHT_M) {
+    const cell = g.cellMetres;
+    const [nx, ny, nz] = g.dims;
+    const r = Math.max(0.02, body.radiusM);
+    const r2 = r * r;
+    const x0 = Math.floor((x - r - g.min[0]) / cell);
+    const x1 = Math.floor((x + r - g.min[0]) / cell);
+    const y0 = Math.floor((y - r - g.min[1]) / cell);
+    const y1 = Math.floor((y + r - g.min[1]) / cell);
+    const bottomZ = footZ + stepHeightM;
+    const topZ = footZ + Math.max(0.05, body.heightM);
+    if (topZ <= bottomZ) return false;
+    const z0 = Math.floor((bottomZ - g.min[2]) / cell);
+    const z1 = Math.floor((topZ - 1e-6 - g.min[2]) / cell);
+    for (let iz = Math.max(0, z0); iz <= Math.min(nz - 1, z1); iz++) {
+      for (let iy = Math.max(0, y0); iy <= Math.min(ny - 1, y1); iy++) {
+        const cy0 = g.min[1] + iy * cell;
+        const cy1 = cy0 + cell;
+        const dy = y < cy0 ? cy0 - y : y > cy1 ? y - cy1 : 0;
+        if (dy * dy > r2) continue;
+        for (let ix = Math.max(0, x0); ix <= Math.min(nx - 1, x1); ix++) {
+          const cx0 = g.min[0] + ix * cell;
+          const cx1 = cx0 + cell;
+          const dx = x < cx0 ? cx0 - x : x > cx1 ? x - cx1 : 0;
+          if (dx * dx + dy * dy > r2) continue;
+          if (navCellSolid(g, ix, iy, iz)) return true;
+        }
+      }
+    }
+    return false;
+  }
+  function navMoveWalk(g, pos, dx, dy, body) {
+    const stepHeight = WALK_STEP_HEIGHT_M;
+    const tryMove = (nx, ny) => {
+      const floor = navFloorHeight(g, nx, ny, pos.footZ + stepHeight);
+      if (floor === null) return null;
+      if (floor > pos.footZ + stepHeight + 1e-6) return null;
+      if (floor < pos.footZ - 0.75) return null;
+      if (navBodyCollides(g, nx, ny, floor, body)) return null;
+      return { x: nx, y: ny, footZ: floor };
+    };
+    const full = tryMove(pos.x + dx, pos.y + dy);
+    if (full) return { ...full, blocked: false, moved: Math.hypot(dx, dy) > 1e-9 };
+    if (dx !== 0 && dy !== 0) {
+      const xOnly = tryMove(pos.x + dx, pos.y);
+      if (xOnly) return { ...xOnly, blocked: true, moved: true };
+      const yOnly = tryMove(pos.x, pos.y + dy);
+      if (yOnly) return { ...yOnly, blocked: true, moved: true };
+    }
+    return { x: pos.x, y: pos.y, footZ: pos.footZ, blocked: true, moved: false };
+  }
+  function navGroundHeight(g) {
+    const [nx, ny, nz] = g.dims;
+    let lowest = null;
+    for (let iy = 0; iy < ny; iy++) {
+      for (let ix = 0; ix < nx; ix++) {
+        for (let iz = 0; iz < nz; iz++) {
+          if (!navCellSolid(g, ix, iy, iz)) continue;
+          const top = g.min[2] + (iz + 1) * g.cellMetres;
+          if (lowest === null || top < lowest) lowest = top;
+          break;
+        }
+      }
+    }
+    return lowest;
+  }
+  function navFindWalkStart(g, prefer, body) {
+    const [nx, ny] = g.dims;
+    const cell = g.cellMetres;
+    const cx = Math.min(nx - 1, Math.max(0, Math.floor((prefer.x - g.min[0]) / cell)));
+    const cy = Math.min(ny - 1, Math.max(0, Math.floor((prefer.y - g.min[1]) / cell)));
+    const maxZ = g.min[2] + g.dims[2] * cell;
+    const ground = navGroundHeight(g);
+    const search = (maxFloor, extraRadius) => {
+      const seen = new Set();
+      const probe = { radiusM: body.radiusM + extraRadius, heightM: body.heightM };
+      const check = (ix, iy) => {
+        if (ix < 0 || iy < 0 || ix >= nx || iy >= ny) return null;
+        const key = ix + nx * iy;
+        if (seen.has(key)) return null;
+        seen.add(key);
+        const x = g.min[0] + (ix + 0.5) * cell;
+        const y = g.min[1] + (iy + 0.5) * cell;
+        const floor = navFloorHeight(g, x, y, maxZ);
+        if (floor === null) return null;
+        if (maxFloor !== null && floor > maxFloor) return null;
+        if (navBodyCollides(g, x, y, floor, probe)) return null;
+        return { x, y, footZ: floor };
+      };
+      const maxR = Math.max(nx, ny);
+      for (let r = 0; r <= maxR; r++) {
+        for (let dy = -r; dy <= r; dy++) {
+          for (let dx = -r; dx <= r; dx++) {
+            if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+            const found = check(cx + dx, cy + dy);
+            if (found) return found;
+          }
+        }
+      }
+      return null;
+    };
+    const clearance = 0.15;
+    if (ground !== null) {
+      const nearGroundClear = search(ground + 0.35, clearance);
+      if (nearGroundClear) return nearGroundClear;
+    }
+    const clear = search(null, clearance);
+    if (clear) return clear;
+    if (ground !== null) {
+      const nearGround = search(ground + 0.35, 0);
+      if (nearGround) return nearGround;
+    }
+    return search(null, 0);
+  }
+
+  async function ensureWalkGrid() {
+    const rev = state.data?.revision?.current ?? 0;
+    if (state.walkGrid && state.walkGrid.revision === rev) return state.walkGrid;
+    const res = await fetch("/api/nav?cell=0.05", { cache: "no-store" });
+    const text = await res.text();
+    if (!res.ok) throw new Error(text || "HTTP " + res.status);
+    const data = JSON.parse(text);
+    const bin = atob(data.occupancyBase64);
+    const bits = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bits[i] = bin.charCodeAt(i);
+    state.walkGrid = { revision: data.revision, cellMetres: data.cellMetres, min: data.min, dims: data.dims, bits };
+    return state.walkGrid;
+  }
+
+  function renderWalkPresets() {
+    const container = $("walkPresets");
+    if (!container) return;
+    container.innerHTML = "";
+    const activeId = state.walkPose ? state.walkPose.presetId : state.walkPresetId;
+    for (const preset of WALK_PRESETS) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = `${preset.label} · ${preset.eyeHeightM} m`;
+      b.title = `${preset.label} eye height; body ${preset.heightM} m tall, radius ${preset.radiusM} m`;
+      b.classList.toggle("active", preset.id === activeId);
+      b.addEventListener("click", () => switchWalkPreset(preset.id));
+      container.appendChild(b);
+    }
+  }
+
+  function renderCameraModeChrome() {
+    const walk = state.cameraMode === "walk";
+    document.body.classList.toggle("walk-mode", walk);
+    const bar = $("walkBar");
+    if (bar) bar.hidden = !walk;
+    for (const b of $("cameraModes").querySelectorAll("button")) {
+      b.classList.toggle("active", b.dataset.mode === state.cameraMode);
+    }
+    if (walk) {
+      const toggle = $("walkModeToggle");
+      if (toggle) {
+        toggle.textContent = state.walkCollide ? "Collision: on" : "Ghost: fly";
+        toggle.title = state.walkCollide
+          ? "Walking with floor following and voxel collision — click for ghost/fly (through walls, Q/E up/down)"
+          : "Ghost/fly mode (no collision; Q/E up/down) — click for walking with collision";
+        toggle.classList.toggle("active", !state.walkCollide);
+      }
+      renderWalkPresets();
+    }
+  }
+
+  function renderCameraModeButtons() {
+    const container = $("cameraModes");
+    container.innerHTML = "";
+    for (const [mode, label, title] of [
+      ["orbit", "Orbit", "Orthographic inspection orbit — objects, review and placement"],
+      ["walk", "Walk", "Perspective walkthrough inside the scene (human/child/cat eye heights)"],
+    ]) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.dataset.mode = mode;
+      b.textContent = label;
+      b.title = title;
+      b.addEventListener("click", () => {
+        if (state.cameraMode === mode) return;
+        if (mode === "walk") void enterWalkMode();
+        else exitWalkMode();
+      });
+      container.appendChild(b);
+    }
+    renderCameraModeChrome();
+  }
+
+  function exitWalkMode() {
+    if (state.cameraMode !== "walk") return;
+    state.cameraMode = "orbit";
+    state.walkKeys.clear();
+    state.walkLooking = null;
+    if (state.walkRaf) {
+      cancelAnimationFrame(state.walkRaf);
+      state.walkRaf = 0;
+    }
+    clearTimeout(state.walkSettleTimer);
+    canvasEl.style.cursor = "";
+    vp.meta = null;
+    vp.nav = state.savedOrbitNav
+      ? { ...state.savedOrbitNav, center: state.savedOrbitNav.center ? [...state.savedOrbitNav.center] : null }
+      : null;
+    state.savedOrbitNav = null;
+    renderCameraModeChrome();
+    renderAllUi();
+    ensureViewportAfterState();
+  }
+
+  async function enterWalkMode() {
+    if (state.cameraMode === "walk") return;
+    try {
+      await ensureWalkGrid();
+    } catch (err) {
+      toast("Walkthrough unavailable: " + (err.message || err), true);
+      renderCameraModeChrome();
+      return;
+    }
+    const grid = state.walkGrid;
+    state.savedOrbitNav = vp.nav ? { ...vp.nav, center: vp.nav.center ? [...vp.nav.center] : null } : null;
+    if (state.chatTab !== "scene") {
+      state.chatTab = "scene";
+      state.inspectedObjectId = null;
+    }
+    state.composerTarget = null;
+    const preset = WALK_PRESETS.find((p) => p.id === (state.walkPose ? state.walkPose.presetId : state.walkPresetId)) || WALK_PRESETS[0];
+    let pose = state.walkPose;
+    let needsStart = !pose;
+    if (pose) {
+      const floor = navFloorHeight(grid, pose.x, pose.y, pose.footZ + WALK_STEP_HEIGHT_M);
+      if (floor === null || navBodyCollides(grid, pose.x, pose.y, floor, preset)) needsStart = true;
+      else pose = { ...pose, footZ: floor, presetId: preset.id, eyeHeightM: preset.eyeHeightM, radiusM: preset.radiusM, heightM: preset.heightM };
+    }
+    if (needsStart) {
+      const prefer =
+        vp.meta && vp.meta.center && Number.isFinite(vp.meta.center[0])
+          ? { x: vp.meta.center[0], y: vp.meta.center[1] }
+          : pose
+            ? { x: pose.x, y: pose.y }
+            : { x: grid.min[0] + (grid.dims[0] * grid.cellMetres) / 2, y: grid.min[1] + (grid.dims[1] * grid.cellMetres) / 2 };
+      const start = navFindWalkStart(grid, prefer, preset);
+      if (!start) {
+        toast("No walkable floor space found to start walking.", true);
+        renderCameraModeChrome();
+        return;
+      }
+      const yaw = pose ? pose.yaw : state.savedOrbitNav ? state.savedOrbitNav.yaw : 0;
+      pose = {
+        x: start.x,
+        y: start.y,
+        footZ: start.footZ,
+        yaw,
+        pitch: 0,
+        presetId: preset.id,
+        eyeHeightM: preset.eyeHeightM,
+        radiusM: preset.radiusM,
+        heightM: preset.heightM,
+      };
+    }
+    state.walkPose = pose;
+    state.walkPresetId = preset.id;
+    state.walkKeys.clear();
+    vp.mode = "accepted";
+    vp.proposalId = null;
+    vp.objectId = null;
+    vp.objectVariant = "accepted";
+    vp.meta = null;
+    state.cameraMode = "walk";
+    renderCameraModeChrome();
+    renderChatTabs();
+    renderPlans();
+    renderChat();
+    renderComposer();
+    renderViewModeButtons();
+    renderReviewPanel();
+    drawOverlay();
+    requestViewport(false);
+  }
+
+  function switchWalkPreset(id) {
+    const preset = WALK_PRESETS.find((p) => p.id === id);
+    if (!preset) return;
+    if (!state.walkPose) {
+      state.walkPresetId = id;
+      renderWalkPresets();
+      return;
+    }
+    if (
+      state.walkCollide &&
+      state.walkGrid &&
+      navBodyCollides(state.walkGrid, state.walkPose.x, state.walkPose.y, state.walkPose.footZ, preset)
+    ) {
+      toast(`Not enough headroom for ${preset.label} height here — move to an open spot first.`, true);
+      return;
+    }
+    state.walkPose = {
+      ...state.walkPose,
+      presetId: preset.id,
+      eyeHeightM: preset.eyeHeightM,
+      radiusM: preset.radiusM,
+      heightM: preset.heightM,
+    };
+    state.walkPresetId = id;
+    renderCameraModeChrome();
+    requestViewport(false);
+  }
+
+  function toggleWalkCollision() {
+    if (!state.walkPose || !state.walkGrid) return;
+    if (state.walkCollide) {
+      state.walkCollide = false;
+    } else {
+      const preset = WALK_PRESETS.find((p) => p.id === state.walkPose.presetId) || WALK_PRESETS[0];
+      const floor = navFloorHeight(state.walkGrid, state.walkPose.x, state.walkPose.y, state.walkPose.footZ + WALK_STEP_HEIGHT_M);
+      if (floor === null || navBodyCollides(state.walkGrid, state.walkPose.x, state.walkPose.y, floor, preset)) {
+        toast("No clear standing space here — stay in ghost mode or move to open floor.", true);
+        return;
+      }
+      state.walkPose.footZ = floor;
+      state.walkCollide = true;
+    }
+    renderCameraModeChrome();
+    state.walkKeys.clear();
+    requestViewport(false);
+  }
+
+  function resetWalkPosition() {
+    if (!state.walkGrid || !state.walkPose) return;
+    const grid = state.walkGrid;
+    const preset = WALK_PRESETS.find((p) => p.id === state.walkPose.presetId) || WALK_PRESETS[0];
+    const prefer = { x: grid.min[0] + (grid.dims[0] * grid.cellMetres) / 2, y: grid.min[1] + (grid.dims[1] * grid.cellMetres) / 2 };
+    const start = navFindWalkStart(grid, prefer, preset);
+    if (!start) {
+      toast("No walkable floor space found.", true);
+      return;
+    }
+    state.walkPose = { ...state.walkPose, x: start.x, y: start.y, footZ: start.footZ, pitch: 0 };
+    requestViewport(false);
+  }
+
+  function scheduleWalkSettle(delay = 120) {
+    clearTimeout(state.walkSettleTimer);
+    state.walkSettleTimer = setTimeout(() => {
+      if (state.cameraMode === "walk") requestViewport(false);
+    }, delay);
+  }
+
+  function walkKeyName(e) {
+    const k = e.key;
+    if (k === "w" || k === "W" || k === "ArrowUp") return "fwd";
+    if (k === "s" || k === "S" || k === "ArrowDown") return "back";
+    if (k === "a" || k === "A" || k === "ArrowLeft") return "left";
+    if (k === "d" || k === "D" || k === "ArrowRight") return "right";
+    if (k === "Shift") return "run";
+    if (k === "e" || k === "E" || k === " ") return "up";
+    if (k === "q" || k === "Q" || k === "c" || k === "C") return "down";
+    return null;
+  }
+
+  function startWalkLoop() {
+    if (state.walkRaf) return;
+    state.walkLastFrame = performance.now();
+    const tick = (now) => {
+      state.walkRaf = 0;
+      if (state.cameraMode !== "walk" || !state.walkPose || !state.walkGrid) return;
+      const p = state.walkPose;
+      const grid = state.walkGrid;
+      const dt = Math.min(0.05, Math.max(0.001, (now - state.walkLastFrame) / 1000));
+      state.walkLastFrame = now;
+      const keys = state.walkKeys;
+      const fwd = (keys.has("fwd") ? 1 : 0) - (keys.has("back") ? 1 : 0);
+      const strafe = (keys.has("right") ? 1 : 0) - (keys.has("left") ? 1 : 0);
+      const vert = (keys.has("up") ? 1 : 0) - (keys.has("down") ? 1 : 0);
+      const yawRad = (p.yaw * Math.PI) / 180;
+      const fx = -Math.sin(yawRad);
+      const fy = -Math.cos(yawRad);
+      const rx = Math.cos(yawRad);
+      const ry = -Math.sin(yawRad);
+      let mx = fwd * fx + strafe * rx;
+      let my = fwd * fy + strafe * ry;
+      const len = Math.hypot(mx, my);
+      if (len > 0) {
+        mx /= len;
+        my /= len;
+      }
+      let moved = false;
+      if (state.walkCollide) {
+        const speed = keys.has("run") ? WALK_SPEED_MPS * 1.7 : WALK_SPEED_MPS;
+        if (mx !== 0 || my !== 0) {
+          const res = navMoveWalk(grid, { x: p.x, y: p.y, footZ: p.footZ }, mx * speed * dt, my * speed * dt, p);
+          if (res.x !== p.x || res.y !== p.y || res.footZ !== p.footZ) {
+            p.x = res.x;
+            p.y = res.y;
+            p.footZ = res.footZ;
+            moved = true;
+          }
+        }
+      } else {
+        const speed = keys.has("run") ? WALK_FLY_SPEED_MPS * 1.8 : WALK_FLY_SPEED_MPS;
+        const dx = mx * speed * dt;
+        const dy = my * speed * dt;
+        const dz = vert * speed * dt;
+        const nx = clamp(p.x + dx, grid.min[0] + 0.05, grid.min[0] + grid.dims[0] * grid.cellMetres - 0.05);
+        const ny = clamp(p.y + dy, grid.min[1] + 0.05, grid.min[1] + grid.dims[1] * grid.cellMetres - 0.05);
+        const nfoot = clamp(p.footZ + dz, grid.min[2] - 1, grid.min[2] + grid.dims[2] * grid.cellMetres + 1);
+        if (Math.abs(nx - p.x) > 1e-9 || Math.abs(ny - p.y) > 1e-9 || Math.abs(nfoot - p.footZ) > 1e-9) {
+          p.x = nx;
+          p.y = ny;
+          p.footZ = nfoot;
+          moved = true;
+        }
+      }
+      if (moved && now - state.walkLastFastRender > 55) {
+        state.walkLastFastRender = now;
+        requestViewport(true);
+      }
+      const anyMove =
+        keys.has("fwd") || keys.has("back") || keys.has("left") || keys.has("right") || keys.has("up") || keys.has("down");
+      if (anyMove) {
+        state.walkRaf = requestAnimationFrame(tick);
+      } else if (moved) {
+        scheduleWalkSettle(100);
+      }
+    };
+    state.walkRaf = requestAnimationFrame(tick);
+  }
+
   function renderViewModeButtons() {
     const container = $("viewModes");
     container.innerHTML = "";
+    if (state.cameraMode === "walk") return;
     const d = state.data;
     if (vp.mode === "object") {
       const addObj = (label, variant, title) => {
@@ -1551,10 +2071,13 @@
     range.value = String(vp.clipM === null ? maxH : vp.clipM);
     $("clipVal").textContent = vp.clipM === null ? "off" : "< " + fmtM(vp.clipM) + " m";
     const hasGeom = d && d.world.instances.length > 0;
-    range.disabled = !hasGeom || vp.mode === "object";
+    range.disabled = !hasGeom || vp.mode === "object" || state.cameraMode === "walk";
   }
 
   function viewportContextKey() {
+    if (state.cameraMode === "walk") {
+      return ["walk", state.data?.revision?.current ?? "", state.walkCollide ? "walk" : "ghost"].join("|");
+    }
     const rec = vp.mode === "object" && vp.objectId ? state.data?.objectEdits?.[vp.objectId] : null;
     return [
       vp.mode,
@@ -1565,8 +2088,29 @@
   }
 
   function viewportUrl(fast) {
-    const size = fast ? FAST : FULL;
+    const size =
+      state.cameraMode === "walk"
+        ? fast
+          ? { w: 200, h: 150 }
+          : { w: 480, h: 360 }
+        : fast
+          ? FAST
+          : FULL;
     const q = new URLSearchParams();
+    if (state.cameraMode === "walk" && state.walkPose) {
+      const eye = walkEyeMetres();
+      q.set("view", "accepted");
+      q.set("projection", "perspective");
+      q.set("eye", eye.map((v) => v.toFixed(4)).join(","));
+      q.set("yaw", state.walkPose.yaw.toFixed(2));
+      q.set("pitch", state.walkPose.pitch.toFixed(2));
+      q.set("fov", String(WALK_FOV));
+      q.set("near", "0.03");
+      q.set("far", "300");
+      q.set("w", String(size.w));
+      q.set("h", String(size.h));
+      return "/api/render?" + q.toString();
+    }
     if (vp.mode === "object") q.set("view", "object");
     else q.set("view", vp.mode);
     if (vp.mode === "proposal" && vp.proposalId) q.set("proposalId", vp.proposalId);
@@ -1635,7 +2179,7 @@
       $("vpMessage").classList.remove("on");
       if (meta) {
         vp.meta = meta;
-        if (vp.nav && vp.nav.framed && meta.center && Number.isFinite(meta.scale) && meta.scale > 0) {
+        if (state.cameraMode !== "walk" && vp.nav && vp.nav.framed && meta.center && Number.isFinite(meta.scale) && meta.scale > 0) {
           vp.nav.center = meta.center;
           vp.nav.scale = meta.scale * (FULL.w / meta.width);
         }
@@ -1659,6 +2203,14 @@
   }
 
   function updateViewportStats(meta) {
+    if (state.cameraMode === "walk" && state.walkPose) {
+      const eye = walkEyeMetres();
+      const preset = WALK_PRESETS.find((p) => p.id === state.walkPose.presetId);
+      const label = preset ? preset.label : "Custom";
+      $("vpStats").textContent =
+        `walk${state.walkCollide ? "" : " (ghost)"} · ${label} ${fmtM(state.walkPose.eyeHeightM)} m · eye (${fmtM(eye[0])}, ${fmtM(eye[1])}, ${fmtM(eye[2])}) m · yaw ${fmtM(state.walkPose.yaw, 0)}° · pitch ${fmtM(state.walkPose.pitch, 0)}°${meta && Number.isFinite(meta.ms) ? ` · ${Math.round(meta.ms)} ms` : ""}`;
+      return;
+    }
     if (vp.mode === "object") {
       const label = `model "${vp.objectId}" · ${vp.objectVariant === "candidate" ? "candidate" : "current"}`;
       $("vpStats").textContent =
@@ -1674,6 +2226,11 @@
   function ensureViewportAfterState() {
     const d = state.data;
     if (!d) return;
+    if (state.cameraMode === "walk") {
+      clearTimeout(vp.settleTimer);
+      requestViewport(false);
+      return;
+    }
     if (vp.mode === "object") {
       if (!vp.nav) {
         vp.nav = { yaw: ISO.yaw, elevation: ISO.elevation, center: null, scale: null, framed: true };
@@ -1862,6 +2419,7 @@
     const ctx = overlay.getContext("2d");
     ctx.clearRect(0, 0, overlay.width, overlay.height);
     const meta = vp.meta;
+    if (state.cameraMode === "walk") return;
     if (!meta || (vp.mode !== "accepted" && vp.mode !== "proposal")) return;
     const scaleF = Math.max(0.8, meta.width / 800);
     if (state.marquee) {
@@ -2009,6 +2567,7 @@
   }
 
   async function handleViewportClick(d) {
+    if (state.cameraMode === "walk") return;
     if (vp.mode !== "accepted" && vp.mode !== "proposal") return;
     const camera = cameraForSelection();
     if (!camera || !d.startPx) return;
@@ -2046,6 +2605,14 @@
 
   canvasEl.addEventListener("contextmenu", (e) => e.preventDefault());
   canvasEl.addEventListener("pointerdown", (e) => {
+    if (state.cameraMode === "walk") {
+      if (e.button !== 0 || !state.walkPose) return;
+      state.walkLooking = { x: e.clientX, y: e.clientY, pointerId: e.pointerId };
+      try { canvasEl.setPointerCapture(e.pointerId); } catch (_) {}
+      canvasEl.style.cursor = "grabbing";
+      e.preventDefault();
+      return;
+    }
     if (!vp.nav || !vp.meta) return;
     if (e.button !== 0 && e.button !== 1 && e.button !== 2) return;
     if (state.selectMode === "area" && e.button === 0 && !e.shiftKey) {
@@ -2083,6 +2650,20 @@
     e.preventDefault();
   });
   canvasEl.addEventListener("pointermove", (e) => {
+    if (state.cameraMode === "walk") {
+      const look = state.walkLooking;
+      if (look && e.pointerId === look.pointerId && state.walkPose) {
+        const dx = e.clientX - look.x;
+        const dy = e.clientY - look.y;
+        look.x = e.clientX;
+        look.y = e.clientY;
+        state.walkPose.yaw = (((state.walkPose.yaw - dx * 0.22) % 360) + 360) % 360;
+        state.walkPose.pitch = clamp(state.walkPose.pitch - dy * 0.22, -85, 85);
+        requestViewport(true);
+        scheduleWalkSettle(160);
+      }
+      return;
+    }
     const d = vp.dragging;
     if (!d || e.pointerId !== d.pointerId) return;
     if (d.mode === "area") {
@@ -2121,6 +2702,16 @@
     requestViewport(true);
   });
   function endVpDrag(e) {
+    if (state.cameraMode === "walk") {
+      const look = state.walkLooking;
+      if (look && (!e || e.pointerId === undefined || e.pointerId === look.pointerId)) {
+        try { canvasEl.releasePointerCapture(look.pointerId); } catch (_) {}
+        state.walkLooking = null;
+        canvasEl.style.cursor = "";
+        scheduleWalkSettle(40);
+      }
+      return;
+    }
     const d = vp.dragging;
     if (!d) return;
     if (e && e.pointerId !== undefined && e.pointerId !== d.pointerId) return;
@@ -2194,6 +2785,34 @@
 
   $("resetView").addEventListener("click", resetCamera);
   $("backToSceneBtn").addEventListener("click", () => switchChatTab("scene"));
+  $("walkModeToggle").addEventListener("click", toggleWalkCollision);
+  $("walkResetBtn").addEventListener("click", resetWalkPosition);
+  window.addEventListener("keydown", (e) => {
+    if (state.cameraMode !== "walk") return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const t = e.target;
+    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
+    const key = walkKeyName(e);
+    if (!key) return;
+    if (key !== "run") e.preventDefault();
+    state.walkKeys.add(key);
+    startWalkLoop();
+  });
+  window.addEventListener("keyup", (e) => {
+    if (state.cameraMode !== "walk") return;
+    const key = walkKeyName(e);
+    if (!key) return;
+    state.walkKeys.delete(key);
+    const anyMove =
+      state.walkKeys.has("fwd") || state.walkKeys.has("back") || state.walkKeys.has("left") || state.walkKeys.has("right") || state.walkKeys.has("up") || state.walkKeys.has("down");
+    if (!anyMove) scheduleWalkSettle(110);
+  });
+  window.addEventListener("blur", () => {
+    if (state.cameraMode === "walk") {
+      state.walkKeys.clear();
+      scheduleWalkSettle(80);
+    }
+  });
   $("clearSelections").addEventListener("click", clearSelections);
   function setObjectViewVariant(objectId, variant) {
     snapshotCameraExplicit();
@@ -2565,6 +3184,7 @@
     renderComposer();
     renderViewModeButtons();
     renderReviewPanel();
+    renderCameraModeChrome();
     drawOverlay();
   }
 
@@ -2622,6 +3242,7 @@
 
   // Jump from an inspector placement row to that placement in the Scene/Instances surface.
   function goToPlacement(instanceId, objectId) {
+    if (state.cameraMode === "walk") exitWalkMode();
     state.inspectedObjectId = null;
     state.tab = "instances";
     const wasObjectMode = vp.mode === "object";
@@ -2654,6 +3275,7 @@
   }
 
   async function placeModelInScene(objectId) {
+    if (state.cameraMode === "walk") exitWalkMode();
     if (!state.modelRefs.some((r) => r.objectId === objectId)) state.modelRefs.push({ objectId });
     state.composerTarget = null;
     state.inspectedObjectId = null;
@@ -2702,6 +3324,7 @@
 
   // Full isolated editing view is entered only via the explicit Edit object action.
   function openObjectEdit(objectId) {
+    if (state.cameraMode === "walk") exitWalkMode();
     if (!state.openObjectTabs.includes(objectId)) state.openObjectTabs.push(objectId);
     state.chatTab = objectId;
     state.inspectedObjectId = objectId;
@@ -2726,6 +3349,7 @@
       renderAllUi();
       if (vp.mode !== "object") ensureViewportAfterState();
     } else {
+      if (state.cameraMode === "walk") exitWalkMode();
       state.inspectedObjectId = tab;
       state.tab = "objects";
       const rec = state.data?.objectEdits?.[tab];
@@ -3373,6 +3997,7 @@
   });
 
   renderPresetButtons();
+  renderCameraModeButtons();
   renderViewModeButtons();
   renderSelectModes();
   updateSendDisabled();

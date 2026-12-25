@@ -83,3 +83,99 @@ export function cameraBasis(yawDeg: number, elevationDeg: number): CameraBasis {
   ];
   return { yaw: yawDeg, elevation: elevationDeg, forward, right, up };
 }
+
+// --- perspective / walkthrough camera --------------------------------------
+
+export const DEFAULT_PERSPECTIVE_FOV = 70;
+
+export interface PerspectiveCameraSpec {
+  /** Eye position in world coordinate units (metres / metersPerUnit). */
+  eye: Vec3;
+  /** Same yaw convention as the orthographic camera: 0 looks north (-y), grows toward east. */
+  yaw: number;
+  /** Look up/down in degrees: 0 horizon, positive looks up. */
+  pitch?: number;
+  /** Vertical field of view in degrees (default 70). */
+  fov?: number;
+  near?: number;
+  far?: number;
+}
+
+export interface ResolvedPerspectiveCamera {
+  eye: Vec3;
+  yaw: number;
+  pitch: number;
+  fov: number;
+  near: number;
+  far: number;
+}
+
+export function resolvePerspectiveCamera(input: PerspectiveCameraSpec): ResolvedPerspectiveCamera {
+  if (!input || !Array.isArray(input.eye) || input.eye.length !== 3 || !input.eye.every((n) => typeof n === "number" && Number.isFinite(n))) {
+    throw new Error("perspective eye must be [x, y, z] finite numbers");
+  }
+  if (!Number.isFinite(input.yaw)) throw new Error("perspective yaw must be a finite number");
+  const pitch = input.pitch ?? 0;
+  if (!Number.isFinite(pitch)) throw new Error("perspective pitch must be a finite number");
+  if (pitch < -90 || pitch > 90) throw new Error("perspective pitch must be between -90 and 90 degrees");
+  const fov = input.fov ?? DEFAULT_PERSPECTIVE_FOV;
+  if (!Number.isFinite(fov) || fov < 10 || fov > 150) throw new Error("perspective fov must be between 10 and 150 degrees");
+  const near = input.near ?? 0.001;
+  const far = input.far ?? 1e12;
+  if (!Number.isFinite(near) || near < 0) throw new Error("perspective near must be >= 0");
+  if (!Number.isFinite(far) || far <= near) throw new Error("perspective far must be > near");
+  return {
+    eye: [input.eye[0], input.eye[1], input.eye[2]],
+    yaw: ((input.yaw % 360) + 360) % 360,
+    pitch,
+    fov,
+    near,
+    far,
+  };
+}
+
+export interface PerspectiveBasis {
+  /** Unit view direction. */
+  forward: Vec3;
+  /** Unit screen-right vector (horizontal). */
+  right: Vec3;
+  /** Unit screen-up vector. */
+  up: Vec3;
+}
+
+export function perspectiveBasis(yawDeg: number, pitchDeg: number): PerspectiveBasis {
+  const yaw = (yawDeg * Math.PI) / 180;
+  const pitch = (pitchDeg * Math.PI) / 180;
+  const sy = Math.sin(yaw), cy = Math.cos(yaw);
+  const sp = Math.sin(pitch), cp = Math.cos(pitch);
+  const forward: Vec3 = [-sy * cp, -cy * cp, sp];
+  const right: Vec3 = [cy, -sy, 0];
+  // up = forward × right
+  const up: Vec3 = [
+    forward[1] * right[2] - forward[2] * right[1],
+    forward[2] * right[0] - forward[0] * right[2],
+    forward[0] * right[1] - forward[1] * right[0],
+  ];
+  return { forward, right, up };
+}
+
+/**
+ * Ray direction through a pixel centre. Pixel coordinates use the image
+ * convention (px right, py down); `ndcX`/`ndcY` are in [-1, 1] with +y up.
+ */
+export function perspectiveRayDirection(
+  basis: PerspectiveBasis,
+  fovDeg: number,
+  aspect: number,
+  ndcX: number,
+  ndcY: number,
+): Vec3 {
+  const t = Math.tan(((fovDeg * Math.PI) / 180) / 2);
+  const x = ndcX * t * aspect;
+  const y = ndcY * t;
+  const dx = basis.forward[0] + basis.right[0] * x + basis.up[0] * y;
+  const dy = basis.forward[1] + basis.right[1] * x + basis.up[1] * y;
+  const dz = basis.forward[2] + basis.right[2] * x + basis.up[2] * y;
+  const len = Math.hypot(dx, dy, dz) || 1;
+  return [dx / len, dy / len, dz / len];
+}

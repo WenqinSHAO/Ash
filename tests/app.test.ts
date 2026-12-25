@@ -1071,3 +1071,63 @@ test("M1 app server: object edit sandbox — candidate render, save update all p
     await app.close();
   }
 });
+
+test("M1 app server: perspective render endpoint and walkthrough nav grid", async () => {
+  const app = await startAppServer({ projectDir: tempDir(), port: 0, mock: true });
+  try {
+    // build the mock room first
+    await fetch(app.url + "/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "build bedroom" }),
+    });
+    const st = await waitFor(async () => {
+      const s = await (await fetch(app.url + "/api/state")).json();
+      return s.activeRun === null && s.proposals.length === 1 && s.proposals[0].status === "pending" ? s : null;
+    }, 10000, "mock proposal");
+    const acc = await fetch(app.url + `/api/proposals/${st.proposals[0].id}/accept-all`, { method: "POST" });
+    assert.equal((await acc.json()).ok, true);
+
+    // perspective view inside the bedroom looking north toward the window wall
+    const res = await fetch(
+      app.url + "/api/render?view=accepted&projection=perspective&eye=2.0,2.0,1.65&yaw=0&pitch=0&fov=70&near=0.03&far=300&w=200&h=150",
+    );
+    assert.equal(res.status, 200);
+    const meta = JSON.parse(res.headers.get("X-Ash-Meta") || "{}");
+    assert.equal(meta.projection, "perspective");
+    assert.deepEqual(meta.eyeMetres, [2, 2, 1.65]);
+    assert.equal(meta.yaw, 0);
+    assert.equal(meta.pitch, 0);
+    assert.equal(meta.fov, 70);
+    assert.equal(meta.width, 200);
+    assert.equal(meta.height, 150);
+    assert.ok(meta.opaquePixels > 1000, `perspective interior should render geometry (${meta.opaquePixels})`);
+
+    const missingEye = await fetch(app.url + "/api/render?view=accepted&projection=perspective&w=100&h=80");
+    assert.equal(missingEye.status, 400);
+    assert.match(await missingEye.text(), /eye=x,y,z/);
+    const badFov = await fetch(app.url + "/api/render?view=accepted&projection=perspective&eye=2,2,1.65&fov=5&w=100&h=80");
+    assert.equal(badFov.status, 400);
+    const badPitch = await fetch(app.url + "/api/render?view=accepted&projection=perspective&eye=2,2,1.65&pitch=95&w=100&h=80");
+    assert.equal(badPitch.status, 400);
+    const objectPersp = await fetch(app.url + "/api/render?view=object&objectId=bedroom&projection=perspective&eye=0,0,0&w=100&h=80");
+    assert.equal(objectPersp.status, 400);
+
+    // navigation occupancy grid
+    const navRes = await fetch(app.url + "/api/nav?cell=0.1");
+    assert.equal(navRes.status, 200);
+    const nav = await navRes.json();
+    assert.equal(nav.ok, true);
+    assert.equal(nav.cellMetres, 0.1);
+    assert.ok(Array.isArray(nav.min) && nav.min.length === 3);
+    assert.ok(Array.isArray(nav.dims) && nav.dims.length === 3);
+    assert.ok(nav.dims[0] >= 40 && nav.dims[1] >= 30 && nav.dims[2] >= 25, `apartment grid dims ${nav.dims}`);
+    const bits = Buffer.from(nav.occupancyBase64, "base64");
+    assert.ok(bits.length >= Math.ceil((nav.dims[0] * nav.dims[1] * nav.dims[2]) / 8));
+    assert.ok(bits.some((b: number) => b !== 0), "grid has occupied cells");
+    const badCell = await fetch(app.url + "/api/nav?cell=0.9");
+    assert.equal(badCell.status, 400);
+  } finally {
+    await app.close();
+  }
+});
