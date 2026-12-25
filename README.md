@@ -146,6 +146,12 @@ DSL_REFERENCE.md    the object-script reference written for an LLM
   mirrored cells only; `stamp` handles string-art details; full JS loops with
   `noise2D` / `fbm2D` carry organic shapes. Six scripts needed no API additions
   beyond the documented surface.
+- **Physical scale (added post-M0)** — every object carries a `density`
+  (voxels per metre, default 20, chosen by the agent per object); a world may
+  set `metersPerUnit` (e.g. `0.001` for millimetres) and instance scale is
+  derived from density, so mixed-density objects render together with correct
+  occlusion. Scripts see `DENSITY`. Perspective walkthrough, LOD tiers and
+  progressive refinement are specified in `CORE_CONTRACT.md` §7.
 - **Sandbox** — fresh `node:vm` realm per run; no `Math.random`, `Date`, eval,
   files, network, timers, `process` or `console`; 5 s timeout, 64 KiB source,
   256×256×128 stack limit, line-annotated errors. **Caveat:** `node:vm` is not

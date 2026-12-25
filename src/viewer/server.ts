@@ -12,7 +12,7 @@ import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { CameraSpec, Vec3 } from "../core/camera.ts";
-import { instanceAABB, unionAABB, type ObjectVersion, type World } from "../core/model.ts";
+import { instanceAABB, instanceScale, unionAABB, type ObjectVersion, type World } from "../core/model.ts";
 import { encodePng } from "../core/png.ts";
 import { renderObject, renderWorld } from "../core/render.ts";
 import { runScript } from "../dsl/sandbox.ts";
@@ -146,8 +146,9 @@ export async function startViewerServer(options: ViewerOptions = {}): Promise<Vi
     let clipMax = 0;
     const boxes = world.instances.map((inst) => {
       const obj = world.objects[inst.objectId];
-      clipMax = Math.max(clipMax, inst.origin[2] + obj.h);
-      return instanceAABB(obj, inst);
+      const scale = instanceScale(obj, world);
+      clipMax = Math.max(clipMax, inst.origin[2] + obj.h * scale);
+      return instanceAABB(obj, inst, scale);
     });
     const bounds = unionAABB(boxes);
     if (!bounds) throw new Error("scene is empty");

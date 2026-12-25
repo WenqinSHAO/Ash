@@ -10,8 +10,10 @@ environment of their own. Read this whole page before writing a script.
   builder created by `stack(...)`.
 - It is **synchronous**, at most **64 KiB**, and must finish within **5 seconds**.
 - Same source + `SEED` → identical voxels. Always.
-- Available globals: `SEED`, `stack`, `rng`, `noise2D`, `fbm2D`, `mix`, `shade`,
-  `ramp` (below), plus ordinary JavaScript built-ins (`Math`, arrays, etc.).
+- Available globals: `SEED`, `DENSITY`, `stack`, `rng`, `noise2D`, `fbm2D`,
+  `mix`, `shade`, `ramp` (below), plus ordinary JavaScript built-ins (`Math`,
+  arrays, etc.). `DENSITY` is the object's art-grid density in voxels per metre
+  (default 20).
 - Not available: `Math.random()` (throws), `Date`, `eval`/`Function`, files,
   network, timers, `process`, `console`, imports. No randomness except the
   seeded helpers.
@@ -152,6 +154,27 @@ function pick(palette, t) {
   return palette[Math.round(k * (palette.length - 1))];
 }
 ```
+
+## Physical scale and density
+
+Objects carry a `density` in voxels per metre, passed to the script as
+`DENSITY` (default 20 = 5 cm voxels). The agent chooses it per object. If a
+script should work at several densities (LOD tiers, progressive refinement),
+lay geometry out from metres and gate fine details on density:
+
+```js
+const V = (metres) => Math.round(metres * DENSITY);
+// 4 m × 3 m bedroom at DENSITY 20 -> 80 × 60 voxels
+s.box([V(0.2), V(0.2), 0], [V(3.8), V(2.8), V(2.5)], "#d9c6a0");
+if (DENSITY >= 80) {
+  // small details only when the grid is fine enough (bolts, hinges, labels)
+}
+```
+
+A script that ignores `DENSITY` simply has one native density. Under
+orthographic projection density does not change physical size — it controls
+granularity; camera zoom controls on-screen pixels. See `CORE_CONTRACT.md` §7
+for the recommended density palette and how refinement/LOD use it.
 
 ## Limits and errors
 

@@ -128,5 +128,12 @@ A local quick viewer (`npm run viewer`) sits on top of the same canonical
 renderer for interactive orbit / pan / zoom / layer-clip inspection of the
 samples and the placed scene. It is a development tool, not the M1 app.
 
+Scale direction settled 25 December 2026: metres are the physical truth;
+objects carry a density in voxels per metre chosen by the agent (default 20),
+and density can increase over time — coarse facades first, interiors and props
+added later as higher-density objects or refined versions. Perspective
+navigation is the eventual walkthrough mode; orthographic remains the canonical
+review projection. See `CORE_CONTRACT.md` §7.
+
 M1 remains the vertical slice: draft/proposal/review with revisions and locks,
 the agent tool set and thin harness, and the local app UI.

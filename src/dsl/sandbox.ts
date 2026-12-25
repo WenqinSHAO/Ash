@@ -11,7 +11,7 @@
 
 import vm from "node:vm";
 import { mix, ramp, shade } from "../core/color.ts";
-import { makeObjectVersion, type ObjectVersion } from "../core/model.ts";
+import { DEFAULT_DENSITY, makeObjectVersion, type ObjectVersion } from "../core/model.ts";
 import { createRng, fbm2D, noise2D, type FbmOptions } from "../core/noise.ts";
 import { LIMITS, StackBuilder, type StackHint } from "../core/stack.ts";
 
@@ -24,6 +24,8 @@ export interface RunScriptOptions {
   id?: string;
   /** Seed available to the script as SEED and as the default for rng/noise. */
   seed?: number;
+  /** Art-grid density in voxels per metre (default 20); exposed as DENSITY. */
+  density?: number;
   timeoutMs?: number;
 }
 
@@ -115,11 +117,18 @@ export function runScript(source: string, opts: RunScriptOptions = {}): ObjectVe
   if (!Number.isFinite(seed)) {
     throw new ScriptError("seed must be a finite number", { sourceName: name });
   }
+  const density = opts.density ?? DEFAULT_DENSITY;
+  if (!Number.isFinite(density) || density <= 0) {
+    throw new ScriptError(`density must be > 0 voxels per metre (got ${String(opts.density)})`, {
+      sourceName: name,
+    });
+  }
   const timeoutMs = opts.timeoutMs ?? LIMITS.scriptMs;
   const filename = `${name}.js`;
 
   const sandbox: Record<string, unknown> = {
     SEED: seed,
+    DENSITY: density,
     stack: (hint?: unknown) => new StackBuilder(hint as StackHint | undefined),
     rng: (s?: number) => createRng(s ?? seed),
     noise2D: (x: number, y: number, s?: number) => noise2D(x, y, s ?? seed),
@@ -166,6 +175,7 @@ export function runScript(source: string, opts: RunScriptOptions = {}): ObjectVe
     d: finished.d,
     h: finished.h,
     voxels: finished.voxels,
+    density,
     script: source,
     seed,
     dslVersion: DSL_VERSION,

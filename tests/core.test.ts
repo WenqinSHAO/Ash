@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mix, parseColor, ramp, shade, toHex } from "../src/core/color.ts";
 import {
   instanceAABB,
+  instanceScale,
   localToWorldOffset,
   placeInstance,
   createWorld,
@@ -327,6 +328,65 @@ test("mirror fills empty mirrored cells only and never overwrites", () => {
   assert.equal(o.stats.voxels, 2);
   assert.equal(toHex(o.voxels[0]), "#ff0000");
   assert.equal(toHex(o.voxels[1]), "#00ff00");
+});
+
+test("density is object metadata and DENSITY is exposed to scripts", () => {
+  const dflt = obj(`const s = stack(); s.set(0, 0, 0, DENSITY > 30 ? "#ff0000" : "#0000ff"); return s;`, "dens-default");
+  assert.equal(dflt.density, 20);
+  assert.equal(toHex(dflt.voxels[0]), "#0000ff");
+  const dense = runScript(
+    `const s = stack(); s.set(0, 0, 0, DENSITY === 80 ? "#ff0000" : "#0000ff"); return s;`,
+    { name: "dens-80", density: 80 },
+  );
+  assert.equal(dense.density, 80);
+  assert.equal(toHex(dense.voxels[0]), "#ff0000");
+  assert.throws(
+    () => runScript(`return stack();`, { name: "dens-bad", density: 0 }),
+    /density must be > 0/,
+  );
+});
+
+test("metric world: mixed densities compose with per-instance scale", () => {
+  const world = createWorld({ metersPerUnit: 0.001 }); // millimetre world
+  const cube = (name: string, density: number, color: string) =>
+    runScript(
+      `const s = stack({ w: 2, d: 2, h: 2 }); s.box([0, 0, 0], [1, 1, 1], "${color}"); return s;`,
+      { name, density },
+    );
+  const room = cube("room", 20, "#ff0000"); // 50 mm per voxel -> 100 mm cube
+  const prop = cube("prop", 100, "#0000ff"); // 10 mm per voxel -> 20 mm cube
+  assert.equal(instanceScale(room, world), 50);
+  assert.equal(instanceScale(prop, world), 10);
+  assert.equal(instanceScale(room, createWorld()), 1, "unitless worlds stay at scale 1");
+
+  addObject(world, room);
+  addObject(world, prop);
+  const a = placeInstance(world, { objectId: "room", at: [0, 0, 0], id: "a" });
+  const b = placeInstance(world, { objectId: "prop", at: [50, 50, 100], anchor: "ground-center", id: "b" });
+  assert.deepEqual(a.origin, [0, 0, 0]);
+  assert.deepEqual(b.origin, [40, 40, 100], "ground-center accounts for scaled extents (20 mm / 2)");
+  assert.deepEqual(instanceAABB(room, a, 50), { min: [0, 0, 0], max: [100, 100, 100] });
+  assert.deepEqual(instanceAABB(prop, b, 10), { min: [40, 40, 100], max: [60, 60, 120] });
+
+  // Top view: the fine 20 mm prop rests on top of the coarse 100 mm room cube.
+  const r = renderWorld(world, {
+    camera: { preset: "top", target: [50, 50, 50], scale: 0.5 },
+    size: [100, 100],
+  });
+  const at = (img: { pixels: Uint32Array; width: number }, x: number, y: number): number =>
+    img.pixels[y * img.width + x];
+  assert.equal(toHex(at(r, 49, 49)), "#0000ff", "fine prop visible on top");
+  assert.equal(toHex(at(r, 30, 30)), "#ff0000", "coarse room around it");
+  assert.equal(at(r, 5, 5), 0, "transparent background");
+  assert.equal(r.meta.opaquePixels, 2500, "50×50 px room footprint");
+
+  // Clip is in world units: cutting below the prop hides it, leaving the room.
+  const clipped = renderWorld(world, {
+    camera: { preset: "top", target: [50, 50, 50], scale: 0.5 },
+    size: [100, 100],
+    clip: [0, 100],
+  });
+  assert.equal(toHex(at(clipped, 49, 49)), "#ff0000", "clip in world units hides the prop");
 });
 
 test("PNG encoder and contact sheet produce valid structures", () => {

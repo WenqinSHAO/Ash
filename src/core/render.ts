@@ -8,6 +8,7 @@ import { cameraBasis, resolveCamera, type CameraInput, type Vec3 } from "./camer
 import { makeImage, type Image } from "./png.ts";
 import {
   instanceAABB,
+  instanceScale,
   unionAABB,
   worldToLocalPoint,
   worldToLocalVector,
@@ -22,7 +23,11 @@ export interface RenderOptions {
   camera?: CameraInput;
   /** Output image size in pixels; default [384, 288]; max 1024×1024. */
   size?: [number, number];
-  /** Keep only voxels whose z (world z, or local z for isolated objects) is in [z0, z1). */
+  /**
+   * Keep only voxels whose z lies in [z0, z1): world units for world renders
+   * (millimetres in a metric world; local voxels in a unitless world) and
+   * local voxel layers for isolated object renders.
+   */
   clip?: [number, number];
   /** Fraction of the frame auto-fit bounds may occupy (0, 1]; default 0.9. */
   margin?: number;
@@ -53,6 +58,8 @@ interface RenderItem {
   object: ObjectVersion;
   origin: [number, number, number];
   yaw: Yaw;
+  /** World coordinate units per local voxel (1 in unitless worlds). */
+  scale: number;
   aabb: AABB;
   /** Order in the instance list, for deterministic tie-breaking. */
   order: number;
@@ -157,13 +164,16 @@ function firstOpaque(
   tEnter: number,
   tExit: number,
   zOrigin: number,
+  zScale: number,
   clip: [number, number] | undefined,
   limitT: number,
 ): VoxelHit | null {
   const w = obj.w;
   const d = obj.d;
   const h = obj.h;
-  const eps = 1e-6;
+  // t is measured in world units; local ray direction has magnitude 1 / zScale,
+  // so a 1e-6-local-voxel nudge is 1e-6 * zScale in t.
+  const eps = 1e-6 * zScale;
   let t = tEnter + eps;
   if (t >= tExit || t >= limitT) return null;
 
@@ -200,9 +210,9 @@ function firstOpaque(
   const voxels = obj.voxels;
   const maxSteps = w + d + h + 8;
   for (let step = 0; step < maxSteps; step++) {
-    if (t > tExit + 1e-6 || t >= limitT) return null;
+    if (t > tExit + eps || t >= limitT) return null;
     if (cx < 0 || cx >= w || cy < 0 || cy >= d || cz < 0 || cz >= h) return null;
-    const wz = zOrigin + cz;
+    const wz = zOrigin + zScale * cz;
     if (clip === undefined || (wz >= clip[0] && wz < clip[1])) {
       const c = voxels[cx + w * (cy + d * cz)];
       if (c !== 0) return { color: c, t };
@@ -328,22 +338,24 @@ function renderItems(items: RenderItem[], options: RenderOptions): RenderResult 
         if (te >= bestT) break;
         const item = items[hitIndex[k]];
         const obj = item.object;
-        const rx = ox - item.origin[0];
-        const ry = oy - item.origin[1];
-        const rz = oz - item.origin[2];
+        const s = item.scale;
+        const rx = (ox - item.origin[0]) / s;
+        const ry = (oy - item.origin[1]) / s;
+        const rz = (oz - item.origin[2]) / s;
         const [lx, ly] = worldToLocalPoint(rx, ry, obj.w, obj.d, item.yaw);
-        const [ldx, ldy] = worldToLocalVector(f[0], f[1], item.yaw);
+        const [ldx0, ldy0] = worldToLocalVector(f[0], f[1], item.yaw);
         const found = firstOpaque(
           obj,
           lx,
           ly,
           rz,
-          ldx,
-          ldy,
-          f[2],
+          ldx0 / s,
+          ldy0 / s,
+          f[2] / s,
           te,
           hitExit[k],
           item.origin[2],
+          s,
           clip,
           bestT,
         );
@@ -378,7 +390,7 @@ function renderItems(items: RenderItem[], options: RenderOptions): RenderResult 
 export function renderObject(object: ObjectVersion, options: RenderOptions = {}): RenderResult {
   const aabb: AABB = { min: [0, 0, 0], max: [object.w, object.d, object.h] };
   return renderItems(
-    [{ object, origin: [0, 0, 0], yaw: 0, aabb, order: 0 }],
+    [{ object, origin: [0, 0, 0], yaw: 0, scale: 1, aabb, order: 0 }],
     options,
   );
 }
@@ -388,7 +400,15 @@ export function renderWorld(world: World, options: RenderOptions = {}): RenderRe
   const items: RenderItem[] = world.instances.map((inst: Instance, i: number) => {
     const object = world.objects[inst.objectId];
     if (!object) throw new Error(`instance "${inst.id}" references unknown object "${inst.objectId}"`);
-    return { object, origin: inst.origin, yaw: inst.yaw, aabb: instanceAABB(object, inst), order: i };
+    const scale = instanceScale(object, world);
+    return {
+      object,
+      origin: inst.origin,
+      yaw: inst.yaw,
+      scale,
+      aabb: instanceAABB(object, inst, scale),
+      order: i,
+    };
   });
   return renderItems(items, options);
 }

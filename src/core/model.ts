@@ -9,13 +9,19 @@ export interface ObjectStats {
   colors: number;
 }
 
+/** Default art-grid density in voxels per metre (5 cm voxels): interiors/furniture. */
+export const DEFAULT_DENSITY = 20;
+
 export interface ObjectVersion {
   id: string;
   name: string;
+  /** Local voxel dimensions. Physical size is w/h/d ÷ density metres. */
   w: number;
   d: number;
   h: number;
   voxels: Uint32Array;
+  /** Art-grid density in voxels per metre (default 20). Chosen per object. */
+  density: number;
   /** Provenance: the script, seed and DSL version that built this object. */
   script: string;
   seed: number;
@@ -42,6 +48,12 @@ export interface World {
   palette: PaletteEntry[];
   objects: Record<string, ObjectVersion>;
   instances: Instance[];
+  /**
+   * Physical metres per world coordinate unit for metric scenes (e.g. 0.001
+   * for a millimetre world). Unset means a unitless playground world: one
+   * world unit is one local voxel for every object.
+   */
+  metersPerUnit?: number;
 }
 
 export interface AABB {
@@ -84,6 +96,7 @@ export function makeObjectVersion(input: {
   d: number;
   h: number;
   voxels: Uint32Array;
+  density?: number;
   script: string;
   seed: number;
   dslVersion: string;
@@ -91,6 +104,10 @@ export function makeObjectVersion(input: {
   const hash = hashVoxels(input.w, input.d, input.h, input.voxels);
   const stats = computeStats(input.voxels);
   if (stats.voxels === 0) throw new Error("object has no opaque voxels");
+  const density = input.density ?? DEFAULT_DENSITY;
+  if (!Number.isFinite(density) || density <= 0) {
+    throw new Error(`object density must be > 0 voxels per metre (got ${String(input.density)})`);
+  }
   return {
     id: input.id ?? input.name,
     name: input.name,
@@ -98,6 +115,7 @@ export function makeObjectVersion(input: {
     d: input.d,
     h: input.h,
     voxels: input.voxels,
+    density,
     script: input.script,
     seed: input.seed,
     dslVersion: input.dslVersion,
@@ -167,12 +185,31 @@ export function worldToLocalPoint(
   }
 }
 
-export function instanceAABB(object: ObjectVersion, instance: Instance): AABB {
+/**
+ * World coordinate units per local voxel of an object in a world.
+ * Unitless worlds (no metersPerUnit) use 1; metric worlds derive it from the
+ * object's density: e.g. density 20 vox/m in a millimetre world (0.001) -> 50.
+ */
+export function instanceScale(
+  object: Pick<ObjectVersion, "density">,
+  world: Pick<World, "metersPerUnit">,
+): number {
+  if (!Number.isFinite(object.density) || object.density <= 0) {
+    throw new Error(`object density must be > 0 voxels per metre (got ${String(object.density)})`);
+  }
+  if (world.metersPerUnit === undefined) return 1;
+  if (!Number.isFinite(world.metersPerUnit) || world.metersPerUnit <= 0) {
+    throw new Error(`world metersPerUnit must be > 0 (got ${String(world.metersPerUnit)})`);
+  }
+  return 1 / (object.density * world.metersPerUnit);
+}
+
+export function instanceAABB(object: ObjectVersion, instance: Instance, scale = 1): AABB {
   const { rw, rd, h } = rotatedDims(object, instance.yaw);
   const [ox, oy, oz] = instance.origin;
   return {
     min: [ox, oy, oz],
-    max: [ox + rw, oy + rd, oz + h],
+    max: [ox + rw * scale, oy + rd * scale, oz + h * scale],
   };
 }
 
@@ -191,8 +228,21 @@ export function unionAABB(boxes: AABB[]): AABB | null {
 
 // --- world helpers ----------------------------------------------------------
 
-export function createWorld(): World {
-  return { palette: [], objects: {}, instances: [] };
+export interface WorldOptions {
+  /** Physical metres per world coordinate unit (e.g. 0.001 for millimetres). */
+  metersPerUnit?: number;
+}
+
+export function createWorld(opts: WorldOptions = {}): World {
+  if (
+    opts.metersPerUnit !== undefined &&
+    (!Number.isFinite(opts.metersPerUnit) || opts.metersPerUnit <= 0)
+  ) {
+    throw new Error(`metersPerUnit must be > 0 (got ${String(opts.metersPerUnit)})`);
+  }
+  const world: World = { palette: [], objects: {}, instances: [] };
+  if (opts.metersPerUnit !== undefined) world.metersPerUnit = opts.metersPerUnit;
+  return world;
 }
 
 export function addObject(world: World, object: ObjectVersion): void {
@@ -228,9 +278,14 @@ export function placeInstance(world: World, spec: PlaceSpec): Instance {
     throw new Error(`anchor must be "origin" or "ground-center" (got ${String(anchor)})`);
   }
   const { rw, rd } = rotatedDims(object, yaw);
+  const scale = instanceScale(object, world);
   const origin: [number, number, number] =
     anchor === "ground-center"
-      ? [at[0] - Math.floor(rw / 2), at[1] - Math.floor(rd / 2), at[2]]
+      ? [
+          at[0] - Math.floor((rw * scale) / 2),
+          at[1] - Math.floor((rd * scale) / 2),
+          at[2],
+        ]
       : [at[0], at[1], at[2]];
 
   let id = spec.id;
