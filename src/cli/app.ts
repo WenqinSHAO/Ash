@@ -9,8 +9,9 @@ import path from "node:path";
 import { startAppServer } from "../app/server.ts";
 import { configuredDeepSeekModel, modelSupportsVision } from "../agent/deepseek.ts";
 
-function parseArgs(argv: string[]): { project: string; port: number; mock: boolean } {
+function parseArgs(argv: string[]): { project: string; port: number; mock: boolean; projectsRoot?: string } {
   let project = "projects/default";
+  let projectsRoot: string | undefined;
   let port = 4400;
   let mock = process.env.ASH_MOCK === "1";
   for (let i = 0; i < argv.length; i++) {
@@ -19,6 +20,10 @@ function parseArgs(argv: string[]): { project: string; port: number; mock: boole
       const v = argv[++i];
       if (!v) throw new Error("--project needs a folder path");
       project = v;
+    } else if (a === "--projects-root") {
+      const v = argv[++i];
+      if (!v) throw new Error("--projects-root needs a folder path");
+      projectsRoot = v;
     } else if (a === "--port") {
       const v = Number(argv[++i]);
       if (!Number.isInteger(v) || v < 0 || v > 65535) throw new Error("--port must be an integer 0..65535");
@@ -28,9 +33,10 @@ function parseArgs(argv: string[]): { project: string; port: number; mock: boole
     } else if (a === "--help" || a === "-h") {
       console.log(
         [
-          "Usage: npm run app -- [--project <folder>] [--port N] [--mock]",
+          "Usage: npm run app -- [--project <folder>] [--projects-root <folder>] [--port N] [--mock]",
           "",
-          "  --project <folder>   project folder (default projects/default; created if missing)",
+          "  --project <folder>      project folder (default projects/default; created if missing)",
+          "  --projects-root <folder> folder listed in the UI Projects menu (default: parent of --project)",
           "  --port N             local port (default 4400)",
           "  --mock               use the scripted demo agent (no API key needed)",
           "",
@@ -45,10 +51,10 @@ function parseArgs(argv: string[]): { project: string; port: number; mock: boole
       throw new Error(`unknown argument "${a}" (try --help)`);
     }
   }
-  return { project, port, mock };
+  return { project, port, mock, ...(projectsRoot ? { projectsRoot } : {}) };
 }
 
-let args: { project: string; port: number; mock: boolean };
+let args: { project: string; port: number; mock: boolean; projectsRoot?: string };
 try {
   args = parseArgs(process.argv.slice(2));
 } catch (err) {
@@ -57,13 +63,19 @@ try {
 }
 
 try {
-  const app = await startAppServer({ projectDir: args.project, port: args.port, mock: args.mock });
+  const app = await startAppServer({
+    projectDir: args.project,
+    port: args.port,
+    mock: args.mock,
+    ...(args.projectsRoot ? { projectsRoot: args.projectsRoot } : {}),
+  });
   const model = configuredDeepSeekModel();
   const backend = args.mock
     ? "mock demo (scripted bedroom + bed; no model calls)"
     : `DeepSeek thin harness (model ${model})`;
   console.log(`Ash M1 app: ${app.url}`);
   console.log(`project: ${path.resolve(args.project)}`);
+  console.log(`projects root: ${path.resolve(args.projectsRoot ?? path.dirname(path.resolve(args.project)))}`);
   console.log(`backend: ${backend}`);
   if (!args.mock && !process.env.DEEPSEEK_API_KEY) {
     console.warn("DEEPSEEK_API_KEY is not set — agent requests will fail until you export it (or run with --mock).");

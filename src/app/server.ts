@@ -39,6 +39,8 @@ const INDEX_HTML_PATH = path.join(HERE, "index.html");
 
 export interface AppServerOptions {
   projectDir: string;
+  /** Folder that contains project folders for the UI Open/Create menu (default: parent of projectDir). */
+  projectsRoot?: string;
   port?: number;
   host?: string;
   /** Use the scripted mock agent instead of DeepSeek (keyless demo/tests). */
@@ -169,8 +171,9 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
   if (!Number.isInteger(portWanted) || portWanted < 0 || portWanted > 65535) {
     throw new Error(`invalid port ${portWanted}`);
   }
-  const projectDir = path.resolve(options.projectDir);
-  const store = ProjectStore.open(projectDir, { createIfMissing: true, name: path.basename(projectDir) });
+  let projectDir = path.resolve(options.projectDir);
+  let store = ProjectStore.open(projectDir, { createIfMissing: true, name: path.basename(projectDir) });
+  const projectsRoot = path.resolve(options.projectsRoot ?? path.dirname(projectDir));
   const mock = options.mock === true;
   const model = mock ? "mock-apartment" : configuredDeepSeekModel();
   const visionCapable = mock ? true : modelSupportsVision(model);
@@ -257,6 +260,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
     for (const rec of store.listObjectEdits()) objectEdits[rec.objectId] = rec;
     return {
       project: {
+        id: path.basename(projectDir),
         name: info.name,
         metersPerUnit: mpu,
         defaultDensity: info.defaultDensity,
@@ -654,6 +658,101 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
     return { ok: true, objectId: newId, name, revision, sourceObjectId: objectId };
   }
 
+  interface ProjectListEntry {
+    id: string;
+    name: string;
+    currentRevision: number;
+    maxRevision: number;
+    createdAt: string;
+    modifiedAt: string;
+    current: boolean;
+  }
+
+  function validProjectId(id: string): boolean {
+    return /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(id) && !id.includes("..");
+  }
+
+  function projectList(): ProjectListEntry[] {
+    const entries: ProjectListEntry[] = [];
+    let dirents: fs.Dirent[] = [];
+    try {
+      dirents = fs.readdirSync(projectsRoot, { withFileTypes: true });
+    } catch {
+      return entries;
+    }
+    for (const dirent of dirents) {
+      if (!dirent.isDirectory() || dirent.name.startsWith(".")) continue;
+      const dir = path.join(projectsRoot, dirent.name);
+      const projectFile = path.join(dir, "project.json");
+      if (!fs.existsSync(projectFile)) continue;
+      let name = dirent.name;
+      let createdAt = "";
+      try {
+        const pf = JSON.parse(fs.readFileSync(projectFile, "utf8")) as { name?: string; createdAt?: string };
+        if (typeof pf.name === "string" && pf.name.trim()) name = pf.name;
+        if (typeof pf.createdAt === "string") createdAt = pf.createdAt;
+      } catch {
+        // keep defaults
+      }
+      let currentRevision = 1;
+      let maxRevision = 1;
+      try {
+        const sf = JSON.parse(fs.readFileSync(path.join(dir, "state.json"), "utf8")) as {
+          currentRevision?: number;
+          maxRevision?: number;
+        };
+        if (Number.isInteger(sf.currentRevision)) currentRevision = sf.currentRevision as number;
+        if (Number.isInteger(sf.maxRevision)) maxRevision = sf.maxRevision as number;
+      } catch {
+        // keep defaults
+      }
+      let modifiedMs = Date.parse(createdAt) || 0;
+      try {
+        modifiedMs = Math.max(modifiedMs, fs.statSync(projectFile).mtimeMs);
+      } catch {
+        // ignore
+      }
+      entries.push({
+        id: dirent.name,
+        name,
+        currentRevision,
+        maxRevision,
+        createdAt: createdAt || new Date(modifiedMs).toISOString(),
+        modifiedAt: new Date(modifiedMs).toISOString(),
+        current: path.resolve(dir) === projectDir,
+      });
+    }
+    entries.sort((a, b) => (b.current ? 1 : 0) - (a.current ? 1 : 0) || b.modifiedAt.localeCompare(a.modifiedAt));
+    return entries;
+  }
+
+  function openProjectById(id: string, createIfMissing: boolean, displayName?: string): { id: string; name: string } {
+    if (!validProjectId(id)) throw new HttpError(400, "invalid project id");
+    const dir = path.join(projectsRoot, id);
+    if (createIfMissing) {
+      if (fs.existsSync(dir)) throw new HttpError(409, `project folder "${id}" already exists`);
+      fs.mkdirSync(projectsRoot, { recursive: true });
+      projectDir = dir;
+      store = ProjectStore.open(dir, { createIfMissing: true, name: displayName || id });
+    } else {
+      if (!fs.existsSync(path.join(dir, "project.json"))) throw new HttpError(404, "project not found");
+      projectDir = dir;
+      store = ProjectStore.open(dir, { createIfMissing: false });
+    }
+    navCache = null;
+    return { id, name: store.info().name };
+  }
+
+  function slugifyProjectFolder(name: string): string {
+    const slug = name
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 60);
+    return slug || "project";
+  }
+
   async function handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     const url = new URL(req.url ?? "/", `http://${req.headers.host ?? host}`);
     const method = req.method ?? "GET";
@@ -711,6 +810,10 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         });
         return;
       }
+      if (url.pathname === "/api/projects") {
+        sendJson(res, 200, { ok: true, root: projectsRoot, current: path.basename(projectDir), projects: projectList() });
+        return;
+      }
       const staticPrefixes = ["previews/", "renders/", "references/"];
       const rel = decodeURIComponent(url.pathname.replace(/^\/+/, ""));
       const prefix = staticPrefixes.find((p) => rel.startsWith(p));
@@ -743,6 +846,25 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
 
     if (method !== "POST") {
       sendText(res, 405, "method not allowed");
+      return;
+    }
+
+    if (url.pathname === "/api/projects/open" || url.pathname === "/api/projects/new") {
+      if (activeRun) throw new HttpError(409, "The agent is working — wait for it to finish before switching projects.");
+      const body = await readJsonBody(req);
+      if (url.pathname === "/api/projects/open") {
+        const id = typeof body.id === "string" ? body.id.trim() : "";
+        if (!id) throw new HttpError(400, "project id is required");
+        const project = openProjectById(id, false);
+        sendJson(res, 200, { ok: true, project });
+        return;
+      }
+      const rawName = typeof body.name === "string" ? body.name.trim() : "";
+      if (!rawName) throw new HttpError(400, "Write a project name first.");
+      if (rawName.length > 80) throw new HttpError(400, "Project name is too long (max 80 characters).");
+      const id = slugifyProjectFolder(rawName);
+      const project = openProjectById(id, true, rawName);
+      sendJson(res, 200, { ok: true, project });
       return;
     }
 

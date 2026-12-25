@@ -218,3 +218,12 @@ with a step-height threshold, body radii were slimmed (Adult 0.16 m, Child
 0.14 m, Cat 0.10 m, Lie 0.18 m), and start search now prefers a ground-level
 spot with 0.15 m clearance so it no longer drops you into a one-cell furniture
 pocket.
+
+Project switcher (25 Dec 2026): app server now supports a projects root
+(default parent of --project; override with --projects-root), lists project
+folders containing project.json via GET /api/projects, and switches the live
+project through POST /api/projects/open and /api/projects/new (slugified unique
+folder, empty world, refused while an agent run is active). The header
+Projects button opens a dialog showing existing projects (with revision info)
+and a create-new-project form; switching reloads the page so client state is
+clean for the new project.

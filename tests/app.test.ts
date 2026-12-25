@@ -1168,3 +1168,67 @@ test("M1 app server: perspective render endpoint and walkthrough nav grid", asyn
     await app.close();
   }
 });
+
+test("M1 app server: list, create and open projects", async () => {
+  const root = tempDir();
+  const app = await startAppServer({ projectDir: path.join(root, "first"), projectsRoot: root, port: 0, mock: true });
+  const post = async (p: string, body: unknown) => {
+    const res = await fetch(app.url + p, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const text = await res.text();
+    let parsed: Record<string, unknown> = {};
+    try {
+      parsed = JSON.parse(text) as Record<string, unknown>;
+    } catch {
+      parsed = { error: text };
+    }
+    return { status: res.status, body: parsed };
+  };
+  const getState = async () => (await (await fetch(app.url + "/api/state")).json()) as Record<string, unknown>;
+  try {
+    const list1 = await (await fetch(app.url + "/api/projects")).json();
+    assert.equal(list1.ok, true);
+    assert.equal(list1.current, "first");
+    assert.equal(list1.root, root);
+    assert.deepEqual(list1.projects.map((p: { id: string; current: boolean }) => [p.id, p.current]), [["first", true]]);
+
+    const created = await post("/api/projects/new", { name: "Second World" });
+    assert.equal(created.status, 200);
+    assert.equal(created.body.ok, true);
+    assert.deepEqual(created.body.project, { id: "second-world", name: "Second World" });
+    const st2 = await getState();
+    assert.equal((st2.project as Record<string, unknown>).id, "second-world");
+    assert.equal((st2.project as Record<string, unknown>).name, "Second World");
+    assert.equal((st2.world as { objects: unknown[] }).objects.length, 0);
+    assert.equal((st2.revision as { current: number }).current, 1);
+
+    const list2 = await (await fetch(app.url + "/api/projects")).json();
+    assert.equal(list2.current, "second-world");
+    const byId = new Map(list2.projects.map((p: { id: string }) => [p.id, p]));
+    assert.equal(byId.size, 2);
+    assert.equal((byId.get("second-world") as { current: boolean }).current, true);
+    assert.equal((byId.get("first") as { current: boolean }).current, false);
+
+    const dup = await post("/api/projects/new", { name: "Second World" });
+    assert.equal(dup.status, 409);
+    const empty = await post("/api/projects/new", { name: "   " });
+    assert.equal(empty.status, 400);
+
+    const opened = await post("/api/projects/open", { id: "first" });
+    assert.equal(opened.status, 200);
+    assert.equal((opened.body.project as { id: string }).id, "first");
+    const st1 = await getState();
+    assert.equal((st1.project as Record<string, unknown>).id, "first");
+    assert.equal((st1.project as Record<string, unknown>).name, "first");
+
+    const traversal = await post("/api/projects/open", { id: "../escape" });
+    assert.equal(traversal.status, 400);
+    const missing = await post("/api/projects/open", { id: "nope" });
+    assert.equal(missing.status, 404);
+  } finally {
+    await app.close();
+  }
+});

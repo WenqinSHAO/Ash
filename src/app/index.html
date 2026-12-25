@@ -342,6 +342,33 @@
   #toast.on { opacity: 1; }
   #toast.err { border-color: #7a4e4e; color: #ffd5d5; }
 
+  .modal {
+    position: fixed; inset: 0; background: rgba(8, 10, 13, 0.72);
+    display: flex; align-items: center; justify-content: center; z-index: 65; padding: 24px;
+  }
+  .modal[hidden] { display: none; }
+  .modal-card {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+    width: min(540px, 94vw); max-height: 84vh; overflow: auto; padding: 14px;
+    box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55); display: flex; flex-direction: column; gap: 10px;
+  }
+  .modal-head { display: flex; align-items: center; justify-content: space-between; }
+  .modal-section-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+  .project-list { display: flex; flex-direction: column; gap: 6px; max-height: 42vh; overflow: auto; }
+  .project-item {
+    display: flex; align-items: center; gap: 8px; padding: 7px 9px; border: 1px solid var(--line);
+    border-radius: 7px; background: var(--panel-2); cursor: pointer;
+  }
+  .project-item:hover { border-color: #4a6070; }
+  .project-item.current { border-color: #4a6070; background: #202a32; cursor: default; }
+  .project-item .pname { font-weight: 600; }
+  .project-item .sub { color: var(--muted); font-size: 11px; }
+  .project-item .pid { color: var(--muted); font-size: 11px; margin-left: auto; }
+  .project-new-row { display: flex; gap: 6px; }
+  .project-new-row input {
+    flex: 1; background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; padding: 6px 9px; color: var(--text);
+  }
+  .project-new-row input:focus { outline: none; border-color: #4a5b68; }
   #lightbox {
     position: fixed; inset: 0; background: rgba(8, 10, 13, 0.86);
     display: none; align-items: center; justify-content: center; z-index: 70; cursor: zoom-out; padding: 24px;
@@ -368,6 +395,7 @@
   <header class="top">
     <div class="brand">Ash <small>M1</small></div>
     <span class="meta" id="projectMeta">loading…</span>
+    <button id="projectsBtn" type="button" title="Open an existing project or create a new one">Projects ▾</button>
     <span class="spacer"></span>
     <button id="undoBtn" type="button" title="Undo accepted change">Undo</button>
     <button id="redoBtn" type="button" title="Redo">Redo</button>
@@ -458,6 +486,19 @@
         <div class="hint" id="composerHint">Enter sends · Shift+Enter newline · the agent works on a private draft and proposes changes for you to accept.</div>
       </div>
     </section>
+  </div>
+</div>
+<div id="projectDialog" class="modal" hidden>
+  <div class="modal-card">
+    <div class="modal-head"><strong>Projects</strong><button id="projectDialogClose" type="button" title="Close">×</button></div>
+    <div class="modal-section-label">Existing projects</div>
+    <div id="projectList" class="project-list"></div>
+    <div class="modal-section-label">Create a new project</div>
+    <div class="project-new-row">
+      <input id="newProjectName" type="text" placeholder="Project name, e.g. kitchen renovation" maxlength="80" />
+      <button id="newProjectBtn" type="button" class="primary">Create &amp; open</button>
+    </div>
+    <div class="hint" id="projectRootHint"></div>
   </div>
 </div>
 <div id="toast"></div>
@@ -576,9 +617,111 @@
     $("lightbox").classList.add("on");
   }
   $("lightbox").addEventListener("click", () => $("lightbox").classList.remove("on"));
+
+  // ----------------------------------------------------------- projects dialog
+  function closeProjectDialog() {
+    $("projectDialog").hidden = true;
+  }
+
+  function renderProjectDialog(data) {
+    $("projectRootHint").textContent = `Projects folder: ${data.root}`;
+    const list = $("projectList");
+    list.innerHTML = "";
+    const projects = Array.isArray(data.projects) ? data.projects : [];
+    if (projects.length === 0) {
+      const note = document.createElement("div");
+      note.className = "empty-note";
+      note.textContent = "No other projects found in the projects folder yet.";
+      list.appendChild(note);
+      return;
+    }
+    for (const p of projects) {
+      const row = document.createElement("div");
+      row.className = "project-item" + (p.current ? " current" : "");
+      row.innerHTML =
+        `<div><div class="pname">${esc(p.name)}</div>` +
+        `<div class="sub">${p.current ? "current · " : ""}revision ${p.currentRevision}/${p.maxRevision}</div></div>` +
+        `<span class="pid">${esc(p.id)}</span>`;
+      if (!p.current) {
+        row.title = "Open this project";
+        row.addEventListener("click", () => {
+          void switchProject(() =>
+            fetchJson("/api/projects/open", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ id: p.id }),
+            }),
+          );
+        });
+      }
+      list.appendChild(row);
+    }
+  }
+
+  async function openProjectDialog() {
+    const dlg = $("projectDialog");
+    dlg.hidden = false;
+    $("projectList").innerHTML = '<div class="empty-note">Loading…</div>';
+    try {
+      const data = await fetchJson("/api/projects");
+      renderProjectDialog(data);
+      $("newProjectName").focus();
+    } catch (err) {
+      $("projectList").innerHTML = `<div class="empty-note">Could not list projects: ${esc(err.message || err)}</div>`;
+    }
+  }
+
+  async function switchProject(action) {
+    try {
+      const data = await action();
+      if (!data || !data.ok) throw new Error("request failed");
+      window.location.reload();
+    } catch (err) {
+      toast("Could not switch project: " + (err.message || err), true);
+    }
+  }
+
+  async function createNewProject() {
+    const input = $("newProjectName");
+    const name = input.value.trim();
+    if (!name) {
+      toast("Write a project name first.", true);
+      input.focus();
+      return;
+    }
+    const btn = $("newProjectBtn");
+    btn.disabled = true;
+    try {
+      const data = await fetchJson("/api/projects/new", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name }),
+      });
+      if (!data || !data.ok) throw new Error("request failed");
+      window.location.reload();
+    } catch (err) {
+      toast("Could not create project: " + (err.message || err), true);
+      btn.disabled = false;
+    }
+  }
+
+  $("projectsBtn").addEventListener("click", () => void openProjectDialog());
+  $("projectDialogClose").addEventListener("click", closeProjectDialog);
+  $("projectDialog").addEventListener("click", (e) => {
+    if (e.target === $("projectDialog")) closeProjectDialog();
+  });
+  $("newProjectBtn").addEventListener("click", () => void createNewProject());
+  $("newProjectName").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      void createNewProject();
+    }
+  });
   window.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       $("lightbox").classList.remove("on");
+      const dlg = $("projectDialog");
+      if (dlg && !dlg.hidden) dlg.hidden = true;
       return;
     }
     const target = e.target;
