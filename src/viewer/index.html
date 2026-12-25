@@ -1,0 +1,500 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Ash · M0 viewer</title>
+<style>
+  :root {
+    --bg: #16181c;
+    --panel: #1e2126;
+    --panel-2: #262a31;
+    --line: #323842;
+    --text: #e7e9ee;
+    --muted: #9aa2ae;
+    --accent: #7fb7c9;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font: 13px/1.4 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 18px;
+    padding: 10px 16px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--line);
+  }
+  .brand { display: flex; align-items: baseline; gap: 8px; font-weight: 650; letter-spacing: 0.02em; }
+  .brand small { color: var(--muted); font-weight: 500; }
+  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; flex: 1; }
+  label.field { display: flex; align-items: center; gap: 6px; color: var(--muted); white-space: nowrap; }
+  select, button {
+    font: inherit;
+    color: var(--text);
+    background: var(--panel-2);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 5px 9px;
+  }
+  button { cursor: pointer; }
+  button:hover { border-color: #4a5260; background: #2c313a; }
+  button.active { border-color: var(--accent); color: #dff3fa; background: #223038; }
+  .views { display: flex; gap: 4px; flex-wrap: wrap; }
+  .views button { padding: 5px 8px; }
+  input[type="range"] { width: 120px; accent-color: var(--accent); }
+  .clip-val { color: var(--text); min-width: 38px; display: inline-block; font-variant-numeric: tabular-nums; }
+  #stats { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; margin-left: auto; }
+  main {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 14px;
+    background: radial-gradient(circle at 50% 40%, #22262d 0%, #16181c 70%);
+  }
+  #stage { position: relative; display: flex; align-items: center; justify-content: center; max-width: 100%; max-height: 100%; }
+  canvas {
+    /* content-box so an 800px CSS width gives an exact 1:1 full-resolution
+       frame; the width uses viewport units (not %) so the fixed display box
+       does not depend on the canvas's intrinsic (fast/full) resolution. */
+    box-sizing: content-box;
+    display: block;
+    background: #22252b;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    width: min(800px, calc(100vw - 30px), calc((100vh - 134px) * 4 / 3));
+    height: auto;
+    aspect-ratio: 4 / 3;
+    image-rendering: pixelated;
+    cursor: grab;
+    touch-action: none;
+    box-shadow: 0 18px 50px rgba(0, 0, 0, 0.35);
+  }
+  canvas.dragging { cursor: grabbing; }
+  #overlay {
+    position: absolute;
+    inset: 0;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+    color: var(--muted);
+    font-size: 12px;
+    letter-spacing: 0.04em;
+  }
+  #overlay.on { display: flex; }
+  footer {
+    padding: 8px 16px;
+    color: var(--muted);
+    background: var(--panel);
+    border-top: 1px solid var(--line);
+    display: flex;
+    gap: 6px 16px;
+    flex-wrap: wrap;
+  }
+  footer kbd {
+    background: var(--panel-2);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    padding: 0 5px;
+    font: inherit;
+    color: var(--text);
+  }
+  #error { color: #ff9d9d; }
+  @media (max-width: 760px) { #stats { width: 100%; margin-left: 0; white-space: normal; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">Ash <small>M0 viewer</small></div>
+  <div class="controls">
+    <label class="field">target <select id="target"></select></label>
+    <div class="views" id="views"></div>
+    <label class="field">clip top
+      <input id="clip" type="range" min="1" max="1" value="1" step="1" />
+      <span class="clip-val" id="clipVal">off</span>
+    </label>
+    <button id="reset" type="button" title="Reset camera (R)">Reset view</button>
+    <span id="stats">loading…</span>
+  </div>
+</header>
+<main>
+  <div id="stage">
+    <canvas id="canvas" width="800" height="600"></canvas>
+    <div id="overlay">rendering…</div>
+  </div>
+</main>
+<footer>
+  <span><kbd>drag</kbd> orbit</span>
+  <span><kbd>shift</kbd>-drag or right-drag pan</span>
+  <span><kbd>wheel</kbd> zoom to cursor</span>
+  <span><kbd>double-click</kbd> / <kbd>R</kbd> reset view</span>
+  <span id="error"></span>
+</footer>
+<script>
+(() => {
+  "use strict";
+
+  const ISO = { yaw: 45, elevation: 35.264389682754654 };
+  const PRESET_ANGLES = {
+    iso: ISO,
+    front: { yaw: 0, elevation: 0 },
+    right: { yaw: 90, elevation: 0 },
+    top: { yaw: 0, elevation: 90 },
+    back: { yaw: 180, elevation: 0 },
+    left: { yaw: 270, elevation: 0 },
+  };
+  const PRESETS = [
+    ["iso", "Iso"],
+    ["front", "Front"],
+    ["right", "Right"],
+    ["top", "Top"],
+    ["back", "Back"],
+    ["left", "Left"],
+  ];
+  const FULL = { w: 800, h: 600 };
+  // Fast frames are half-resolution; the canvas box stays 4:3 and the same CSS size.
+  const FAST = { w: 400, h: 300 };
+
+  const $ = (id) => document.getElementById(id);
+  const canvas = $("canvas");
+  const ctx = canvas.getContext("2d");
+  ctx.imageSmoothingEnabled = false;
+  const el = {
+    target: $("target"),
+    views: $("views"),
+    clip: $("clip"),
+    clipVal: $("clipVal"),
+    reset: $("reset"),
+    stats: $("stats"),
+    error: $("error"),
+    overlay: $("overlay"),
+  };
+
+  let hasImage = false;
+
+  const state = {
+    targets: [],
+    targetId: null,
+    clipMax: 1,
+    clipTop: null, // null = show every layer
+    nav: null, // { yaw, elevation, center: [x,y,z], scale, framed }
+    dragging: null,
+    targetMeta: null,
+    inFlight: false,
+    pending: false,
+    pendingFast: false,
+    settleTimer: 0,
+  };
+
+  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+  const fmt = (n) => (Number.isInteger(n) ? String(n) : Number(n).toFixed(2));
+  const wrapYaw = (deg) => ((deg % 360) + 360) % 360;
+
+  function basis(yawDeg, elevDeg) {
+    const y = (yawDeg * Math.PI) / 180;
+    const e = (elevDeg * Math.PI) / 180;
+    const sy = Math.sin(y);
+    const cy = Math.cos(y);
+    const se = Math.sin(e);
+    const ce = Math.cos(e);
+    const forward = [-sy * ce, -cy * ce, -se];
+    const right = [cy, -sy, 0];
+    const up = [
+      forward[1] * right[2] - forward[2] * right[1],
+      forward[2] * right[0] - forward[0] * right[2],
+      forward[0] * right[1] - forward[1] * right[0],
+    ];
+    return { forward, right, up };
+  }
+
+  function setActivePreset(id) {
+    for (const b of el.views.querySelectorAll("button")) {
+      b.classList.toggle("active", id !== null && b.dataset.preset === id);
+    }
+  }
+
+  function updateStats(meta) {
+    const clip = state.clipTop === null ? "full" : "clip 0.." + state.clipTop;
+    // Show the zoom at the reference width so it does not change between
+    // half-resolution (fast) and full-resolution frames.
+    const refScale = meta.scale * (FULL.w / meta.width);
+    el.stats.textContent =
+      state.targetId + " · " + meta.width + "×" + meta.height +
+      " · yaw " + fmt(meta.yaw) + "° elev " + fmt(meta.elevation) + "°" +
+      " · ×" + fmt(refScale) + " · " + clip + " · " + Math.round(meta.ms) + " ms";
+  }
+
+  function buildUrl(fast) {
+    const size = fast ? FAST : FULL;
+    const q = new URLSearchParams();
+    q.set("id", state.targetId);
+    q.set("w", String(size.w));
+    q.set("h", String(size.h));
+    const nav = state.nav;
+    if (nav) {
+      q.set("yaw", String(nav.yaw));
+      q.set("elevation", String(nav.elevation));
+      if (!nav.framed && nav.center && nav.scale) {
+        q.set("center", nav.center.map((v) => v.toFixed(3)).join(","));
+        // nav.scale is kept at the reference width (FULL.w); convert it to the
+        // output pixels-per-voxel of the requested size.
+        q.set("scale", (nav.scale * (size.w / FULL.w)).toFixed(4));
+      }
+    }
+    if (state.clipTop !== null) q.set("clip", "0," + state.clipTop);
+    return "/api/render?" + q.toString();
+  }
+
+  function requestRender(fast) {
+    state.pending = true;
+    state.pendingFast = fast === true;
+    void pump();
+  }
+
+  async function pump() {
+    if (state.inFlight || !state.pending) return;
+    state.inFlight = true;
+    const fast = state.pendingFast;
+    state.pending = false;
+    const url = buildUrl(fast);
+    if (!hasImage) el.overlay.classList.add("on");
+    try {
+      const res = await fetch(url, { cache: "no-store" });
+      if (!res.ok) {
+        const text = await res.text();
+        throw new Error(text || "HTTP " + res.status);
+      }
+      const metaHeader = res.headers.get("X-Ash-Meta");
+      const meta = metaHeader ? JSON.parse(metaHeader) : null;
+      const blob = await res.blob();
+      const bitmap = await createImageBitmap(blob);
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      ctx.imageSmoothingEnabled = false;
+      ctx.fillStyle = "#22252b";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(bitmap, 0, 0);
+      if (bitmap.close) bitmap.close();
+      hasImage = true;
+      el.overlay.classList.remove("on");
+      if (meta) {
+        state.targetMeta = meta;
+        // Auto-framed responses adopt the server's centre and scale so a
+        // later pan or zoom starts from exactly what is on screen. The scale
+        // is normalised to the reference width so fast and full frames share
+        // the same framing.
+        if (state.nav && state.nav.framed && meta.center && Number.isFinite(meta.scale)) {
+          state.nav.center = meta.center;
+          state.nav.scale = meta.scale * (FULL.w / meta.width);
+        }
+        updateStats(meta);
+      }
+      el.error.textContent = "";
+    } catch (err) {
+      el.overlay.classList.remove("on");
+      el.error.textContent = err && err.message ? err.message : String(err);
+    } finally {
+      state.inFlight = false;
+      if (state.pending) void pump();
+    }
+  }
+
+  function setCamera(yaw, elevation, presetId) {
+    state.nav = { yaw, elevation, center: null, scale: null, framed: true };
+    setActivePreset(presetId);
+    clearTimeout(state.settleTimer);
+    requestRender(false);
+  }
+
+  function resetView() {
+    setCamera(ISO.yaw, ISO.elevation, "iso");
+  }
+
+  function selectTarget(id) {
+    const info = state.targets.find((t) => t.id === id);
+    if (!info) return;
+    state.targetId = id;
+    state.clipMax = Math.max(1, info.clipMax);
+    state.clipTop = null;
+    el.clip.min = "1";
+    el.clip.max = String(state.clipMax);
+    el.clip.value = String(state.clipMax);
+    el.clipVal.textContent = "off";
+    resetView();
+  }
+
+  function canInteract() {
+    return !!(state.nav && state.nav.center && state.nav.scale);
+  }
+
+  // --- pointer: orbit / pan -------------------------------------------------
+  canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+  canvas.addEventListener("pointerdown", (e) => {
+    if (!canInteract()) return;
+    if (e.button !== 0 && e.button !== 1 && e.button !== 2) return;
+    const mode = e.button === 0 && !e.shiftKey ? "orbit" : "pan";
+    state.dragging = { mode, x: e.clientX, y: e.clientY, pointerId: e.pointerId };
+    try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+    canvas.classList.add("dragging");
+    clearTimeout(state.settleTimer);
+    e.preventDefault();
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    const d = state.dragging;
+    if (!d || e.pointerId !== d.pointerId) return;
+    const dx = e.clientX - d.x;
+    const dy = e.clientY - d.y;
+    if (dx === 0 && dy === 0) return;
+    d.x = e.clientX;
+    d.y = e.clientY;
+    if (!canInteract()) return;
+    const nav = state.nav;
+    setActivePreset(null);
+    if (d.mode === "orbit") {
+      nav.yaw = wrapYaw(nav.yaw - dx * 0.45);
+      nav.elevation = clamp(nav.elevation + dy * 0.32, 0, 90);
+    } else {
+      const meta = state.targetMeta;
+      const rect = canvas.getBoundingClientRect();
+      const k = meta && rect.width > 0 ? meta.width / rect.width : 1; // render px per CSS px
+      const { right, up } = basis(nav.yaw, nav.elevation);
+      const px = dx * k;
+      const py = dy * k;
+      const s = meta ? meta.scale : nav.scale * (canvas.width / FULL.w);
+      nav.center = [
+        nav.center[0] + (-px * right[0] + py * up[0]) / s,
+        nav.center[1] + (-px * right[1] + py * up[1]) / s,
+        nav.center[2] + (-px * right[2] + py * up[2]) / s,
+      ];
+      nav.framed = false;
+    }
+    requestRender(true);
+  });
+  function endDrag(e) {
+    const d = state.dragging;
+    if (!d) return;
+    if (e && e.pointerId !== undefined && e.pointerId !== d.pointerId) return;
+    state.dragging = null;
+    canvas.classList.remove("dragging");
+    try { canvas.releasePointerCapture(d.pointerId); } catch (_) {}
+    clearTimeout(state.settleTimer);
+    state.settleTimer = setTimeout(() => requestRender(false), 50);
+  }
+  canvas.addEventListener("pointerup", endDrag);
+  canvas.addEventListener("pointercancel", endDrag);
+
+  // --- wheel: zoom toward the cursor ---------------------------------------
+  let wheelSettle = 0;
+  canvas.addEventListener("wheel", (e) => {
+    if (!canInteract()) return;
+    e.preventDefault();
+    const nav = state.nav;
+    const meta = state.targetMeta;
+    const rect = canvas.getBoundingClientRect();
+    const W = meta ? meta.width : canvas.width;
+    const H = meta ? meta.height : canvas.height;
+    const kPix = rect.width > 0 ? W / rect.width : 1; // render px per CSS px
+    const px = (e.clientX - rect.left) * kPix;
+    const py = (e.clientY - rect.top) * kPix;
+    const oldOut = meta ? meta.scale : nav.scale * (W / FULL.w);
+    const zoom = Math.exp(-e.deltaY * 0.0014);
+    const newRef = clamp(nav.scale * zoom, 0.2, 128);
+    if (newRef === nav.scale) return;
+    const newOut = newRef * (W / FULL.w);
+    const { right, up } = basis(nav.yaw, nav.elevation);
+    const uu = (px - W / 2) / oldOut;
+    const vv = (H / 2 - py) / oldOut;
+    const f = 1 - oldOut / newOut;
+    nav.center = [
+      nav.center[0] + (uu * right[0] + vv * up[0]) * f,
+      nav.center[1] + (uu * right[1] + vv * up[1]) * f,
+      nav.center[2] + (uu * right[2] + vv * up[2]) * f,
+    ];
+    nav.scale = newRef;
+    nav.framed = false;
+    setActivePreset(null);
+    requestRender(true);
+    clearTimeout(wheelSettle);
+    wheelSettle = setTimeout(() => requestRender(false), 150);
+  }, { passive: false });
+
+  canvas.addEventListener("dblclick", () => resetView());
+
+  // --- controls -------------------------------------------------------------
+  el.reset.addEventListener("click", () => resetView());
+  el.target.addEventListener("change", () => selectTarget(el.target.value));
+  el.clip.addEventListener("input", () => {
+    const v = Number(el.clip.value);
+    if (!Number.isFinite(v)) return;
+    state.clipTop = v >= state.clipMax ? null : v;
+    el.clipVal.textContent = state.clipTop === null ? "off" : "< " + v;
+    requestRender(true);
+    clearTimeout(state.settleTimer);
+    state.settleTimer = setTimeout(() => requestRender(false), 140);
+  });
+  el.clip.addEventListener("change", () => {
+    clearTimeout(state.settleTimer);
+    requestRender(false);
+  });
+
+  window.addEventListener("keydown", (e) => {
+    if (e.target && (e.target.tagName === "SELECT" || e.target.tagName === "INPUT")) return;
+    if (e.key === "r" || e.key === "R") resetView();
+  });
+
+  async function init() {
+    for (const [id, label] of PRESETS) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = label;
+      b.dataset.preset = id;
+      b.addEventListener("click", () => {
+        const p = PRESET_ANGLES[id];
+        setCamera(p.yaw, p.elevation, id);
+      });
+      el.views.appendChild(b);
+    }
+    try {
+      const res = await fetch("/api/targets", { cache: "no-store" });
+      if (!res.ok) throw new Error("could not load targets: HTTP " + res.status);
+      const targets = await res.json();
+      state.targets = targets;
+      el.target.innerHTML = "";
+      for (const t of targets) {
+        const o = document.createElement("option");
+        o.value = t.id;
+        o.textContent = t.label + " (" + t.w + "×" + t.d + "×" + t.h + ")";
+        el.target.appendChild(o);
+      }
+      const initial =
+        targets.find((t) => t.id === "house") ||
+        targets.find((t) => t.id === "scene") ||
+        targets[0];
+      if (!initial) {
+        el.stats.textContent = "no targets";
+        return;
+      }
+      el.target.value = initial.id;
+      selectTarget(initial.id);
+    } catch (err) {
+      el.stats.textContent = "error";
+      el.error.textContent = err && err.message ? err.message : String(err);
+    }
+  }
+
+  void init();
+})();
+</script>
+</body>
+</html>

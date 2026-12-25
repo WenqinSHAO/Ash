@@ -1,0 +1,394 @@
+// Orthographic voxel raycast renderer. Pure and deterministic.
+//
+// Each opaque pixel of layer z is the unit cube [x,x+1] × [y,y+1] × [z,z+1].
+// One ray per output pixel; the nearest opaque voxel wins. No lighting,
+// shading, blending or anti-aliasing.
+
+import { cameraBasis, resolveCamera, type CameraInput, type Vec3 } from "./camera.ts";
+import { makeImage, type Image } from "./png.ts";
+import {
+  instanceAABB,
+  unionAABB,
+  worldToLocalPoint,
+  worldToLocalVector,
+  type AABB,
+  type Instance,
+  type ObjectVersion,
+  type World,
+  type Yaw,
+} from "./model.ts";
+
+export interface RenderOptions {
+  camera?: CameraInput;
+  /** Output image size in pixels; default [384, 288]; max 1024×1024. */
+  size?: [number, number];
+  /** Keep only voxels whose z (world z, or local z for isolated objects) is in [z0, z1). */
+  clip?: [number, number];
+  /** Fraction of the frame auto-fit bounds may occupy (0, 1]; default 0.9. */
+  margin?: number;
+  /**
+   * When true, auto-fit keeps the exact (fractional) scale instead of flooring
+   * it to an integer. Static previews want the crisp integer scale (default);
+   * the interactive viewer wants framing that is identical at every output
+   * resolution, so it requests exactFit.
+   */
+  exactFit?: boolean;
+}
+
+export interface RenderMeta {
+  yaw: number;
+  elevation: number;
+  scale: number;
+  target: Vec3;
+  bounds: AABB;
+  size: [number, number];
+  opaquePixels: number;
+}
+
+export interface RenderResult extends Image {
+  meta: RenderMeta;
+}
+
+interface RenderItem {
+  object: ObjectVersion;
+  origin: [number, number, number];
+  yaw: Yaw;
+  aabb: AABB;
+  /** Order in the instance list, for deterministic tie-breaking. */
+  order: number;
+}
+
+const MAX_RENDER_SIDE = 1024;
+
+function validateSize(size: [number, number] | undefined): [number, number] {
+  const [w, h] = size ?? [384, 288];
+  if (!Number.isInteger(w) || !Number.isInteger(h) || w < 1 || h < 1) {
+    throw new Error(`render size must be positive integers [width, height] (got ${JSON.stringify(size)})`);
+  }
+  if (w > MAX_RENDER_SIDE || h > MAX_RENDER_SIDE) {
+    throw new Error(`render size exceeds ${MAX_RENDER_SIDE}×${MAX_RENDER_SIDE} (got ${w}×${h})`);
+  }
+  return [w, h];
+}
+
+function validateClip(clip: [number, number] | undefined): [number, number] | undefined {
+  if (clip === undefined) return undefined;
+  if (!Array.isArray(clip) || clip.length !== 2 || !Number.isFinite(clip[0]) || !Number.isFinite(clip[1])) {
+    throw new Error("clip must be [z0, z1] layer bounds");
+  }
+  if (clip[0] >= clip[1]) throw new Error(`clip range is empty: [${clip[0]}, ${clip[1]})`);
+  return clip;
+}
+
+function aabbCorners(b: AABB): Vec3[] {
+  const out: Vec3[] = [];
+  for (const x of [b.min[0], b.max[0]]) {
+    for (const y of [b.min[1], b.max[1]]) {
+      for (const z of [b.min[2], b.max[2]]) out.push([x, y, z]);
+    }
+  }
+  return out;
+}
+
+/** Slab test; returns [tEnter, tExit] clipped to t >= 0, or null. */
+function intersectAABB(
+  ox: number,
+  oy: number,
+  oz: number,
+  dx: number,
+  dy: number,
+  dz: number,
+  min: [number, number, number],
+  max: [number, number, number],
+): [number, number] | null {
+  let tmin = -Infinity;
+  let tmax = Infinity;
+  // x
+  if (Math.abs(dx) < 1e-12) {
+    if (ox < min[0] || ox > max[0]) return null;
+  } else {
+    let t1 = (min[0] - ox) / dx;
+    let t2 = (max[0] - ox) / dx;
+    if (t1 > t2) [t1, t2] = [t2, t1];
+    if (t1 > tmin) tmin = t1;
+    if (t2 < tmax) tmax = t2;
+    if (tmin > tmax) return null;
+  }
+  // y
+  if (Math.abs(dy) < 1e-12) {
+    if (oy < min[1] || oy > max[1]) return null;
+  } else {
+    let t1 = (min[1] - oy) / dy;
+    let t2 = (max[1] - oy) / dy;
+    if (t1 > t2) [t1, t2] = [t2, t1];
+    if (t1 > tmin) tmin = t1;
+    if (t2 < tmax) tmax = t2;
+    if (tmin > tmax) return null;
+  }
+  // z
+  if (Math.abs(dz) < 1e-12) {
+    if (oz < min[2] || oz > max[2]) return null;
+  } else {
+    let t1 = (min[2] - oz) / dz;
+    let t2 = (max[2] - oz) / dz;
+    if (t1 > t2) [t1, t2] = [t2, t1];
+    if (t1 > tmin) tmin = t1;
+    if (t2 < tmax) tmax = t2;
+    if (tmin > tmax) return null;
+  }
+  if (tmax < 0) return null;
+  return [Math.max(tmin, 0), tmax];
+}
+
+interface VoxelHit {
+  color: number;
+  t: number;
+}
+
+/** DDA through the local voxel grid; returns the first opaque voxel hit. */
+function firstOpaque(
+  obj: ObjectVersion,
+  ox: number,
+  oy: number,
+  oz: number,
+  dx: number,
+  dy: number,
+  dz: number,
+  tEnter: number,
+  tExit: number,
+  zOrigin: number,
+  clip: [number, number] | undefined,
+  limitT: number,
+): VoxelHit | null {
+  const w = obj.w;
+  const d = obj.d;
+  const h = obj.h;
+  const eps = 1e-6;
+  let t = tEnter + eps;
+  if (t >= tExit || t >= limitT) return null;
+
+  const px = ox + dx * t;
+  const py = oy + dy * t;
+  const pz = oz + dz * t;
+  let cx = Math.min(w - 1, Math.max(0, Math.floor(px)));
+  let cy = Math.min(d - 1, Math.max(0, Math.floor(py)));
+  let cz = Math.min(h - 1, Math.max(0, Math.floor(pz)));
+
+  const stepX = dx > 0 ? 1 : dx < 0 ? -1 : 0;
+  const stepY = dy > 0 ? 1 : dy < 0 ? -1 : 0;
+  const stepZ = dz > 0 ? 1 : dz < 0 ? -1 : 0;
+
+  let tMaxX = Infinity;
+  let tDeltaX = Infinity;
+  if (dx !== 0) {
+    tDeltaX = Math.abs(1 / dx);
+    tMaxX = t + ((stepX > 0 ? cx + 1 : cx) - px) / dx;
+  }
+  let tMaxY = Infinity;
+  let tDeltaY = Infinity;
+  if (dy !== 0) {
+    tDeltaY = Math.abs(1 / dy);
+    tMaxY = t + ((stepY > 0 ? cy + 1 : cy) - py) / dy;
+  }
+  let tMaxZ = Infinity;
+  let tDeltaZ = Infinity;
+  if (dz !== 0) {
+    tDeltaZ = Math.abs(1 / dz);
+    tMaxZ = t + ((stepZ > 0 ? cz + 1 : cz) - pz) / dz;
+  }
+
+  const voxels = obj.voxels;
+  const maxSteps = w + d + h + 8;
+  for (let step = 0; step < maxSteps; step++) {
+    if (t > tExit + 1e-6 || t >= limitT) return null;
+    if (cx < 0 || cx >= w || cy < 0 || cy >= d || cz < 0 || cz >= h) return null;
+    const wz = zOrigin + cz;
+    if (clip === undefined || (wz >= clip[0] && wz < clip[1])) {
+      const c = voxels[cx + w * (cy + d * cz)];
+      if (c !== 0) return { color: c, t };
+    }
+    if (tMaxX <= tMaxY && tMaxX <= tMaxZ) {
+      if (stepX === 0) return null;
+      t = tMaxX;
+      cx += stepX;
+      tMaxX += tDeltaX;
+    } else if (tMaxY <= tMaxZ) {
+      if (stepY === 0) return null;
+      t = tMaxY;
+      cy += stepY;
+      tMaxY += tDeltaY;
+    } else {
+      if (stepZ === 0) return null;
+      t = tMaxZ;
+      cz += stepZ;
+      tMaxZ += tDeltaZ;
+    }
+  }
+  return null;
+}
+
+function renderItems(items: RenderItem[], options: RenderOptions): RenderResult {
+  if (items.length === 0) throw new Error("nothing to render");
+  const [W, H] = validateSize(options.size);
+  const clip = validateClip(options.clip);
+  const cam = resolveCamera(options.camera);
+  const basis = cameraBasis(cam.yaw, cam.elevation);
+  const { forward: f, right: r, up: u } = basis;
+
+  const bounds = unionAABB(items.map((it) => it.aabb));
+  if (!bounds) throw new Error("nothing to render");
+  const center: Vec3 = [
+    (bounds.min[0] + bounds.max[0]) / 2,
+    (bounds.min[1] + bounds.max[1]) / 2,
+    (bounds.min[2] + bounds.max[2]) / 2,
+  ];
+  const target: Vec3 = cam.spec.target ?? center;
+
+  // Fit using each item's own box corners, not just the union box, so one
+  // tall object does not create phantom extremes at another object's corner.
+  const corners = items.flatMap((it) => aabbCorners(it.aabb));
+  let minSx = Infinity;
+  let maxSx = -Infinity;
+  let minSy = Infinity;
+  let maxSy = -Infinity;
+  for (const c of corners) {
+    const px = c[0] - center[0];
+    const py = c[1] - center[1];
+    const pz = c[2] - center[2];
+    const sx = px * r[0] + py * r[1] + pz * r[2];
+    const sy = px * u[0] + py * u[1] + pz * u[2];
+    if (sx < minSx) minSx = sx;
+    if (sx > maxSx) maxSx = sx;
+    if (sy < minSy) minSy = sy;
+    if (sy > maxSy) maxSy = sy;
+  }
+  const spanX = Math.max(1e-6, maxSx - minSx);
+  const spanY = Math.max(1e-6, maxSy - minSy);
+  const margin = Math.min(1, Math.max(0.1, options.margin ?? 0.9));
+  let scale = cam.spec.scale;
+  if (scale === undefined) {
+    const fit = Math.min((W * margin) / spanX, (H * margin) / spanY);
+    scale = options.exactFit === true ? Math.max(1e-3, fit) : fit >= 1 ? Math.max(1, Math.floor(fit)) : fit;
+  } else if (!Number.isFinite(scale) || scale <= 0) {
+    throw new Error(`camera scale must be > 0 (got ${scale})`);
+  }
+
+  // Distance to place ray origins behind all geometry.
+  let backDist = 8;
+  for (const c of corners) {
+    const px = c[0] - target[0];
+    const py = c[1] - target[1];
+    const pz = c[2] - target[2];
+    const along = -(px * f[0] + py * f[1] + pz * f[2]);
+    if (along + 4 > backDist) backDist = along + 4;
+  }
+
+  const image = makeImage(W, H, 0);
+  const pixels = image.pixels;
+  const n = items.length;
+  const hitIndex = new Int32Array(n);
+  const hitEnter = new Float64Array(n);
+  const hitExit = new Float64Array(n);
+  let opaquePixels = 0;
+
+  const halfW = W / 2;
+  const halfH = H / 2;
+  for (let py = 0; py < H; py++) {
+    const v = (halfH - (py + 0.5)) / scale;
+    for (let px = 0; px < W; px++) {
+      const uu = ((px + 0.5) - halfW) / scale;
+      // Point on the focal plane through target, then step back along -forward.
+      const ox = target[0] + r[0] * uu + u[0] * v - f[0] * backDist;
+      const oy = target[1] + r[1] * uu + u[1] * v - f[1] * backDist;
+      const oz = target[2] + r[2] * uu + u[2] * v - f[2] * backDist;
+
+      let count = 0;
+      for (let i = 0; i < n; i++) {
+        const aabb = items[i].aabb;
+        const hit = intersectAABB(ox, oy, oz, f[0], f[1], f[2], aabb.min, aabb.max);
+        if (hit === null) continue;
+        let k = count;
+        while (k > 0 && hitEnter[k - 1] > hit[0]) {
+          hitIndex[k] = hitIndex[k - 1];
+          hitEnter[k] = hitEnter[k - 1];
+          hitExit[k] = hitExit[k - 1];
+          k--;
+        }
+        hitIndex[k] = i;
+        hitEnter[k] = hit[0];
+        hitExit[k] = hit[1];
+        count++;
+      }
+      if (count === 0) continue;
+
+      let color = 0;
+      let bestT = Infinity;
+      for (let k = 0; k < count; k++) {
+        const te = hitEnter[k];
+        if (te >= bestT) break;
+        const item = items[hitIndex[k]];
+        const obj = item.object;
+        const rx = ox - item.origin[0];
+        const ry = oy - item.origin[1];
+        const rz = oz - item.origin[2];
+        const [lx, ly] = worldToLocalPoint(rx, ry, obj.w, obj.d, item.yaw);
+        const [ldx, ldy] = worldToLocalVector(f[0], f[1], item.yaw);
+        const found = firstOpaque(
+          obj,
+          lx,
+          ly,
+          rz,
+          ldx,
+          ldy,
+          f[2],
+          te,
+          hitExit[k],
+          item.origin[2],
+          clip,
+          bestT,
+        );
+        if (found !== null && found.t < bestT) {
+          bestT = found.t;
+          color = found.color;
+        }
+      }
+      if (color !== 0) {
+        pixels[py * W + px] = color;
+        opaquePixels++;
+      }
+    }
+  }
+
+  return {
+    width: W,
+    height: H,
+    pixels,
+    meta: {
+      yaw: cam.yaw,
+      elevation: cam.elevation,
+      scale,
+      target,
+      bounds,
+      size: [W, H],
+      opaquePixels,
+    },
+  };
+}
+
+export function renderObject(object: ObjectVersion, options: RenderOptions = {}): RenderResult {
+  const aabb: AABB = { min: [0, 0, 0], max: [object.w, object.d, object.h] };
+  return renderItems(
+    [{ object, origin: [0, 0, 0], yaw: 0, aabb, order: 0 }],
+    options,
+  );
+}
+
+export function renderWorld(world: World, options: RenderOptions = {}): RenderResult {
+  if (world.instances.length === 0) throw new Error("world has no placed instances");
+  const items: RenderItem[] = world.instances.map((inst: Instance, i: number) => {
+    const object = world.objects[inst.objectId];
+    if (!object) throw new Error(`instance "${inst.id}" references unknown object "${inst.objectId}"`);
+    return { object, origin: inst.origin, yaw: inst.yaw, aabb: instanceAABB(object, inst), order: i };
+  });
+  return renderItems(items, options);
+}
