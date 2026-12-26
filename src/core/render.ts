@@ -263,6 +263,66 @@ function firstOpaque(
   return null;
 }
 
+interface ScreenBox { x0: number; x1: number; y0: number; y1: number }
+
+// Conservative screen bins. Insertion order preserves the original winner for
+// equal-depth hits. Bound index memory for dense scenes and very large picks.
+function screenTiles(boxes: ScreenBox[], w: number, h: number) {
+  let side = 16;
+  while (side < Math.max(w, h) && Math.ceil(w / side) * Math.ceil(h / side) * boxes.length > 4_000_000) side *= 2;
+  const cols = Math.ceil(w / side);
+  const bins: number[][] = Array.from({ length: cols * Math.ceil(h / side) }, () => []);
+  boxes.forEach(({ x0, x1, y0, y1 }, i) => {
+    const right = Math.min(cols - 1, Math.floor(x1 / side));
+    const bottom = Math.min(Math.ceil(h / side) - 1, Math.floor(y1 / side));
+    for (let y = Math.max(0, Math.floor(y0 / side)); y <= bottom; y++) {
+      for (let x = Math.max(0, Math.floor(x0 / side)); x <= right; x++) bins[y * cols + x].push(i);
+    }
+  });
+  return (x: number, y: number) => bins[Math.floor(y / side) * cols + Math.floor(x / side)];
+}
+
+function orthoTiles(items: { aabb: AABB }[], w: number, h: number, target: Vec3, scale: number, r: Vec3, u: Vec3) {
+  return screenTiles(items.map(({ aabb }) => {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const c of aabbCorners(aabb)) {
+      const dx = c[0] - target[0], dy = c[1] - target[1], dz = c[2] - target[2];
+      const x = w / 2 + scale * (dx * r[0] + dy * r[1] + dz * r[2]);
+      const y = h / 2 - scale * (dx * u[0] + dy * u[1] + dz * u[2]);
+      x0 = Math.min(x0, x - 1);
+      x1 = Math.max(x1, x + 1);
+      y0 = Math.min(y0, y - 1);
+      y1 = Math.max(y1, y + 1);
+    }
+    return { x0, x1, y0, y1 };
+  }), w, h);
+}
+
+function perspectiveBox(a: AABB, eye: Vec3, basis: ReturnType<typeof perspectiveBasis>,
+  tanHalf: number, near: number, W: number, H: number): ScreenBox | null {
+  const { forward: f, right: r, up: u } = basis;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  let front = false, crosses = false;
+  for (const c of aabbCorners(a)) {
+    const dx = c[0] - eye[0], dy = c[1] - eye[1], dz = c[2] - eye[2];
+    const depth = dx * f[0] + dy * f[1] + dz * f[2];
+    if (depth <= near) crosses = true;
+    if (depth <= 0) continue;
+    front = true;
+    const k = H / (2 * depth * tanHalf);
+    const x = W / 2 + k * (dx * r[0] + dy * r[1] + dz * r[2]);
+    const y = H / 2 - k * (dx * u[0] + dy * u[1] + dz * u[2]);
+    x0 = Math.min(x0, x - 1);
+    x1 = Math.max(x1, x + 1);
+    y0 = Math.min(y0, y - 1);
+    y1 = Math.max(y1, y + 1);
+  }
+  if (!front) return null;
+  if (crosses) return { x0: 0, x1: W - 1, y0: 0, y1: H - 1 };
+  if (x1 < 0 || x0 >= W || y1 < 0 || y0 >= H) return null;
+  return { x0, x1, y0, y1 };
+}
+
 function renderPerspectiveItems(items: RenderItem[], bounds: AABB, options: RenderOptions): RenderResult {
   const [W, H] = validateSize(options.size);
   const clip = validateClip(options.clip);
@@ -274,61 +334,10 @@ function renderPerspectiveItems(items: RenderItem[], bounds: AABB, options: Rend
   const aspect = W / H;
   const tanHalf = Math.tan(((cam.fov * Math.PI) / 180) / 2);
 
-  // Project each item's AABB to a conservative screen-space box once; pixels
-  // then only test items whose box covers them. Items touching/behind the near
-  // plane get the full screen.
-  interface VisibleItem {
-    item: RenderItem;
-    x0: number;
-    x1: number;
-    y0: number;
-    y1: number;
-  }
-  const visible: VisibleItem[] = [];
+  const visible: (ScreenBox & { item: RenderItem })[] = [];
   for (const item of items) {
-    const a = item.aabb;
-    let minSx = Infinity, maxSx = -Infinity, minSy = Infinity, maxSy = -Infinity;
-    let full = false;
-    for (const cx of [a.min[0], a.max[0]]) {
-      for (const cy of [a.min[1], a.max[1]]) {
-        for (const cz of [a.min[2], a.max[2]]) {
-          const dx = cx - ex, dy = cy - ey, dz = cz - ez;
-          const depth = dx * f[0] + dy * f[1] + dz * f[2];
-          if (depth <= Math.max(cam.near, 1e-6)) {
-            full = true;
-            break;
-          }
-          const sx = (dx * r[0] + dy * r[1] + dz * r[2]) / (depth * tanHalf * aspect);
-          const sy = (dx * u[0] + dy * u[1] + dz * u[2]) / (depth * tanHalf);
-          if (sx < minSx) minSx = sx;
-          if (sx > maxSx) maxSx = sx;
-          if (sy < minSy) minSy = sy;
-          if (sy > maxSy) maxSy = sy;
-        }
-        if (full) break;
-      }
-      if (full) break;
-    }
-    let x0: number, x1: number, y0: number, y1: number;
-    if (full) {
-      x0 = 0;
-      x1 = W - 1;
-      y0 = 0;
-      y1 = H - 1;
-    } else {
-      x0 = Math.floor(((minSx + 1) / 2) * W) - 1;
-      x1 = Math.ceil(((maxSx + 1) / 2) * W) + 1;
-      y0 = Math.floor(((1 - maxSy) / 2) * H) - 1;
-      y1 = Math.ceil(((1 - minSy) / 2) * H) + 1;
-    }
-    if (x1 < 0 || x0 >= W || y1 < 0 || y0 >= H) continue;
-    visible.push({
-      item,
-      x0: Math.max(0, x0),
-      x1: Math.min(W - 1, x1),
-      y0: Math.max(0, y0),
-      y1: Math.min(H - 1, y1),
-    });
+    const box = perspectiveBox(item.aabb, eye, basis, tanHalf, cam.near, W, H);
+    if (box) visible.push({ item, ...box });
   }
 
   const image = makeImage(W, H, 0);
@@ -359,6 +368,7 @@ function renderPerspectiveItems(items: RenderItem[], bounds: AABB, options: Rend
   const near = cam.near;
   const far = cam.far;
 
+  const candidates = screenTiles(visible, W, H);
   for (let py = 0; py < H; py++) {
     const ndcY = 1 - (2 * (py + 0.5)) / H;
     for (let px = 0; px < W; px++) {
@@ -370,7 +380,9 @@ function renderPerspectiveItems(items: RenderItem[], bounds: AABB, options: Rend
       const invZ = ddz !== 0 ? 1 / ddz : 0;
 
       let count = 0;
-      for (let i = 0; i < n; i++) {
+      const bin = candidates(px, py);
+      for (let j = 0; j < bin.length; j++) {
+        const i = bin[j];
         const vi = visible[i];
         if (px < vi.x0 || px > vi.x1 || py < vi.y0 || py > vi.y1) continue;
         const a = vi.item.aabb;
@@ -539,7 +551,7 @@ function renderItems(items: RenderItem[], options: RenderOptions): RenderResult 
   let scale = cam.spec.scale;
   if (scale === undefined) {
     const fit = Math.min((W * margin) / spanX, (H * margin) / spanY);
-    scale = options.exactFit === true ? Math.max(1e-3, fit) : fit >= 1 ? Math.max(1, Math.floor(fit)) : fit;
+    scale = options.exactFit === true ? fit : fit >= 1 ? Math.max(1, Math.floor(fit)) : fit;
   } else if (!Number.isFinite(scale) || scale <= 0) {
     throw new Error(`camera scale must be > 0 (got ${scale})`);
   }
@@ -564,6 +576,7 @@ function renderItems(items: RenderItem[], options: RenderOptions): RenderResult 
 
   const halfW = W / 2;
   const halfH = H / 2;
+  const candidates = orthoTiles(items, W, H, target, scale, r, u);
   for (let py = 0; py < H; py++) {
     const v = (halfH - (py + 0.5)) / scale;
     for (let px = 0; px < W; px++) {
@@ -574,7 +587,9 @@ function renderItems(items: RenderItem[], options: RenderOptions): RenderResult 
       const oz = target[2] + r[2] * uu + u[2] * v - f[2] * backDist;
 
       let count = 0;
-      for (let i = 0; i < n; i++) {
+      const bin = candidates(px, py);
+      for (let j = 0; j < bin.length; j++) {
+        const i = bin[j];
         const aabb = items[i].aabb;
         const hit = intersectAABB(ox, oy, oz, f[0], f[1], f[2], aabb.min, aabb.max);
         if (hit === null) continue;
@@ -796,6 +811,7 @@ export function pickRegion(
   const halfW = W / 2;
   const halfH = H / 2;
 
+  const candidates = orthoTiles(items, W, H, target, scale, r, u);
   for (let py = y0; py <= y1; py += step) {
     const v = (halfH - (py + 0.5)) / scale;
     for (let px = x0; px <= x1; px += step) {
@@ -805,7 +821,9 @@ export function pickRegion(
       const oz = target[2] + r[2] * uu + u[2] * v - f[2] * backDist;
 
       let count = 0;
-      for (let i = 0; i < n; i++) {
+      const bin = candidates(px, py);
+      for (let j = 0; j < bin.length; j++) {
+        const i = bin[j];
         const aabb = items[i].aabb;
         const hit = intersectAABB(ox, oy, oz, f[0], f[1], f[2], aabb.min, aabb.max);
         if (hit === null) continue;
@@ -922,38 +940,8 @@ export function pickPerspective(
     if (!object) throw new Error(`instance "${inst.id}" references unknown object "${inst.objectId}"`);
     const scale = instanceScale(object, world);
     const aabb = instanceAABB(object, inst, scale);
-    let minSx = Infinity, maxSx = -Infinity, minSy = Infinity, maxSy = -Infinity;
-    let full = false;
-    for (const cx of [aabb.min[0], aabb.max[0]]) {
-      for (const cy of [aabb.min[1], aabb.max[1]]) {
-        for (const cz of [aabb.min[2], aabb.max[2]]) {
-          const dx = cx - eye[0], dy = cy - eye[1], dz = cz - eye[2];
-          const depth = dx * f[0] + dy * f[1] + dz * f[2];
-          if (depth <= Math.max(cam.near, 1e-6)) {
-            full = true;
-            break;
-          }
-          const sx = (dx * r[0] + dy * r[1] + dz * r[2]) / (depth * tanHalf * aspect);
-          const sy = (dx * u[0] + dy * u[1] + dz * u[2]) / (depth * tanHalf);
-          if (sx < minSx) minSx = sx;
-          if (sx > maxSx) maxSx = sx;
-          if (sy < minSy) minSy = sy;
-          if (sy > maxSy) maxSy = sy;
-        }
-        if (full) break;
-      }
-      if (full) break;
-    }
-    let x0: number, x1: number, y0: number, y1: number;
-    if (full) {
-      x0 = 0; x1 = W - 1; y0 = 0; y1 = H - 1;
-    } else {
-      x0 = Math.floor(((minSx + 1) / 2) * W) - 1;
-      x1 = Math.ceil(((maxSx + 1) / 2) * W) + 1;
-      y0 = Math.floor(((1 - maxSy) / 2) * H) - 1;
-      y1 = Math.ceil(((1 - minSy) / 2) * H) + 1;
-    }
-    if (x1 < 0 || x0 >= W || y1 < 0 || y0 >= H) continue;
+    const box = perspectiveBox(aabb, eye, basis, tanHalf, cam.near, W, H);
+    if (!box) continue;
     items.push({
       object,
       origin: inst.origin,
@@ -962,10 +950,7 @@ export function pickPerspective(
       aabb,
       instanceId: inst.id,
       objectId: inst.objectId,
-      x0: Math.max(0, x0),
-      x1: Math.min(W - 1, x1),
-      y0: Math.max(0, y0),
-      y1: Math.min(H - 1, y1),
+      ...box,
     });
   }
 
@@ -1000,6 +985,7 @@ export function pickPerspective(
   const far = cam.far;
   const ex = eye[0], ey = eye[1], ez = eye[2];
 
+  const candidates = screenTiles(items, W, H);
   for (let py = y0; py <= y1; py += step) {
     const ndcY = 1 - (2 * (py + 0.5)) / H;
     for (let px = x0; px <= x1; px += step) {
@@ -1011,7 +997,9 @@ export function pickPerspective(
       const invZ = ddz !== 0 ? 1 / ddz : 0;
 
       let count = 0;
-      for (let i = 0; i < n; i++) {
+      const bin = candidates(px, py);
+      for (let j = 0; j < bin.length; j++) {
+        const i = bin[j];
         const item = items[i];
         if (px < item.x0 || px > item.x1 || py < item.y0 || py > item.y1) continue;
         const a = item.aabb;

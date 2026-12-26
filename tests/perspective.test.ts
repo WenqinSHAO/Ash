@@ -1,4 +1,5 @@
 import test from "node:test";
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import {
   DEFAULT_PERSPECTIVE_FOV,
@@ -13,11 +14,12 @@ import {
   findWalkStart,
   moveWalk,
   navFloorHeight,
+  navGroundHeight,
   navSolidAt,
   worldSolidAtMetres,
 } from "../src/core/navigate.ts";
 import { addObject, createWorld, placeInstance } from "../src/core/model.ts";
-import { pickPerspective, renderWorld } from "../src/core/render.ts";
+import { pickPerspective, pickRegion, renderWorld, type RenderOptions } from "../src/core/render.ts";
 import { picksForSelection, resolveSelection, validateSelectionCameraMetres } from "../src/agent/selection.ts";
 import { parseColor } from "../src/core/color.ts";
 import { runScript } from "../src/dsl/sandbox.ts";
@@ -287,4 +289,64 @@ test("perspective picking and selection cameras: pin/area picks match the render
     () => resolveSelection(world, { kind: "pin", camera: { projection: "perspective", eyeMetres: [0, 0, 0], yaw: 0, pitch: 0, fov: 5, width: 10, height: 10 }, pixel: [1, 1] }, 1, 1),
     /fov/,
   );
+});
+
+test("local walk windows cover thin rotated floors under a roof in a sparse city", () => {
+  const world = createWorld({ metersPerUnit: 0.001 });
+  const slab = runScript('const s=stack({w:160,d:120,h:1});s.box([0,0,0],[159,119,0],"#ff0000");return s;', {name:"slab", density:80});
+  addObject(world, slab);
+  for (const [id, x, z] of [["floor", -1000, 0], ["roof", -1000, 2500], ["distant", 1000000, 0]] as const) {
+    placeInstance(world, { id, objectId: "slab", at: [x, 0, z], yaw: 90 });
+  }
+  assert.throws(() => buildNavGrid(world), /too large/);
+  const local = buildNavGrid(world, { center: [0, 1, 2] });
+  assert.equal(local.local, true);
+  assert.ok(local.bits.length <= 1_000_000);
+  assert.ok(navSolidAt(local, 0, 1, 0.005));
+  assert.equal(navSolidAt(local, 0.6, 1, 0.005), false);
+  assert.equal(navFloorHeight(local, 0, 1, 0.03), null);
+  const start = findWalkStart(local, {x: 0, y: 1}, WALK_PRESETS[0]);
+  assert.ok(start);
+  near(start.footZ, 0.05);
+  const next = buildNavGrid(world, { center: [1, 1, 2] });
+  near(navFloorHeight(next, start.x, start.y, 0.25)!, start.footZ);
+});
+
+test("walk start finds the exposed top of thick ground, including unaligned bitset layers", () => {
+  const grid = buildNavGrid(walkWorld(), { cellMetres: 0.05, paddingMetres: 0.5 });
+  near(navGroundHeight(grid)!, 0.1);
+  // Three cells per layer, two solid layers, one empty, then a ceiling.
+  near(navGroundHeight({ min: [0,0,0], dims: [3,1,4], cellMetres: 0.5, bits: Uint8Array.of(63, 14) })!, 1);
+});
+
+test("tiled frames match the original renderer and picks agree across tile boundaries", () => {
+  // Golden pixels from the pre-tiling renderer at 899406f. The odd dimensions
+  // exercise partial tiles on the right and bottom edges.
+  const world = walkWorld();
+  const width = 109, height = 87;
+  const cases: [RenderOptions, string][] = [
+    [
+      { camera: { yaw: 32, elevation: 42, scale: 0.023, target: [1400, 1700, 550] }, clip: [0, 1150] },
+      "f143da045ba6d13db1166803b475814f92539e75e85cb4ce6fec14dd398b71eb",
+    ],
+    [
+      { perspective: { eye: [500, 1980, 1200], yaw: -35, pitch: -18, fov: 76, near: 30, far: 5000 } },
+      "78f8fe2a18eff585a33b31bc721243f4ed613e9850e6fe6fcc1b4dab54e33f27",
+    ],
+  ];
+  for (const [options, expected] of cases) {
+    const { pixels, meta } = renderWorld(world, { ...options, size: [width, height] });
+    const bytes = Buffer.alloc(pixels.length * 4);
+    pixels.forEach((value, i) => bytes.writeUInt32LE(value, i * 4));
+    assert.equal(createHash("sha256").update(bytes).digest("hex"), expected);
+    for (const x of [0, 15, 16, 31, 32, 63, 64, 95, 96, 108]) {
+      for (const y of [0, 15, 16, 31, 32, 47, 48, 63, 64, 86]) {
+        const rect: [number, number, number, number] = [x, y, x, y];
+        const picks = options.perspective
+          ? pickPerspective(world, { ...options.perspective, width, height }, rect)
+          : pickRegion(world, { ...meta, width, height }, rect, { zRange: options.clip });
+        assert.equal(picks[0]?.color ?? 0, pixels[y * width + x], `pixel ${x},${y}`);
+      }
+    }
+  }
 });
