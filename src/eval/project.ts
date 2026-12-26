@@ -47,7 +47,7 @@ function simulate(world: World, revision: number) {
     { id, label:"Sample", kind:"collection", instanceIds }] };
   const selection = resolveSelection(sample,{ kind:"group", groupId:id },1,revision);
   return { shiftMetres:shift * world.metersPerUnit, changes, scene, sameDeltaCounts,
-    overview:{ members:instanceIds.length, staticBytes:Buffer.byteLength(sceneOverview(sample,[])),
+    overview:{ members:instanceIds.length, staticBytes:Buffer.byteLength(sceneOverview(sample,[],undefined,[],{expandAll:true})),
       focusedBytes:Buffer.byteLength(sceneOverview(sample,[selection])) } };
 }
 
@@ -105,6 +105,22 @@ function history(root: string, store: ReturnType<typeof ProjectStore.readOnly>) 
         recovered:runs.filter(r => recovered.has(r.id)).length,
       },
       overviewBytes:metric(runs.map(r => r.sceneContext?.overviewBytes)),
+      contextBytes:metric(runs.map(r => r.sceneContext?.contextBytes)),
+      briefBytes:metric(runs.map(r => r.sceneContext?.briefBytes)),
+      historyBytes:metric(runs.map(r => r.sceneContext?.historyBytes)),
+      referenceBytes:metric(runs.map(r => r.sceneContext?.referenceBytes)),
+      planning:{ routed:runs.filter(r => r.planningReason).length,
+        saved:runs.filter(r => r.planningReason && r.planId).length,
+        afterTruncation:runs.filter(r => r.planningReason === "output-limit").length },
+      firstPromptTokens:metric(runs.map(r => r.modelCalls?.[0]?.usage?.prompt_tokens)),
+      peakPromptTokens:metric(runs.map(r => {
+        const values = r.modelCalls?.map(c => c.usage?.prompt_tokens);
+        return values?.length && values.every(v => typeof v === "number") ? Math.max(...values) : undefined;
+      })),
+      uncachedTokensPerRun:metric(runs.map(r => {
+        const values = r.modelCalls?.map(c => c.usage?.prompt_cache_miss_tokens);
+        return values?.length && values.every(v => typeof v === "number") ? values.reduce((a,b) => a+b,0) : undefined;
+      })),
       toolCounts:Object.fromEntries(toolCounts),
       toolsPerRun:metric(runs.map(r => r.toolCalls.length)), toolErrors:tools.filter(t => t.error).length,
       modelCallsPerRun:metric(runs.map(r => r.modelCalls?.length)),
@@ -121,6 +137,8 @@ export function evaluateProject(root: string, includeHistory = false) {
   const world = store.loadWorldAtRevision(revision);
   const candidates = suggestGroups(world);
   return { revision, models:Object.keys(world.objects).length, placements:world.instances.length,
+    untargetedOverview:{ previousBytes:Buffer.byteLength(sceneOverview(world,[],undefined,[],{expandAll:true})),
+      currentBytes:Buffer.byteLength(sceneOverview(world,[])) },
     geometricCandidates:{ regions:candidates.filter(c=>c.kind==="region").length,
       collections:candidates.filter(c=>c.kind==="collection").length },
     simulation:simulate(world,revision), ...(includeHistory ? {

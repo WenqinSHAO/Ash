@@ -19,7 +19,7 @@ function fn(name: string, description: string, parameters: Record<string, unknow
   return { type: "function", function: { name, description, parameters } };
 }
 
-export function buildToolSchemas(webEnabled: boolean): OpenAITool[] {
+export function buildToolSchemas(webEnabled: boolean, planningOnly = false): OpenAITool[] {
   const vector = { type: "array", items: { type: "number" }, minItems: 3, maxItems: 3 };
   const target = { oneOf: [{ type: "string", minLength: 1 }, vector] };
   const checks = {
@@ -29,6 +29,17 @@ export function buildToolSchemas(webEnabled: boolean): OpenAITool[] {
     offset: { type: "integer", minimum: 0 },
   };
   const tools: OpenAITool[] = [
+    fn("remember_instruction",
+      "Save an explicit standing design instruction for future edits. Quote only the durable clause verbatim from the current user message. Never infer a preference from a temporary edit, example, plan, reference or previous message. Set replaceId only for an explicit supersession in the same scope. Saves immediately, independently of proposals.", {
+        type:"object", additionalProperties:false, required:["quote","scope"], properties:{
+          quote:{type:"string",maxLength:360},
+          scope:{type:"string",description:"project, model:<existing object ID> or group:<existing group ID>"},
+          replaceId:{type:"string"},
+        },
+      }),
+    fn("read_history","Retrieve up to six earlier messages in this chat if a follow-up needs them. Offset counts messages backwards from the start of this turn.", {
+      type:"object", additionalProperties:false, properties:{ offset:{type:"integer",minimum:0} },
+    }),
     fn("validate_scene", "Compare draft to accepted geometry. Find duplicate placements and actual occupied voxel intersections. Advisory findings are introduced, existing or resolved. Use nextOffset to page.", {
       type: "object", additionalProperties: false,
       properties: { ...checks, scope: { type: "string", enum: ["changes", "scene"], description: "Default changes. scene includes unaffected placements." } },
@@ -307,6 +318,7 @@ export function buildToolSchemas(webEnabled: boolean): OpenAITool[] {
   tools.push(
     fn(
       "plan_tasks",
+      planningOnly ? "Save a concise plan for user approval. Call alone." :
       "Propose a step-by-step plan for USER VALIDATION — use ADAPTIVELY only for genuinely large or multi-part tasks; simple single-object edits, questions and small follow-ups should be done directly without planning. Calling plan_tasks does NOT execute anything: it validates and saves a pending plan (goal + 2–6 small ordered subtasks; hard cap 12) for the user to approve, reject, or request changes in the UI. " +
         "After the user approves, the subtasks run one at a time as separate focused turns, each producing its own proposal that the user accepts or rejects before the next step runs. " +
         "Use this for large or multi-part requests (many objects or furniture pieces, a whole room/building/terrain/scene, multiple references, anything that would need a huge reply or long script) before building anything; do not call it for single-object edits, small fixes, questions or reference lookups — handle those directly. " +
@@ -321,7 +333,7 @@ export function buildToolSchemas(webEnabled: boolean): OpenAITool[] {
           goal: { type: "string", maxLength: 2000, description: "One-line goal of the whole plan." },
           subtasks: {
             type: "array",
-            minItems: 1,
+            minItems: planningOnly ? 2 : 1,
             maxItems: 12,
             items: {
               type: "object",
@@ -333,7 +345,7 @@ export function buildToolSchemas(webEnabled: boolean): OpenAITool[] {
                 instruction: {
                   type: "string",
                   maxLength: 6000,
-                  description:
+                  description: planningOnly ? "Short task, relevant reference IDs and checks. Measure at execution time." :
                     "Self-contained instruction for the step (up to 6000 chars): what to build/place/annotate, exact sizes/positions/colors, which reference ids to attach, what to check.",
                 },
                 doneWhen: { type: "string", maxLength: 600, description: "Optional completion criterion." },
@@ -363,10 +375,13 @@ export function buildToolSchemas(webEnabled: boolean): OpenAITool[] {
       },
     ),
   );
+  if (planningOnly) return tools.filter(t =>
+    ["plan_tasks","remember_instruction","read_history","read_reference"].includes(t.function.name));
   return tools;
 }
 
 const OBJECT_EDIT_TOOL_NAMES = new Set([
+  "read_history",
   "patch_script",
   "run_script",
   "render_view",

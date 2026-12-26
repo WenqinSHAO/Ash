@@ -170,3 +170,28 @@ export function planStepInstructionText(plan: PlanRecord, index: number): string
   const s = plan.subtasks[index];
   return s.instruction;
 }
+
+// Route only high-confidence requests. Other scene turns can still choose
+// plan_tasks. A reference count alone says nothing about the size of an edit.
+export function planningOptOut(request: string) {
+  return /\b(?:no|skip|without|avoid|don['’]t|do not) (?:a |the )?(?:plan(?:ning)?|sub-?tasks?)\b/i.test(request);
+}
+
+export function planningReason(request: string, referenceCount: number) {
+  const text = request.toLowerCase().replace(/\s+/g," ").trim();
+  if (planningOptOut(text) || /\b(?:just answer|explain|why|what is|how (?:to|do|does|can))\b/.test(text)) return;
+  const steps = /\b(?:step[ -]by[ -]step|(?:take|do|build) it in steps|take steps|(?:split|break|divide) .*?into (?:steps|sub-?tasks|phases))\b/;
+  const plan = /\b(?:plan_tasks|(?:spatial|hierarchical) planning|(?:use|create|propose) sub-?tasks|(?:make|create|propose|give me) (?:a |an )?(?:detailed )?plan|plan (?:it |this )?first)\b/;
+  if (steps.test(text) || plan.test(text) || /^(?:please )?plan (?!view\b|of\b)/.test(text)) return "explicit";
+
+  const build = /\b(?:build|model|recreate|reconstruct|furnish|populate|design|create|fill|modeling|modelling)\b/;
+  const scene = /\b(?:scene|room|interior|apartment|building|landscape|terrain|house|environment|bedroom|bathroom|kitchen)\b/;
+  const broad = /\b(?:whole|entire|complex|complicated|complete|full)\b/;
+  if (referenceCount >= 3 && build.test(text) && scene.test(text) && broad.test(text)) return "multi-reference";
+}
+
+export const planningPrompt = `You are Ash, planning a voxel scene for user approval. This is a planning-only turn.
+Call plan_tasks alone with a short goal in the user’s language and 2–6 ordered, independently reviewable subtasks. Do not write scripts or build anything.
+Use the scene, attached images and project brief. Include the relevant reference IDs in each instruction. Start with spatial layout and constraints, then group related details. Defer exact measurements and verification to the step that needs them. Never invent measurements.
+When the user asks for review or checks, include a distinct final verification step against the images and accepted scene. Include a concrete doneWhen for each step. Keep each instruction under 600 characters.
+Use read_history only for ambiguous follow-ups. For images named but missing, read_reference can retrieve them. Save only explicit standing rules from this message with remember_instruction before planning. The plan runs only after approval.`;

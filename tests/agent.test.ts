@@ -14,7 +14,9 @@ import { MockDeepSeekClient } from "../src/agent/mock.ts";
 import { resolveSelection } from "../src/agent/selection.ts";
 import { acceptAllRemaining, acceptChange, acceptChanges, rejectAllRemaining, rejectChange, rejectChanges } from "../src/agent/review.ts";
 import { ProjectStore, newId } from "../src/store/project.ts";
-import type { PlanRecord } from "../src/agent/plan.ts";
+import { OutputLengthError } from "../src/agent/deepseek.ts";
+import { changeBrief } from "../src/agent/context.ts";
+import { planningReason, type PlanRecord } from "../src/agent/plan.ts";
 
 function tempStore(): ProjectStore {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ash-agent-test-"));
@@ -541,7 +543,6 @@ test("M1 plan workflow: plan_tasks saves a pending plan for user validation and 
         ],
       },
     },
-    "I saved a 2-step plan for your approval.",
   ]);
   const res = await runAgentTurn({
     store,
@@ -551,7 +552,8 @@ test("M1 plan workflow: plan_tasks saves a pending plan for user validation and 
     webEnabled: false,
   });
   assert.equal(res.run.status, "ok", res.run.error);
-  assert.equal(res.answer, "I saved a 2-step plan for your approval.");
+  assert.match(res.answer, /Review the 2 steps/);
+  assert.equal(client.seen.length,1, "the plan card does not need another model call");
   assert.equal(res.proposalId, undefined);
   assert.equal(res.run.toolCalls.length, 1);
   assert.equal(res.run.toolCalls[0].name, "plan_tasks");
@@ -602,9 +604,10 @@ test("M1 plan workflow: plan_tasks saves a pending plan for user validation and 
     store: badStore,
     userText: "Plan something.",
     webEnabled: false,
-    client: new ScriptedClient([{ name: "plan_tasks", args: { goal: "bad", subtasks: [] } }, "No plan created."]),
+    client: new ScriptedClient([{ name: "plan_tasks", args: { goal: "bad", subtasks: [] } }, "No plan created.", "Still invalid."]),
   });
-  assert.equal(bad.run.status, "ok", bad.run.error);
+  assert.equal(bad.run.status, "error");
+  assert.match(bad.run.error!, /No plan was saved/);
   assert.match(bad.run.toolCalls[0].error ?? "", /at least 1 subtask/);
   assert.equal(badStore.listPlans().length, 0);
 });
@@ -671,6 +674,7 @@ test("M1 plan step execution: focused step turn with references, proposal and ch
   assert.equal(p1.summary, "Step 1: added a red cube at (0.5, 0.5) m.");
 
   assert.ok(!client.toolNamesSeen[0].includes("plan_tasks"), "step turns cannot create plans");
+  assert.ok(!client.toolNamesSeen[0].includes("remember_instruction"));
   assert.ok(client.toolNamesSeen[0].includes("submit_proposal"));
   const sys = String(client.seen[0][0]?.content ?? "");
   assert.match(sys, /PLAN STEP EXECUTION MODE/);
@@ -946,7 +950,7 @@ test("M1 object-edit tab: sandboxed candidate, propose_object_edit, tool guards 
   assert.equal(res.run.toolCalls.every((t) => !t.error), true, JSON.stringify(res.run.toolCalls));
   assert.equal(res.run.request.objectEditId, cubeId);
   // object-only tool set and prompt
-  for (const forbidden of ["edit_scene", "submit_proposal", "plan_tasks", "inspect_selection", "measure", "probe"]) {
+  for (const forbidden of ["edit_scene", "submit_proposal", "plan_tasks", "remember_instruction", "inspect_selection", "measure", "probe"]) {
     assert.ok(!client.toolNamesSeen[0].includes(forbidden), `object-edit tools exclude ${forbidden}`);
   }
   for (const allowed of ["run_script", "annotate_parts", "inspect_object", "render_view", "propose_object_edit"]) {
@@ -1183,7 +1187,7 @@ test("organization goes through preview, group locks, revision, review, undo and
     { name:"submit_proposal", args:{ summary:"New set" } }, "Ready",
   ]) });
   assert.equal(JSON.parse(proposal.run.toolCalls[3].resultText!).total,1);
-  assert.equal(proposal.run.sceneContext?.version, "suggestions-v1");
+  assert.equal(proposal.run.sceneContext?.version, "brief-v1");
   assert.ok(proposal.run.sceneContext!.overviewBytes > 0);
   assert.equal(proposal.run.sceneContext?.placements, 0);
   const p = loadProposal(store, proposal.proposalId!);
@@ -1329,4 +1333,153 @@ test("review items keep swaps together and leave unrelated shared-model moves in
   assert.ok(rejectAllRemaining(store,p.id).ok);
   store.undo();
   assert.deepEqual(store.loadCurrentWorld().instances,world.instances);
+});
+
+test("the project brief records exact user clauses, supports replacement and undo without geometry", async () => {
+  const store = tempStore();
+  const rule = "Always use warm light";
+  const revision = store.info().currentRevision;
+  const save = (quote:string,scope = "project",replaceId?:string) =>
+    ({ name:"remember_instruction", args:{quote,scope,replaceId} });
+  const result = await runAgentTurn({store,userText:rule+". Try red here once.",client:new ScriptedClient([
+    save("Invented"), save(rule,"model:missing"), save(rule), save(rule), "Saved.",
+  ])});
+  assert.equal(result.proposalId,undefined);
+  assert.match(result.run.toolCalls[0].error!,/exactly/);
+  assert.match(result.run.toolCalls[1].error!,/existing model/);
+  const first = store.loadBrief();
+  assert.equal(first.version,1);
+  assert.deepEqual(first.entries,[{id:first.entries[0].id,scope:"project",text:rule,source:store.loadChat().messages[0].id}]);
+  const replacement = "Always use daylight";
+  await runAgentTurn({store,userText:replacement,client:new ScriptedClient([
+    save(replacement,"project",first.entries[0].id), "Replaced.",
+  ])});
+  assert.equal(store.loadBrief().entries[0].text,replacement);
+  changeBrief(store,store.loadCurrentWorld(),{action:"undo"});
+  assert.deepEqual(store.loadBrief().entries,first.entries);
+  assert.equal(store.loadBrief().previous,undefined);
+  assert.equal(store.info().currentRevision,revision);
+});
+
+test("50 alternating requests keep the brief scoped and retrieve older messages only on demand", async () => {
+  const store = tempStore();
+  await setupAcceptedCube(store,"lamp");
+  await setupAcceptedCube(store,"chair");
+  const w = store.loadCurrentWorld();
+  w.groups = [{kind:"collection",id:"desk",label:"Writing desk",instanceIds:["lamp#1"]}];
+  store.addRevision(w,{reason:"fixture"});
+  for (const [scope,text] of [["project","Low contrast"],["group:desk","Brass trim"],["model:lamp","Frosted glass"]])
+    changeBrief(store,w,{action:"save",scope,text});
+  const lengths = new Set<number>();
+  for (let i=0;i<50;i++) {
+    const target = i%2 ? "chair#1" : "lamp#1";
+    const client = new ScriptedClient(["Done "+i]);
+    const r = await runAgentTurn({store,userText:"Change "+String(i).padStart(2,"0"),selection:{instanceId:target},client});
+    const text = firstUserText(client.seen[0]);
+    assert.match(text,/Low contrast/);
+    assert.equal(text.includes("Brass trim"),i%2===0);
+    assert.equal(text.includes("Frosted glass"),i%2===0);
+    assert.equal(r.run.sceneContext?.historyBytes,0);
+    lengths.add(r.run.sceneContext!.contextBytes!);
+  }
+  assert.equal(lengths.size,2,"prompt bytes depend on target, not conversation length");
+  const follow = new ScriptedClient([{name:"read_history",args:{offset:2}},"Done"]);
+  await runAgentTurn({store,userText:"What about the earlier one?",client:follow});
+  const prompt = firstUserText(follow.seen[0]);
+  assert.match(prompt,/Change 49/);
+  assert.doesNotMatch(prompt,/Change 48/);
+  assert.match(String(follow.seen[1].at(-1)?.content),/Change 48/);
+  assert.doesNotMatch(String(follow.seen[1].at(-1)?.content),/What about|Change 49/);
+  const tab = new ScriptedClient([{name:"read_history",args:{}},"Done"]);
+  await runAgentTurn({store,userText:"Inspect",objectEdit:{objectId:"lamp"},client:tab});
+  assert.match(firstUserText(tab.seen[0]),/Frosted glass/);
+  assert.doesNotMatch(firstUserText(tab.seen[0]),/Brass trim|Change 49/);
+  assert.equal(tab.seen[1].at(-1)?.content,"No earlier messages.");
+});
+
+test("older references stay addressable outside the initial catalog", async () => {
+  const store = tempStore();
+  const refs = Array.from({length:9},(_,i) => store.addReference({
+    bytes:encodePng(makeImage(8,8,parseColor("#3366aa"))),mime:"image/png",kind:"upload",filename:i+".png",
+  }).id);
+  const client = new ScriptedClient([{name:"read_reference",args:{id:refs[2]}},"OK"]);
+  await runAgentTurn({store,userText:"Compare ref-0001",referenceIds:[refs[1]],client});
+  const text = firstUserText(client.seen[0]);
+  assert.match(text,/ref-0001/);
+  assert.match(text,/ref-0002/);
+  assert.doesNotMatch(text,/ref-0003/);
+  assert.match(text,/ref-0009/);
+  assert.match(messageText(client.seen[1].at(-1)?.content),/ref-0003/);
+});
+
+const planCall = {name:"plan_tasks",args:{goal:"Fit the scene",subtasks:[
+  {title:"Layout",instruction:"Use ref-0001 for the shell."},
+  {title:"Review",instruction:"Check fit against all views."},
+]}};
+
+test("a complex kitchen request starts in planning mode, blocks edits and saves a reviewable card", async () => {
+  const store = tempStore();
+  const refs = Array.from({length:5},(_,i) => store.addReference({
+    bytes:encodePng(makeImage(8,8,parseColor("#3366aa"))),mime:"image/png",kind:"upload",filename:i+".png",
+  }).id);
+  const request = "Now let's move on the very complicated kitchen scene. Hierarchical spatial planning and modeling. Add review and check phase as well.";
+  const client = new ScriptedClient([{name:"run_script",args:{name:"forbidden"}},planCall]);
+  const r = await runAgentTurn({store,userText:request,referenceIds:refs,client});
+  assert.equal(r.run.planningReason,"explicit");
+  assert.ok(!client.toolNamesSeen[0].includes("run_script"));
+  assert.match(r.run.toolCalls[0].error!,/Planning only/);
+  assert.match(String(client.seen[0][0].content),/distinct final verification/);
+  const plan = store.getPlan(r.run.planId!)!;
+  assert.equal(plan.status,"pending_approval");
+  assert.deepEqual(plan.request.referenceIds,refs);
+  assert.equal(plan.subtasks.at(-1)?.title,"Review");
+  assert.equal(store.listProposals().length,0);
+  assert.equal(planningReason("Build this entire forest scene",4),"multi-reference");
+  const direct = new ScriptedClient(["Done."]);
+  await runAgentTurn({store,userText:"Do not plan. Build the whole room.",referenceIds:refs,client:direct});
+  assert.ok(!direct.toolNamesSeen[0].includes("plan_tasks"));
+  for (const text of ["Why didn't it plan step by step?", "Use the floor plan to resize the table.",
+    "Move the chair in this complicated kitchen scene", "No planning. Build a whole room."]) {
+    assert.equal(planningReason(text,5),undefined,text);
+  }
+});
+
+test("truncated replies can recover into a plan once, only before edits", async () => {
+  class Truncated extends ScriptedClient {
+    override async chat(messages:ModelMessage[],tools:unknown[]) {
+      const r = await super.chat(messages,tools);
+      if (r.content === "truncate") throw new OutputLengthError("output limit");
+      return r;
+    }
+  }
+  const store = tempStore();
+  const client = new Truncated([{name:"query_scene",args:{}},"truncate",planCall]);
+  const r = await runAgentTurn({store,userText:"Furnish this",client});
+  assert.equal(r.run.planningReason,"output-limit");
+  assert.equal(r.run.status,"ok");
+  assert.ok(r.run.planId);
+  assert.ok(!client.toolNamesSeen[2].includes("edit_scene"));
+  const edited = await runAgentTurn({store,userText:"Add a cube",client:new Truncated([
+    {name:"run_script",args:{name:"box",code:'const s=stack({w:1,d:1,h:1});s.box([0,0,0],[0,0,0],"#123456");return s;'}},
+    "truncate",planCall,
+  ])});
+  assert.equal(edited.run.planId,undefined);
+  assert.match(edited.run.error!,/Unsubmitted/);
+});
+
+test("requesting steps immediately after failure preserves the original references and current marks", async () => {
+  const store = tempStore();
+  await setupAcceptedCube(store);
+  const mark = resolveSelection(store.loadCurrentWorld(),{kind:"instances",instanceIds:["cube#1"]},1,store.info().currentRevision);
+  const ref = store.addReference({bytes:encodePng(makeImage(8,8,parseColor("#3366aa"))),mime:"image/png",kind:"upload",filename:"a.png"});
+  const failed = await runAgentTurn({store,userText:"Furnish this area",referenceIds:[ref.id],selections:[mark],
+    client:new ScriptedClient([])});
+  assert.equal(failed.run.status,"error");
+  const client = new ScriptedClient([planCall]);
+  const r = await runAgentTurn({store,userText:"It is a complex task, you need to take steps.",client});
+  const plan = store.getPlan(r.run.planId!)!;
+  assert.match(plan.request.text,/Furnish this area/);
+  assert.deepEqual(plan.request.referenceIds,[ref.id]);
+  assert.equal(plan.request.selections?.[0].id,mark.id);
+  assert.match(firstUserText(client.seen[0]),/cube#1/);
 });

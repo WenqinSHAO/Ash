@@ -30,6 +30,8 @@ test("project evaluation is read-only and distinguishes missing usage from zero"
     store.saveRun({...old,id:"other",request:{...old.request,objectEditId:"box"}});
     store.saveRun({...old,id:"new",proposalId:undefined,
       toolCalls:[{index:49,name:"submit_proposal",arguments:{},ms:0,error:"Error: tool call budget reached"}],
+      modelCalls:[{ms:1,images:0,usage:{prompt_tokens:81,prompt_cache_miss_tokens:30}},
+        {ms:2,images:0,usage:{prompt_tokens:122,prompt_cache_miss_tokens:4}}],
       sceneContext:{ version:"focus-v1", overviewBytes:100, models:1, placements:2, groups:0 }});
     store.saveProposal({id:"c",status:"pending",recoveredFromRunId:"new"});
     // A normal app open would recreate this directory.
@@ -43,6 +45,9 @@ test("project evaluation is read-only and distinguishes missing usage from zero"
     assert.equal(result.simulation?.changes.complete && result.simulation.changes.counts.introduced,1);
     assert.equal(result.history!.length,2);
     const restored = result.history!.find(h => h.context === "focus-v1")!;
+    assert.equal(restored.firstPromptTokens.median,81);
+    assert.equal(restored.peakPromptTokens.median,122);
+    assert.equal(restored.uncachedTokensPerRun.total,34);
     assert.equal(restored.outcomes.pending,1);
     assert.equal(restored.outcomes.noProposal,0);
     assert.equal(restored.budget.blockedSubmissions,1);
@@ -57,6 +62,9 @@ test("project evaluation is read-only and distinguishes missing usage from zero"
     assert.equal(legacy.perCall.completionTokens.total,null);
     assert.equal(legacy.perCall.cacheHitTokens.total,0);
     assert.equal(legacy.perCall.ms.median,7);
+    assert.equal(legacy.firstPromptTokens.median,100);
+    assert.equal(legacy.peakPromptTokens.reported,0);
+    assert.equal(legacy.uncachedTokensPerRun.reported,0);
     assert.ok(!JSON.stringify(result).includes("private prompt"));
     assert.deepEqual(inventory(),before);
   } finally { rmSync(dir,{recursive:true,force:true}); }

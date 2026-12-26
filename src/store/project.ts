@@ -7,6 +7,7 @@ import path from "node:path";
 import { DEFAULT_DENSITY, type Instance, type ObjectVersion, type PaletteEntry, type World } from "../core/model.ts";
 import type { SemanticPart } from "../core/semantic.ts";
 import type { SelectionGroup, SelectionCameraMetres } from "../agent/selection.ts";
+import type { Brief } from "../agent/context.ts";
 import type { PlanRecord } from "../agent/plan.ts";
 
 export type ObjectMeta = Omit<ObjectVersion, "voxels" | "parts">;
@@ -94,7 +95,18 @@ export interface RunRecord {
   error?: string;
   steps: number;
   toolBudget?: { limit: number; used: number; reserveUsed: boolean };
-  sceneContext?: { version: string; overviewBytes: number; models: number; placements: number; groups: number };
+  planningReason?: "explicit" | "multi-reference" | "output-limit";
+  sceneContext?: {
+    version: string;
+    overviewBytes: number;
+    briefBytes?: number;
+    contextBytes?: number;
+    historyBytes?: number;
+    referenceBytes?: number;
+    models: number;
+    placements: number;
+    groups: number;
+  };
   modelCalls?: Array<{ ms: number; images: number; requestBytes?: number; usage?: Record<string, number> }>;
   toolCalls: Array<{
     index: number;
@@ -590,6 +602,16 @@ export class ProjectStore {
     const records = this.objectEditRecords();
     records[record.objectId] = record;
     writeJsonAtomic(path.join(this.root, "object-edits.json"), records);
+  }
+
+  // The brief is independent of geometry revisions. Existing projects do not
+  // gain a file until a user instruction is actually saved.
+  loadBrief(): Brief {
+    return readJson(path.join(this.root,"brief.json"), {version:0, entries:[]});
+  }
+
+  saveBrief(brief: Brief): void {
+    writeJsonAtomic(path.join(this.root,"brief.json"),brief);
   }
 
   // --- chat ----------------------------------------------------------------

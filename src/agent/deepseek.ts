@@ -262,7 +262,7 @@ export class DeepSeekClient implements AgentClient {
       if (!done && buffer.trim()) handleLine(buffer);
 
       if (finish === "length") {
-        throw new Error("DeepSeek's reply hit its output-length limit. Retry, or split the task into smaller chunks with plan_tasks.");
+        throw new OutputLengthError("DeepSeek's reply hit its output-length limit. Retry, or split the task into smaller chunks with plan_tasks.");
       }
       if (finish === "content_filter") throw new Error("DeepSeek could not complete this request.");
       if (finish === "insufficient_system_resource" || finish === "aborted") {
@@ -298,3 +298,5 @@ export class DeepSeekClient implements AgentClient {
     };
   }
 }
+
+export class OutputLengthError extends Error {}

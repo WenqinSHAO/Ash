@@ -34,7 +34,7 @@ export function evaluateContext() {
       const s = resolveSelection(world,{kind:"group",groupId:"area"+i},1,1);
       // Previously a named selection had no hits or instance ids, so the
       // overview matched an untargeted turn. Its selection chip is unchanged.
-      const text = sceneOverview(world,focused ? [s] : []);
+      const text = sceneOverview(world,focused ? [s] : [],undefined,[],{expandAll:!focused});
       bytes += Buffer.byteLength(text);
       if (["zone","area","path"].every(prefix => text.includes("region " + prefix + i + " "))) hierarchy++;
       const path = definitions[i*3+2];

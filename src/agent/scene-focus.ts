@@ -1,5 +1,6 @@
-import { resolveGroups } from "../core/groups.ts";
+import { inside, resolveGroups } from "../core/groups.ts";
 import type { AABB, World } from "../core/model.ts";
+import type { ProposalChange } from "./changes.ts";
 import type { SelectionGroup } from "./selection.ts";
 
 function touches(a: AABB, b: AABB) {
@@ -9,11 +10,32 @@ function touches(a: AABB, b: AABB) {
 // Rank against this turn's draft. Never persist a rank, reorder the query
 // pages or mutate the authored hierarchy in response to a selection.
 export function sceneFocus(world: World, selections: SelectionGroup[],
-  selection?: { instanceId?: string; objectId?: string }, modelRefs: string[] = []) {
+  selection?: { instanceId?: string; objectId?: string }, modelRefs: string[] = [],
+  request = "", changes: ProposalChange[] = []) {
   const placements = new Set<string>();
   const models = new Set(modelRefs);
   const named = new Set<string>();
   const boxes: AABB[] = [];
+  // Match complete scene identifiers, never substrings like "bed" in "bedroom".
+  const words = new Set(request.toLowerCase().match(/[a-z0-9_#]+(?:[.-][a-z0-9_#]+)*/g) ?? []);
+  const mentions = (id: string) => words.has(id.toLowerCase());
+  if (words.size) {
+    for (const id of Object.keys(world.objects)) if (mentions(id)) models.add(id);
+    for (const i of world.instances) if (mentions(i.id)) placements.add(i.id);
+  }
+  for (const c of changes) {
+    if (c.lock.type === "object") models.add(c.lock.id);
+    if (c.lock.type === "instance") {
+      placements.add(c.lock.id);
+      const model = c.instance?.objectId ?? c.baseInstance?.objectId;
+      if (model) models.add(model);
+    }
+  }
+  const normalized = " " + request.toLowerCase().replace(/[^\p{L}\p{N}_-]+/gu, " ") + " ";
+  for (const g of world.groups ?? []) {
+    const label = g.label.toLowerCase().replace(/[^\p{L}\p{N}_-]+/gu, " ").trim();
+    if (mentions(g.id) || (label && normalized.includes(" " + label + " "))) named.add(g.id);
+  }
   if (selection?.instanceId) placements.add(selection.instanceId);
   if (selection?.objectId) models.add(selection.objectId);
   for (const s of selections) {
@@ -65,6 +87,13 @@ export function sceneFocus(world: World, selections: SelectionGroup[],
     return { ...row, rank };
   });
   if (targeted) ranked.sort((a,b) => a.rank - b.rank);
+  // Only actual membership, named groups and containing regions confer rules.
+  // Nearby groups can be useful for geometry without sharing design constraints.
+  const groupIds = new Set<string>();
+  for (const { group, members } of groups) {
+    if (named.has(group.id) || ancestors.has(group.id) || [...members].some(id => placements.has(id)) ||
+        (group.kind === "region" && boxes.some(b => inside(group.bounds,b)))) groupIds.add(group.id);
+  }
   const shown = ranked.slice(0,20);
-  return { placements, models, groups: shown, total: groups.length, targeted };
+  return { placements, models, groupIds, groups: shown, total: groups.length, targeted };
 }

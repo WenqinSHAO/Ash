@@ -84,5 +84,7 @@ test("focused context retains explicit references, unplaced models and the catal
   assert.match(text,/model_1 × 1/);
   assert.match(text,/unplaced models: unused/);
   assert.doesNotMatch(text,/model_1": 3×1×1/);
-  assert.match(sceneOverview(w,[]),/model_1": 3×1×1/);
+  assert.doesNotMatch(sceneOverview(w,[]),/model_1": 3×1×1/);
+  assert.match(sceneOverview(w,[]),/model_1 × 1/);
+  assert.match(sceneOverview(w,[],undefined,[],{expandAll:true}),/model_1": 3×1×1/);
 });

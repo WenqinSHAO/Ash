@@ -15,6 +15,7 @@ import {
   webToolsEnabledFromEnv,
   type AgentClient,
 } from "../agent/deepseek.ts";
+import { changeBrief } from "../agent/context.ts";
 import { runAgentTurn, type ActivityEntry } from "../agent/harness.ts";
 import { isResolvedStepStatus, planView, type PlanRecord, type PlanStepState } from "../agent/plan.ts";
 import { MockDeepSeekClient } from "../agent/mock.ts";
@@ -264,7 +265,12 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       .map((plan) => planView(plan, proposalStatusById));
     const objectEdits: Record<string, unknown> = {};
     for (const rec of store.listObjectEdits()) objectEdits[rec.objectId] = rec;
+    const brief = store.loadBrief();
     return {
+      brief: {
+        version: brief.version, entries: brief.entries, canUndo: !!brief.previous,
+        groups: (world.groups ?? []).map(({ id, label }) => ({ id, label })),
+      },
       project: {
         id: path.basename(projectDir),
         name: info.name,
@@ -1050,6 +1056,20 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       });
       const info: ReferenceMeta & { url: string } = { ...meta, url: `/references/${meta.filename}` };
       sendJson(res, 200, { ok: true, reference: info });
+      return;
+    }
+
+    if (url.pathname === "/api/brief") {
+      const body = await mutationBody(req);
+      if (body.projectId !== path.basename(projectDir) || body.version !== store.loadBrief().version) {
+        throw new HttpError(409, "Project or brief changed. Reopen the brief before saving.");
+      }
+      try {
+        changeBrief(store, store.loadCurrentWorld(), body);
+      } catch (e) {
+        throw new HttpError(400, e instanceof Error ? e.message : "Invalid instruction.");
+      }
+      sendJson(res, 200, { ok: true });
       return;
     }
 

@@ -81,6 +81,15 @@ try {
   const click = q => run("document.querySelector("+JSON.stringify(q)+").click()");
   await send("Runtime.enable");
   await until("document.getElementById('projectMeta')?.innerText.includes('revision')");
+  await click("#briefBtn");
+  await run("briefText.value='Use warm light'; briefSave.click()");
+  await until("briefList.innerText.includes('Use warm light')");
+  await click("#briefList button");
+  await run("briefText.value='Use neutral light'; briefSave.click()");
+  await until("briefList.innerText.includes('Use neutral light')");
+  await click("#briefUndo");
+  await until("briefList.innerText.includes('Use warm light') && briefUndo.disabled");
+  await click("#briefClose");
   await run("chatInput.value='Plan two lamps'; chatInput.dispatchEvent(new Event('input')); sendBtn.click()");
   await until("planActions.querySelector('button.primary:enabled') !== null");
   await click("#plansPanel summary");

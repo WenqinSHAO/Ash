@@ -683,7 +683,7 @@ test("M1 app server: user-validated plan workflow — approve, step runs, per-st
       "Step 2 done.",
     ]),
     new ScriptedClient([
-      { name: "plan_tasks", args: { goal: "Plan v1", subtasks: [{ id: "a", title: "Only step", instruction: "Do it" }] } },
+      { name: "plan_tasks", args: { goal: "Plan v1", subtasks: [{ id: "a", title: "Build", instruction: "Do it" }, { id:"b", title:"Check", instruction:"Inspect it" }] } },
       "Plan v1 ready.",
     ]),
     new ScriptedClient([
@@ -807,7 +807,7 @@ test("M1 app server: user-validated plan workflow — approve, step runs, per-st
       return st.activeRun === null && p ? st : null;
     }, 10000, "plan v1");
     const oldPlanId = s6.plans.find((x: { goal: string }) => x.goal === "Plan v1").id;
-    const comment = await post(`/api/plans/${oldPlanId}/comment`, { text: "Split it into two steps." });
+    const comment = await post(`/api/plans/${oldPlanId}/comment`, { text: "Organize the two steps by area." });
     assert.equal(comment.status, 200);
     assert.equal(comment.body.ok, true);
     const s7 = await waitFor(async () => {
@@ -1317,5 +1317,30 @@ test("review checks follow partial decisions and leave the accepted scene untouc
     assert.equal(second.counts.introduced,1);
     await post("/api/proposals/" + p.id + "/reject-all");
     assert.equal((await fetch(url)).status,409);
+  } finally { await app.close(); }
+});
+
+test("brief changes reject stale or cross-project writes and cannot spoof a source", async () => {
+  const app = await startAppServer({projectDir:tempDir(),port:0,mock:true});
+  try {
+    const state = async () => (await fetch(app.url+"/api/state")).json();
+    const before = await state();
+    const post = (body:Record<string,unknown>) => fetch(app.url+"/api/brief", {
+      method:"POST", headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({action:"save",scope:"project",text:"Use soft light",source:"fake",
+        projectId:before.project.id,version:before.brief.version,...body}),
+    });
+    assert.equal((await post({projectId:"unrelated"})).status,409);
+    assert.equal((await post({scope:"group:missing"})).status,400);
+    assert.equal((await post({})).status,200);
+    assert.equal((await post({})).status,409);
+    const saved = await state();
+    assert.equal(saved.brief.entries[0].source,undefined);
+    assert.equal(saved.brief.previous,undefined);
+    assert.equal(saved.brief.canUndo,true);
+    assert.equal((await post({action:"remove",id:saved.brief.entries[0].id,version:saved.brief.version})).status,200);
+    const after = await state();
+    assert.deepEqual(after.brief.entries,[]);
+    assert.equal(after.revision.snapshotId,before.revision.snapshotId);
   } finally { await app.close(); }
 });

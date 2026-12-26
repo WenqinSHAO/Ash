@@ -48,6 +48,32 @@ Open the printed address (default **http://127.0.0.1:4400**). Then:
 - Run `node tests/studio-browser.mjs` for the optional headless browser check. Set `CHROME` to a Chrome or Chromium executable if needed. The test uses a disposable project and scripted agent.
 - The agent can reuse your view with `render_view({camera:"user"})`. Large worlds start with placement counts and selected details. The agent can call `query_scene` for positions in a region, use `patch_script` for a small literal edit, or repeat a placement with `count` and `spacing` in metres.
 
+### Project brief and planning
+
+Open **Brief** beside Projects to add, edit or remove standing instructions.
+Choose the project, a saved model or a scene group. Use **Undo brief change**
+to restore the previous list. Scene undo and proposal decisions are independent.
+A brief holds 24 short rules of up to 360 characters each.
+
+You can also tell Ash in scene chat, for example “Always use warm light in
+this project.” The agent decides whether a request is a standing rule. Ash
+checks the quote against your message and the scope against the accepted
+scene. Open the source in Brief to check what it saved. A one-off exception
+takes priority for the current request. Object tabs and plan steps can use
+rules but cannot save them.
+
+For a complex build, ask to work **step by step** or **plan first**. Ash
+recognizes these English cues and some large scene builds with at least
+three references. The first turn offers only planning, reference, history
+and brief tools. It asks for a separate verification step when requested.
+Check the steps before approving. Other requests can still trigger a plan
+at the agent's discretion. “Do not plan” keeps a new scene request direct.
+
+If DeepSeek truncates a regular scene reply before edits, Ash can switch
+once to planning within the same turn budget. It never retries partially
+built drafts as plans. Immediately after a failure, “take it in steps”
+can carry forward the previous request, photos and current revision marks.
+
 ### Walking and flying
 
 **Orbit** is the default for building, reviewing and inspecting. **Walk** and **Fly** explore the accepted scene. Pin a floor in Orbit to start there, or use **Reset position** to search near the centre. If the centre is empty, Walk looks for a nearby occupied footprint.
@@ -63,7 +89,7 @@ The header **Projects ▾** button lists every Ash project folder in the project
 
 Environment for the real backend: `DEEPSEEK_API_KEY` (required), `DEEPSEEK_MODEL` (default **`deepseek-flash`**, DeepSeek's alias for the latest Flash family (currently V4.1 Flash) — the vision-capable model; the agent must see your reference images and its own renders. Text-only models such as `deepseek-v4-pro` silently ignore images, so the app warns if one is configured), `DEEPSEEK_BASE_URL` (default `https://api.deepseek.com`; a trailing `/v1` is accepted), `DEEPSEEK_WEB_TOOLS=0` to disable search/fetch. Web tools use DeepSeek Search (`/v1/tools/search`) and Fetch (`/v1/tools/fetch`).
 
-Project data lives in the `--project` folder (created if missing): `project.json`, `revisions/`, `objects/` (content-addressed voxel blobs), `proposals/`, `previews/`, `renders/`, `references/`, `runs/`, `chat.json`. `projects/` is gitignored.
+Project data lives in the `--project` folder (created if missing): `project.json`, `revisions/`, `objects/` (content-addressed voxel blobs), `proposals/`, `previews/`, `renders/`, `references/`, `runs/`, `chat.json`, and `brief.json` after the first instruction. `projects/` is gitignored.
 
 ### M1 in the box
 
@@ -387,9 +413,19 @@ ranking rules and cannot establish how often people want those groups.
 The scene overview ranks up to 20 groups per request. A selected group,
 intersecting protected regions, ancestors and children take priority. Small
 groups expand to placement details for up to eight members. Larger groups
-remain available through `query_scene`. With more than 20 models, targeted
-turns retain a catalog of ids and expand relevant models and explicit
-references. Unfocused turns keep the full model overview.
+remain available through `query_scene`. With more than 20 models, the
+overview retains a catalog of IDs and expands focused models. Selections,
+explicit IDs, group labels, active steps and review targets supply focus.
+Group rules use membership or containment. Nearby suggestions alone do
+not activate a rule. The object tab receives project and model rules.
+
+Targeted scene requests start fresh. Without a target or attachments Ash
+includes up to two past messages with their proposal outcomes. Object tabs
+use their own thread. The agent can page through older messages with
+`read_history` and look up older images with `read_reference`. The initial
+catalog lists attached and mentioned references and the latest four.
+This uses existing project records with no rolling summary or separate
+model call to classify user intent.
 
 The context benchmark moves the selection through 32 work areas in a world
 with 96 models. It compares the previous static overview with the focused
@@ -412,9 +448,14 @@ initializes missing project folders or contacts a model.
   collection of the last four placements. The sample is synthetic and
   independent of the edit. The reduction depends on the model library,
   annotations and selection. Smaller scenes can use more bytes with focus.
+- `untargetedOverview` compares the previous expanded model listing with
+  the new catalog on the same revision. Bytes exclude tools and images.
 - Add `--history` to aggregate saved scene runs by backend, model and
   context version. The report includes tool use, errors, proposal outcomes,
   per-call latency, request bytes and provider token counts when available.
+  The report tracks planning attempts and saved plans, context section
+  bytes and first prompt tokens. Peak prompt and total uncached input per
+  run require the corresponding usage field on every call in that run.
   Each metric shows its own sample count. Missing measurements stay null.
   Superseded proposals are counted separately from rejections. Object edit
   runs are excluded. The report omits prompts, answers and tool arguments.

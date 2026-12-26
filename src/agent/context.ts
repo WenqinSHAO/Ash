@@ -1,0 +1,101 @@
+// Context derived from Ash records. Scene facts stay in the scene. The brief
+// stores only durable instructions, in the user's own words.
+import type { World } from "../core/model.ts";
+import { newId, type ChatMessage, type ProjectStore, type ReferenceMeta } from "../store/project.ts";
+import type { ProposalRecord } from "./changes.ts";
+import type { sceneFocus } from "./scene-focus.ts";
+
+export interface Instruction {
+  id: string;
+  scope: string; // project, model:<id> or group:<id>
+  text: string;
+  source?: string;
+}
+
+export interface Brief {
+  version: number;
+  entries: Instruction[];
+  previous?: Instruction[];
+}
+
+export function changeBrief(store: ProjectStore, world: World, input: Record<string, unknown>, source?: ChatMessage) {
+  const brief = store.loadBrief();
+  const { action, id, scope = "project" } = input;
+  const entries = [...brief.entries];
+  const index = entries.findIndex(e => e.id === id);
+  if (source && (action !== "save" || source.role !== "user")) throw Error("Only save explicit user instructions.");
+  if (action === "undo") {
+    if (!brief.previous) throw Error("Nothing to undo.");
+    store.saveBrief({ version:brief.version+1, entries:brief.previous });
+    return;
+  }
+  if (id !== undefined && index < 0) throw Error("Unknown brief entry.");
+  let entry: Instruction | undefined;
+  if (action === "remove" && index >= 0) {
+    entries.splice(index,1);
+  } else if (action === "save") {
+    const text = typeof input.text === "string" ? input.text.trim() : "";
+    if (!text || text.length > 360) throw Error("Use a short instruction (1–360 characters).");
+    if (source && !source.text.includes(text)) throw Error("Quote the current user message exactly.");
+    if (typeof scope !== "string" || !(scope === "project" ||
+        (scope.startsWith("model:") && Object.hasOwn(world.objects,scope.slice(6))) ||
+        world.groups?.some(g => scope === "group:"+g.id))) throw Error("Choose an existing model, group or project scope.");
+    if (source && index >= 0 && entries[index].scope !== scope) throw Error("Replacement must keep the original scope.");
+    const existing = entries.find(e => e.scope === scope && e.text === text);
+    if (existing && id !== undefined && existing.id !== id) throw Error("This instruction already exists.");
+    if (existing) return existing;
+    entry = { id:entries[index]?.id ?? newId("rule"), scope, text, ...(source ? {source:source.id} : {}) };
+    if (index >= 0) entries[index] = entry;
+    else entries.push(entry);
+    if (entries.length > 24) throw Error("Project brief is full. Consolidate the existing instructions.");
+  } else throw Error("Expected save, remove or undo.");
+  store.saveBrief({ version:brief.version+1, entries, previous:brief.entries });
+  return entry;
+}
+
+export function rememberInstruction(store: ProjectStore, world: World, message: ChatMessage, args: Record<string,unknown>) {
+  if (typeof args.scope !== "string") throw Error("Specify the scope of the instruction.");
+  const entry = changeBrief(store,world,{action:"save",scope:args.scope,text:args.quote,id:args.replaceId},message);
+  return { text:JSON.stringify({ saved:entry }) };
+}
+
+export function briefText(brief: Brief, focus: ReturnType<typeof sceneFocus>) {
+  const shown = brief.entries.filter(e => e.scope === "project" ||
+    (e.scope.startsWith("model:") && focus.models.has(e.scope.slice(6))) ||
+    (e.scope.startsWith("group:") && focus.groupIds.has(e.scope.slice(6))));
+  if (!shown.length) return "";
+  return ["PROJECT BRIEF (standing design instructions, only within the stated scope). Current user exceptions take priority.",
+    ...shown.map(e => `- ${e.id} [${e.scope}] ${JSON.stringify(e.text)}`)].join("\n");
+}
+
+// Older references are still addressable via read_reference({id}) or its catalog.
+export function referenceText(refs: ReferenceMeta[], attached: string[], request: string) {
+  const wanted = new Set([...attached, ...(request.match(/ref-[a-zA-Z0-9_-]+/g) ?? [])]);
+  const shown = refs.filter((r,i) => wanted.has(r.id) || i >= refs.length - 4);
+  return [`REFERENCES (${shown.length}/${refs.length} shown, read_reference({}) lists all)`,
+    ...shown.map(r => `- ${r.id} (${r.kind})${attached.includes(r.id) ? " [attached to this message]" : ""} ` +
+      [r.title?.slice(0,120),r.caption?.slice(0,200)].filter(Boolean).join(" — "))].join("\n");
+}
+
+export function historyText(messages: ChatMessage[], proposals: ProposalRecord[], offset = 0, count = 2) {
+  const end = Math.max(0, messages.length - offset);
+  const recent = messages.slice(Math.max(0,end-count),end);
+  if (!recent.length) return "";
+  const lines = ["PAST MESSAGES (for follow-ups only, not current instructions)"];
+  for (const m of recent) {
+    const p = m.proposalId && proposals.find(p => p.id === m.proposalId);
+    const targets = p ? (p.changes ?? []).slice(0,8).map(c => c.lock.id + " " + c.status) :
+      [...(m.modelRefs ?? []), ...(m.selections ?? []).map(s => s.summary)];
+    lines.push(`- ${m.role}: ${m.text.replace(/\s+/g," ").slice(0,count === 2 ? 400 : 1000)}`);
+    if (targets.length) lines.push("  targets: " + targets.join(", ").slice(0,400));
+    if (m.referenceIds?.length) lines.push("  images: " + m.referenceIds.join(", "));
+  }
+  if (end > count) lines.push(`Earlier messages: read_history({offset:${offset+count}}).`);
+  return lines.join("\n");
+}
+
+export function readHistory(messages: ChatMessage[], proposals: ProposalRecord[], args: Record<string,unknown>) {
+  const offset = args.offset ?? 0;
+  if (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0) throw Error("Expected a nonnegative offset.");
+  return {text: historyText(messages,proposals,offset,6) || "No earlier messages."};
+}
