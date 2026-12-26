@@ -360,3 +360,29 @@ with 96 models. It compares the previous static overview with the focused
 one. It counts UTF-8 bytes and checks whether each overview includes the
 chosen hierarchy, protected bounds, member positions and semantic part ids.
 It excludes unchanged prompt sections, tool schemas and follow-up calls.
+
+### Measuring an existing project
+
+Run `npm run eval:project -- projects/<name>` on a local project. The command
+reads the current revision, including part annotations. It never saves an edit,
+initializes missing project folders or contacts a model.
+
+- In memory, move the last placement 0.1 m along X and compare changed-only
+  checks with a full scene scan. Each timing is the median of five checks
+  after a warm-up, including index construction. Compare introduced and
+  resolved counts. Existing counts differ by scope. Incomplete scans or a
+  mismatch produce a nonzero exit code. Empty scenes skip the simulation.
+- Compare scene overview bytes with and without focusing a temporary
+  collection of the last four placements. The sample is synthetic and
+  independent of the edit. The reduction depends on the model library,
+  annotations and selection. Smaller scenes can use more bytes with focus.
+- Add `--history` to aggregate saved scene runs by backend, model and
+  context version. The report includes tool use, errors, proposal outcomes,
+  per-call latency, request bytes and provider token counts when available.
+  Each metric shows its own sample count. Missing measurements stay null.
+  Superseded proposals are counted separately from rejections. Object edit
+  runs are excluded. The report omits prompts, answers and tool arguments.
+
+New scene runs record the context version, overview size and scene counts.
+Use comparable tasks and scene sizes when comparing runs. Historical totals
+alone cannot attribute changes in cost or acceptance to the context policy.

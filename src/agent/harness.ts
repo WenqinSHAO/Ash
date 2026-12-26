@@ -274,7 +274,7 @@ function buildContextText(opts: {
   revisingProposal?: ProposalRecord | null;
   planStep?: { plan: PlanRecord; index: number } | null;
   revisingPlan?: PlanRecord | null;
-}): string {
+}): { text: string; overviewBytes: number } {
   const { store, baseWorld, locked, attachedReferenceIds, selection, selections = [], modelRefs = [], revisingProposal, planStep, revisingPlan } = opts;
   const info = store.info();
   const lines: string[] = [];
@@ -372,7 +372,8 @@ function buildContextText(opts: {
   }
 
   lines.push(`${revisingProposal ? "CURRENT DRAFT (proposal After)" : "CURRENT ACCEPTED WORLD"} (revision ${info.currentRevision}; metric: 1 world unit = 1 mm; scene tools use metres)`);
-  lines.push(sceneOverview(baseWorld, selections, selection, modelRefs));
+  const overview = sceneOverview(baseWorld, selections, selection, modelRefs);
+  lines.push(overview);
 
   const proposals = store.listProposals() as unknown as ProposalRecord[];
   const pendingProposals = proposals.filter((p) => p.status === "pending" && p.id !== revisingProposal?.id);
@@ -417,7 +418,7 @@ function buildContextText(opts: {
       lines.push(`- ${m.role}: ${text}${m.referenceIds?.length ? ` [images: ${m.referenceIds.join(", ")}]` : ""}`);
     }
   }
-  return lines.join("\n");
+  return { text: lines.join("\n"), overviewBytes: Buffer.byteLength(overview) };
 }
 
 function describeCall(name: string, args: Record<string, unknown> | null, rawArgs?: string): string {
@@ -600,7 +601,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
   });
 
   const contextUserText = stepPlan ? stepPlan.request.text : opts.userText;
-  const contextText = buildContextText({
+  const { text: contextText, overviewBytes } = buildContextText({
     store,
     baseWorld: initialWorld,
     locked,
@@ -937,6 +938,8 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
     status: error ? "error" : "ok",
     ...(error ? { error } : {}),
     steps,
+    sceneContext: { version: "focus-v1", overviewBytes, models: Object.keys(initialWorld.objects).length,
+      placements: initialWorld.instances.length, groups: initialWorld.groups?.length ?? 0 },
     toolCalls: recordedCalls,
     modelCalls,
     ...(planCreatedId || stepPlan ? { planId: planCreatedId ?? stepPlan!.id } : {}),

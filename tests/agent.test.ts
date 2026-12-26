@@ -1182,6 +1182,9 @@ test("organization goes through preview, group locks, revision, review, undo and
     { name:"submit_proposal", args:{ summary:"New set" } }, "Ready",
   ]) });
   assert.equal(JSON.parse(proposal.run.toolCalls[3].resultText!).total,1);
+  assert.equal(proposal.run.sceneContext?.version, "focus-v1");
+  assert.ok(proposal.run.sceneContext!.overviewBytes > 0);
+  assert.equal(proposal.run.sceneContext?.placements, 0);
   const p = loadProposal(store, proposal.proposalId!);
   assert.equal(store.loadCurrentWorld().groups,undefined);
   const after = buildPreviewWorld(store.loadCurrentWorld(),p,m => store.loadObjectVersion(m),true);

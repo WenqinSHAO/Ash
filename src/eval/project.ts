@@ -1,0 +1,103 @@
+import { existsSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { sceneOverview } from "../agent/harness.ts";
+import { resolveSelection } from "../agent/selection.ts";
+import type { World } from "../core/model.ts";
+import { validateScene } from "../core/validation.ts";
+import { cloneInstance, ProjectStore, type RunRecord } from "../store/project.ts";
+
+function median(values: number[]) {
+  if (!values.length) return null;
+  const sorted = [...values].sort((a,b) => a-b);
+  return (sorted[Math.floor((values.length-1)/2)] + sorted[Math.floor(values.length/2)]) / 2;
+}
+
+function simulate(world: World, revision: number) {
+  if (!world.instances.length || !world.metersPerUnit) return null;
+  const instances = world.instances.map(cloneInstance);
+  const shift = Math.max(1, Math.round(0.1 / world.metersPerUnit));
+  instances.at(-1)!.origin[0] += shift;
+  const draft = { ...world, instances };
+  function measure(scope: "changes" | "scene") {
+    const times = [];
+    // Exclude the first check, including lazy occupancy cache initialization.
+    const warmup = validateScene(world,draft,{ scope });
+    if (!warmup.complete) return warmup;
+    for (let i=0; i<5; i++) {
+      const start = performance.now();
+      const report = validateScene(world,draft,{ scope });
+      times.push(performance.now()-start);
+      if (!report.complete) return report;
+    }
+    return { complete:true as const, counts:warmup.counts, pairs:warmup.work.pairs,
+      medianMs:Number(median(times)!.toFixed(3)) };
+  }
+  const changes = measure("changes"), scene = measure("scene");
+  const sameDeltaCounts = changes.complete && scene.complete
+    ? changes.counts.introduced === scene.counts.introduced && changes.counts.resolved === scene.counts.resolved
+    : null;
+  // A conventional sample group, created only in memory. Keep existing ids.
+  let id = "sample";
+  while (world.groups?.some(g => g.id === id)) id += "_";
+  const instanceIds = world.instances.slice(-4).map(i => i.id);
+  const sample: World = { ...world, groups:[...(world.groups ?? []),
+    { id, label:"Sample", kind:"collection", instanceIds }] };
+  const selection = resolveSelection(sample,{ kind:"group", groupId:id },1,revision);
+  return { shiftMetres:shift * world.metersPerUnit, changes, scene, sameDeltaCounts,
+    overview:{ members:instanceIds.length, staticBytes:Buffer.byteLength(sceneOverview(sample,[])),
+      focusedBytes:Buffer.byteLength(sceneOverview(sample,[selection])) } };
+}
+
+// Count each reported field independently. Older backends may have tool
+// results but no model usage, and failed calls may lack token counts.
+function metric(values: (number | undefined)[]) {
+  const valid = values.filter((x): x is number => typeof x === "number" && Number.isFinite(x));
+  return { reported:valid.length, total:valid.length ? valid.reduce((a,b) => a+b,0) : null, median:median(valid) };
+}
+
+function history(root: string, store: ReturnType<typeof ProjectStore.readOnly>) {
+  const dir = join(root,"runs");
+  const buckets = new Map<string, RunRecord[]>();
+  if (existsSync(dir)) for (const file of readdirSync(dir).sort()) {
+    if (!file.endsWith(".json")) continue;
+    const run = store.getRun(file.slice(0,-5));
+    if (!run || run.request.objectEditId) continue;
+    const key = JSON.stringify([run.backend, run.model, run.sceneContext?.version]);
+    if (!buckets.has(key)) buckets.set(key,[]);
+    buckets.get(key)!.push(run);
+  }
+  return [...buckets.values()].map(runs => {
+    const first = runs[0];
+    const calls = runs.flatMap(r => r.modelCalls ?? []);
+    const tools = runs.flatMap(r => r.toolCalls);
+    const toolCounts = new Map<string,number>();
+    for (const t of tools) toolCounts.set(t.name,(toolCounts.get(t.name) ?? 0)+1);
+    const outcomes = { accepted:0, partial:0, rejected:0, superseded:0, pending:0, missing:0, noProposal:0 };
+    for (const r of runs) {
+      if (!r.proposalId) { outcomes.noProposal++; continue; }
+      const p = store.getProposal(r.proposalId);
+      if (p?.supersededBy) outcomes.superseded++;
+      else if (p?.status === "pending" || p?.status === "accepted" || p?.status === "rejected" || p?.status === "partial") {
+        outcomes[p.status]++;
+      } else outcomes.missing++;
+    }
+    return { backend:first.backend, model:first.model, context:first.sceneContext?.version ?? "unversioned",
+      runs:runs.length, errors:runs.filter(r => r.status === "error").length, outcomes,
+      overviewBytes:metric(runs.map(r => r.sceneContext?.overviewBytes)),
+      toolCounts:Object.fromEntries(toolCounts),
+      toolsPerRun:metric(runs.map(r => r.toolCalls.length)), toolErrors:tools.filter(t => t.error).length,
+      modelCallsPerRun:metric(runs.map(r => r.modelCalls?.length)),
+      perCall:{ requestBytes:metric(calls.map(c => c.requestBytes)), ms:metric(calls.map(c => c.ms)),
+        promptTokens:metric(calls.map(c => c.usage?.prompt_tokens)),
+        completionTokens:metric(calls.map(c => c.usage?.completion_tokens)),
+        cacheHitTokens:metric(calls.map(c => c.usage?.prompt_cache_hit_tokens)) } };
+  });
+}
+
+export function evaluateProject(root: string, includeHistory = false) {
+  const store = ProjectStore.readOnly(root);
+  const revision = store.info().currentRevision;
+  const world = store.loadWorldAtRevision(revision);
+  return { revision, models:Object.keys(world.objects).length, placements:world.instances.length,
+    simulation:simulate(world,revision), ...(includeHistory ? { history:history(root,store) } : {}) };
+}
