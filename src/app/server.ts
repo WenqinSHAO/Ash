@@ -2,6 +2,7 @@
 // uploads, preview/reference images and live viewport renders.
 
 import fs from "node:fs";
+import { stripTypeScriptTypes } from "node:module";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -28,11 +29,10 @@ import {
 import { pickWithSelectionCamera, resolveSelection, validateSelectionCameraMetres, type SelectionGroup } from "../agent/selection.ts";
 import type { CameraSpec, Vec3 } from "../core/camera.ts";
 import { instanceScale, rotatedDims, type ObjectVersion, type World } from "../core/model.ts";
-import { encodePng } from "../core/png.ts";
+import { ViewportRenderer } from "./viewport.ts";
 import { buildNavGrid } from "../core/navigate.ts";
-import { renderWorld } from "../core/render.ts";
 import { partContainsVoxel, partVolume } from "../core/semantic.ts";
-import { ProjectStore, newId, objectMeta, sniffImageMime, type ReferenceMeta } from "../store/project.ts";
+import { ProjectStore, newId, objectMeta, sameObjectMeta, sniffImageMime, type ReferenceMeta } from "../store/project.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const INDEX_HTML_PATH = path.join(HERE, "index.html");
@@ -178,12 +178,13 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
   const model = mock ? "mock-apartment" : configuredDeepSeekModel();
   const visionCapable = mock ? true : modelSupportsVision(model);
   const webEnabled = webToolsEnabledFromEnv();
+  const walkModule = stripTypeScriptTypes(fs.readFileSync(path.join(HERE, "../core/walk.ts"), "utf8"));
   const indexHtml = fs.readFileSync(INDEX_HTML_PATH, "utf8");
   const makeClient = options.makeClient ?? ((): AgentClient => (mock ? new MockDeepSeekClient() : new DeepSeekClient()));
 
   let activeRun: { id: string; startedAt: string; request: string; activity: ActivityEntry[]; planId?: string; subtaskId?: string; objectEditId?: string } | null = null;
   let navCache: {
-    revision: number;
+    key: string;
     cellMetres: number;
     grid: { min: [number, number, number]; dims: [number, number, number]; bits: Uint8Array };
   } | null = null;
@@ -267,7 +268,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         currentRevision: info.currentRevision,
         maxRevision: info.maxRevision,
       },
-      revision: { current: info.currentRevision, max: info.maxRevision, revisions: store.listRevisions() },
+      revision: { snapshotId: store.snapshotId(), current: info.currentRevision, max: info.maxRevision, revisions: store.listRevisions() },
       world: { metersPerUnit: mpu, objects, instances, maxHeightM },
       proposals,
       plans,
@@ -283,7 +284,22 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
     };
   }
 
-  function renderForUI(url: URL): { png: Buffer; meta: Record<string, unknown> } {
+  function sceneKey(proposalId?: string | null): string {
+    const base = store.snapshotId();
+    if (!proposalId) return base;
+    const proposal = store.getProposal(proposalId) as ProposalRecord | null;
+    if (!proposal) throw new HttpError(404, "proposal not found");
+    return base + "|" + proposalId + "|" + proposal.changes.filter((c) => c.status === "pending").length;
+  }
+
+  function checkFrame(key: unknown, proposalId?: string): void {
+    if (key !== undefined && key !== sceneKey(proposalId)) {
+      throw new HttpError(409, "The scene changed. Refresh and select again.");
+    }
+  }
+
+  const viewportRenderer = new ViewportRenderer();
+  async function renderForUI(url: URL) {
     const view = url.searchParams.get("view") ?? "accepted";
     if (view !== "accepted" && view !== "proposal" && view !== "object") {
       throw new HttpError(400, "view must be accepted, proposal or object");
@@ -331,6 +347,9 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       throw new HttpError(400, "No placed geometry yet — ask the agent to build and place something first.");
     }
     const mpu = world.metersPerUnit ?? 1;
+    const key = sceneKey(proposalId);
+    const object = objectId ? world.objects[objectId] : undefined;
+    const renderKey = JSON.stringify([projectDir, key, objectId, variant, object?.hash, object?.density]);
     const projection = url.searchParams.get("projection") ?? "orthographic";
     if (projection !== "orthographic" && projection !== "perspective") {
       throw new HttpError(400, "projection must be orthographic or perspective");
@@ -350,7 +369,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       const t0 = performance.now();
       let img;
       try {
-        img = renderWorld(world, {
+        img = await viewportRenderer.render(renderKey, world, {
           perspective: {
             eye: [eyeM[0] / mpu, eyeM[1] / mpu, eyeM[2] / mpu],
             yaw,
@@ -366,13 +385,14 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         throw new HttpError(400, e instanceof Error ? e.message : String(e));
       }
       const ms = performance.now() - t0;
-      const png = encodePng(img);
+      const png = img.png;
       const pmeta = img.meta.perspective!;
       return {
         png,
         meta: {
           view,
           proposalId,
+          sceneKey: key,
           projection: "perspective",
           eyeMetres: eyeM,
           yaw: pmeta.yaw,
@@ -404,13 +424,15 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
     const t0 = performance.now();
     let img;
     try {
-      img = renderWorld(world, { camera, size: [w, h], clip, exactFit: true });
+      img = await viewportRenderer.render(renderKey, world, { camera, size: [w, h], clip, exactFit: true });
     } catch (e) {
       throw new HttpError(400, e instanceof Error ? e.message : String(e));
     }
     const ms = performance.now() - t0;
-    const png = encodePng(img);
+    const png = img.png;
     const meta = {
+      sceneKey: key,
+      ...(clipM ? { clipMetres: clipM } : {}),
       view,
       proposalId,
       ...(objectId ? { objectId, variant } : {}),
@@ -439,6 +461,64 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
     const map = new Map<string, string>();
     for (const p of store.listProposals() as unknown as ProposalRecord[]) map.set(p.id, p.status);
     return map;
+  }
+
+  function messageContext(body: Record<string, unknown>, proposalId?: string) {
+    let viewport;
+    if (body.viewport !== undefined) {
+      checkFrame(body.sceneKey, body.view === "proposal" ? proposalId : undefined);
+      try {
+        viewport = validateSelectionCameraMetres(body.viewport);
+      } catch (e) {
+        throw new HttpError(400, e instanceof Error ? e.message : "Invalid viewport.");
+      }
+    }
+    const refIds: string[] = [];
+    if (body.referenceIds !== undefined) {
+      if (!Array.isArray(body.referenceIds) || !body.referenceIds.every((r) => typeof r === "string")) {
+        throw new HttpError(400, "referenceIds must be an array of strings");
+      }
+      for (const id of body.referenceIds as string[]) {
+        if (store.getReference(id)) refIds.push(id);
+      }
+    }
+    const modelRefs: string[] = [];
+    if (body.modelRefs !== undefined) {
+      if (!Array.isArray(body.modelRefs) || body.modelRefs.length > 8) {
+        throw new HttpError(400, "modelRefs must be an array of at most 8 object ids");
+      }
+      const world = store.loadCurrentWorld();
+      for (const rawId of body.modelRefs) {
+        if (typeof rawId !== "string" || !rawId.trim()) throw new HttpError(400, "modelRefs must be object id strings");
+        const id = rawId.trim();
+        if (!world.objects[id]) throw new HttpError(400, `modelRef "${id}" does not exist in the accepted world`);
+        if (!modelRefs.includes(id)) modelRefs.push(id);
+      }
+    }
+    const selectionGroups: SelectionGroup[] = [];
+    if (body.selections !== undefined) {
+      if (!Array.isArray(body.selections) || body.selections.length > 8) {
+        throw new HttpError(400, "selections must be an array of at most 8 selection groups");
+      }
+      if (body.selections.length > 0) {
+        const world = store.loadCurrentWorld();
+        const preview = proposalId ? previewWorldFor(proposalId) : world;
+        const rev = store.info().currentRevision;
+        for (let i = 0; i < body.selections.length; i++) {
+          try {
+            const seed = body.selections[i] as Record<string, unknown>;
+            const after = proposalId && seed?.view !== "accepted";
+            checkFrame(seed?.sceneKey, after ? proposalId : undefined);
+            const group = resolveSelection(after ? preview : world, seed, i + 1, rev);
+            selectionGroups.push(after ? { ...group, view: "proposal", proposalId } : group);
+          } catch (e) {
+            if (e instanceof HttpError) throw e;
+            throw new HttpError(400, `selection ${i + 1}: ${e instanceof Error ? e.message : String(e)}`);
+          }
+        }
+      }
+    }
+    return { viewport, refIds, modelRefs, selectionGroups };
   }
 
   function planViewFor(plan: PlanRecord): PlanRecord {
@@ -595,7 +675,10 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
     const world = store.loadCurrentWorld();
     const current = world.objects[objectId];
     if (!current) throw new HttpError(404, `model "${objectId}" no longer exists in the accepted world`);
-    if (cand.object.hash === current.hash) throw new HttpError(400, "Candidate matches the current model version; nothing to save.");
+    if (cand.baseObject ? !sameObjectMeta(cand.baseObject, current) : cand.baseHash !== current.hash) {
+      throw new HttpError(409, "This model changed since editing began. Save as a new object or discard and start from the current model.");
+    }
+    if (sameObjectMeta(cand.object, current)) throw new HttpError(400, "Candidate matches the current model version; nothing to save.");
     const candidateObj = store.loadObjectVersion(cand.object);
     store.saveObjectBlob(candidateObj);
     const change = {
@@ -753,6 +836,15 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
     return slug || "project";
   }
 
+  // Check again after awaiting the request body. Another tab could have
+  // switched projects or started a turn while this request was uploading.
+  async function mutationBody(req: http.IncomingMessage) {
+    const original = store;
+    const body = await readJsonBody(req);
+    if (original !== store || activeRun) throw new HttpError(409, "Project changed or busy. Refresh and retry.");
+    return body;
+  }
+
   async function handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     const url = new URL(req.url ?? "/", `http://${req.headers.host ?? host}`);
     const method = req.method ?? "GET";
@@ -768,12 +860,21 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         res.end();
         return;
       }
+      if (url.pathname === "/walk.js") {
+        res.writeHead(200, { "Content-Type": "text/javascript", "Cache-Control": "no-store" });
+        res.end(walkModule);
+        return;
+      }
+      if (url.pathname === "/api/activity") {
+        sendJson(res, 200, { activeRun });
+        return;
+      }
       if (url.pathname === "/api/state") {
         sendJson(res, 200, buildState());
         return;
       }
       if (url.pathname === "/api/render") {
-        const { png, meta } = renderForUI(url);
+        const { png, meta } = await renderForUI(url);
         res.writeHead(200, {
           "Content-Type": "image/png",
           "Content-Length": String(png.length),
@@ -788,11 +889,14 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         const cellRaw = floatParam(url, "cell");
         const cellMetres = cellRaw ?? 0.05;
         if (!(cellMetres >= 0.02 && cellMetres <= 0.25)) throw new HttpError(400, "cell must be between 0.02 and 0.25 m");
-        if (!navCache || navCache.revision !== rev || navCache.cellMetres !== cellMetres) {
+        const center = tripleParam(url, "center");
+        const snapshotId = store.snapshotId();
+        const key = JSON.stringify([snapshotId, cellMetres, center]);
+        if (!navCache || navCache.key !== key) {
           try {
-            const grid = buildNavGrid(store.loadCurrentWorld(), { cellMetres });
+            const grid = buildNavGrid(store.loadCurrentWorld(), { cellMetres, center });
             navCache = {
-              revision: rev,
+              key,
               cellMetres,
               grid: { min: grid.min, dims: grid.dims, bits: grid.bits },
             };
@@ -803,6 +907,8 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         sendJson(res, 200, {
           ok: true,
           revision: rev,
+          snapshotId,
+          local: !!center,
           cellMetres: navCache.cellMetres,
           min: navCache.grid.min,
           dims: navCache.grid.dims,
@@ -851,7 +957,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
 
     if (url.pathname === "/api/projects/open" || url.pathname === "/api/projects/new") {
       if (activeRun) throw new HttpError(409, "The agent is working — wait for it to finish before switching projects.");
-      const body = await readJsonBody(req);
+      const body = await mutationBody(req);
       if (url.pathname === "/api/projects/open") {
         const id = typeof body.id === "string" ? body.id.trim() : "";
         if (!id) throw new HttpError(400, "project id is required");
@@ -869,7 +975,9 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
     }
 
     if (url.pathname === "/api/upload") {
+      const original = store;
       const bytes = await readBody(req, 8 * 1024 * 1024);
+      if (store !== original) throw new HttpError(409, "Project changed during upload.");
       if (bytes.length === 0) throw new HttpError(400, "empty upload");
       const mime = sniffImageMime(bytes);
       if (!mime) throw new HttpError(400, "only PNG, JPEG, WebP or GIF images are supported");
@@ -890,6 +998,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
     if (url.pathname === "/api/select") {
       const body = await readJsonBody(req);
       const proposalId = typeof body.proposalId === "string" && body.proposalId.trim() ? body.proposalId.trim() : undefined;
+      checkFrame(body.sceneKey, proposalId);
       const world = proposalId ? previewWorldFor(proposalId) : store.loadCurrentWorld();
       const index = typeof body.index === "number" && Number.isInteger(body.index) && body.index >= 1 ? body.index : 1;
       const seed = body.seed !== undefined ? body.seed : body;
@@ -919,6 +1028,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       if (!Number.isFinite(px) || !Number.isFinite(py)) throw new HttpError(400, "pixel must be numbers");
       if (px < 0 || py < 0 || px >= camera.width || py >= camera.height) throw new HttpError(400, "pixel is outside the image");
       const proposalId = typeof body.proposalId === "string" && body.proposalId.trim() ? body.proposalId.trim() : undefined;
+      checkFrame(body.sceneKey, proposalId);
       const world = proposalId ? previewWorldFor(proposalId) : store.loadCurrentWorld();
       if (world.instances.length === 0) {
         sendJson(res, 200, { ok: true, hit: null });
@@ -970,19 +1080,10 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
 
     if (url.pathname === "/api/chat") {
       if (activeRun) throw new HttpError(409, "The agent is already working on a request. Wait for it to finish.");
-      const body = await readJsonBody(req);
+      const body = await mutationBody(req);
       const text = typeof body.text === "string" ? body.text.trim() : "";
       if (!text) throw new HttpError(400, "Write a request first.");
       if (text.length > 12000) throw new HttpError(400, "Request is too long.");
-      const refIds: string[] = [];
-      if (body.referenceIds !== undefined) {
-        if (!Array.isArray(body.referenceIds) || !body.referenceIds.every((r) => typeof r === "string")) {
-          throw new HttpError(400, "referenceIds must be an array of strings");
-        }
-        for (const id of body.referenceIds as string[]) {
-          if (store.getReference(id)) refIds.push(id);
-        }
-      }
       let selection: { instanceId?: string; objectId?: string } | undefined;
       if (typeof body.selection === "object" && body.selection !== null) {
         const sel = body.selection as Record<string, unknown>;
@@ -991,36 +1092,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         if (typeof sel.objectId === "string" && sel.objectId) next.objectId = sel.objectId;
         if (next.instanceId || next.objectId) selection = next;
       }
-      let modelRefs: string[] = [];
-      if (body.modelRefs !== undefined) {
-        if (!Array.isArray(body.modelRefs) || body.modelRefs.length > 8) {
-          throw new HttpError(400, "modelRefs must be an array of at most 8 object ids");
-        }
-        const world = store.loadCurrentWorld();
-        for (const rawId of body.modelRefs) {
-          if (typeof rawId !== "string" || !rawId.trim()) throw new HttpError(400, "modelRefs must be object id strings");
-          const id = rawId.trim();
-          if (!world.objects[id]) throw new HttpError(400, `modelRef "${id}" does not exist in the accepted world`);
-          if (!modelRefs.includes(id)) modelRefs.push(id);
-        }
-      }
-      let selectionGroups: SelectionGroup[] = [];
-      if (body.selections !== undefined) {
-        if (!Array.isArray(body.selections) || body.selections.length > 8) {
-          throw new HttpError(400, "selections must be an array of at most 8 selection groups");
-        }
-        if (body.selections.length > 0) {
-          const world = store.loadCurrentWorld();
-          const rev = store.info().currentRevision;
-          for (let i = 0; i < body.selections.length; i++) {
-            try {
-              selectionGroups.push(resolveSelection(world, body.selections[i], i + 1, rev));
-            } catch (e) {
-              throw new HttpError(400, `selection ${i + 1}: ${e instanceof Error ? e.message : String(e)}`);
-            }
-          }
-        }
-      }
+      const { selectionGroups, modelRefs, refIds, viewport } = messageContext(body);
       const runId = newId("run");
       const client = makeClient();
       activeRun = { id: runId, startedAt: new Date().toISOString(), request: text.slice(0, 300), activity: [] };
@@ -1030,6 +1102,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         runId,
         userText: text,
         referenceIds: refIds,
+        viewport,
         ...(selection ? { selection } : {}),
         ...(selectionGroups.length ? { selections: selectionGroups } : {}),
         ...(modelRefs.length ? { modelRefs } : {}),
@@ -1087,7 +1160,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
     if (objectEditRoute) {
       if (activeRun) throw new HttpError(409, "The agent is already working on a request. Wait for it to finish.");
       const [, objectId, action] = objectEditRoute;
-      const body = await readJsonBody(req);
+      const body = await mutationBody(req);
       if (action === "chat") {
         const world = store.loadCurrentWorld();
         if (!world.objects[objectId]) throw new HttpError(404, "model not found in the accepted world");
@@ -1171,7 +1244,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       const [, planId, action] = planRoute;
       const raw = store.getPlan(planId);
       if (!raw) throw new HttpError(404, "plan not found");
-      const body = await readJsonBody(req);
+      const body = await mutationBody(req);
       if (action === "approve") {
         if (raw.status !== "pending_approval") throw new HttpError(400, "plan is not awaiting approval");
         raw.status = "approved";
@@ -1300,13 +1373,17 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         if (text.length > 4000) throw new HttpError(400, "Comment is too long (max 4000 characters).");
         const runId = newId("run");
         const client = makeClient();
+        const { selectionGroups, modelRefs, refIds, viewport } = messageContext(body);
         activeRun = { id: runId, startedAt: new Date().toISOString(), request: `Revise plan ${planId}: ${text.slice(0, 240)}`, activity: [] };
         const myActive = activeRun;
         void runAgentTurn({
           store,
           runId,
           userText: text,
-          referenceIds: [],
+          referenceIds: refIds,
+          viewport,
+          ...(selectionGroups.length ? { selections: selectionGroups } : {}),
+          ...(modelRefs.length ? { modelRefs } : {}),
           revisingPlanId: planId,
           client,
           webEnabled,
@@ -1353,28 +1430,11 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       if (!raw) throw new HttpError(404, "proposal not found");
       const proposal = raw as unknown as ProposalRecord;
       if (proposal.status !== "pending") throw new HttpError(400, "only pending proposals can be revised");
-      const body = await readJsonBody(req);
+      const body = await mutationBody(req);
       const text = typeof body.text === "string" ? body.text.trim() : "";
       if (!text) throw new HttpError(400, "Write a comment first.");
       if (text.length > 4000) throw new HttpError(400, "Comment is too long (max 4000 characters).");
-      const commentSelections: SelectionGroup[] = [];
-      if (body.selections !== undefined) {
-        if (!Array.isArray(body.selections) || body.selections.length > 8) {
-          throw new HttpError(400, "selections must be an array of at most 8 selection groups");
-        }
-        if (body.selections.length > 0) {
-          const previewWorld = previewWorldFor(proposalId);
-          const rev = store.info().currentRevision;
-          for (let i = 0; i < body.selections.length; i++) {
-            try {
-              const group = resolveSelection(previewWorld, body.selections[i], i + 1, rev);
-              commentSelections.push({ ...group, view: "proposal", proposalId });
-            } catch (e) {
-              throw new HttpError(400, `selection ${i + 1}: ${e instanceof Error ? e.message : String(e)}`);
-            }
-          }
-        }
-      }
+      const { selectionGroups: commentSelections, modelRefs, refIds, viewport } = messageContext(body, proposalId);
       const runId = newId("run");
       const client = makeClient();
       activeRun = { id: runId, startedAt: new Date().toISOString(), request: `Revise ${proposalId}: ${text.slice(0, 240)}`, activity: [] };
@@ -1383,7 +1443,8 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         store,
         runId,
         userText: text,
-        referenceIds: [],
+        referenceIds: refIds,
+        viewport, modelRefs,
         revisingProposalId: proposalId,
         ...(commentSelections.length ? { selections: commentSelections } : {}),
         client,
@@ -1430,7 +1491,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
     const single = /^\/api\/proposals\/([A-Za-z0-9_-]+)\/changes\/([A-Za-z0-9_-]+)\/(accept|reject)$/.exec(url.pathname);
     if (single) {
       if (activeRun) throw new HttpError(409, "Wait for the agent to finish before reviewing changes.");
-      const body = await readJsonBody(req);
+      const body = await mutationBody(req);
       const note = typeof body.note === "string" && body.note.trim() ? body.note.trim().slice(0, 500) : undefined;
       const [, proposalId, changeId, action] = single;
       const result = action === "accept"
@@ -1442,7 +1503,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
     const multi = /^\/api\/proposals\/([A-Za-z0-9_-]+)\/(accept-changes|reject-changes)$/.exec(url.pathname);
     if (multi) {
       if (activeRun) throw new HttpError(409, "Wait for the agent to finish before reviewing changes.");
-      const body = await readJsonBody(req);
+      const body = await mutationBody(req);
       const ids = body.changeIds;
       if (!Array.isArray(ids) || ids.length === 0 || !ids.every((id) => typeof id === "string")) {
         throw new HttpError(400, "changeIds must be a non-empty array of change ids");
@@ -1502,11 +1563,12 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
     port,
     url: `http://${urlHost}:${port}`,
     store,
-    close(): Promise<void> {
-      return new Promise((resolve) => {
+    async close(): Promise<void> {
+      await new Promise<void>((resolve) => {
         server.closeAllConnections?.();
         server.close(() => resolve());
       });
+      await viewportRenderer.close();
     },
   };
 }

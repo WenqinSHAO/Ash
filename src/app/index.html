@@ -120,6 +120,10 @@
   .review-change .rc-kind { color: var(--accent); font-size: 11px; }
   .review-change .rc-sum { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 260px; }
   .review-change button { padding: 2px 7px; font-size: 11px; }
+  .review-change select {
+    min-width: 90px; max-width: 210px; font-size: 11px; color: var(--text);
+    background: var(--panel-2); border: 1px solid var(--line); border-radius: 4px;
+  }
   .review-change .badge { border-radius: 999px; }
   .review-change.accepted { border-color: #3e6247; }
   .review-change.rejected { border-color: #5a3a3a; opacity: 0.8; }
@@ -181,6 +185,7 @@
   body.object-edit-mode .composer { background: #241e31; border-top-color: #604a86; }
   body.object-edit-mode #selectModes,
   body.object-edit-mode #clearSelections,
+  body.object-edit-mode #frameSelection,
   body.object-edit-mode .clip-control { display: none !important; }
   .walk-bar {
     display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
@@ -424,6 +429,7 @@
         <div class="seg" id="cameraModes"></div>
         <div class="seg" id="viewModes"></div>
         <div class="seg" id="presets"></div>
+        <button id="frameSelection" type="button" title="Frame the selected geometry (F)">Focus</button>
         <button id="resetView" type="button" title="Reset camera">Reset</button>
         <div class="seg" id="selectModes"></div>
         <button id="clearSelections" type="button" title="Clear all selections">Clear selection</button>
@@ -504,7 +510,10 @@
 <div id="toast"></div>
 <div id="lightbox"><img id="lightboxImg" alt="" /></div>
 
-<script>
+<script type="module">
+import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
+  navFloorHeight, bodyCollides as navBodyCollides, findWalkStart as navFindWalkStart,
+  moveWalk as navMoveWalk } from "/walk.js";
 (() => {
   "use strict";
 
@@ -522,15 +531,6 @@
   const FAST = { w: 400, h: 300 };
 
   const SELECTION_COLORS = ["#e6c07a", "#7fb7c9", "#b9a6e8", "#8fce9a", "#ef9a9a", "#e6a56b", "#8fd3d0", "#d7a6d0"];
-  const WALK_PRESETS = [
-    { id: "adult", label: "Adult", eyeHeightM: 1.65, radiusM: 0.16, heightM: 1.75 },
-    { id: "child", label: "Child", eyeHeightM: 1.1, radiusM: 0.14, heightM: 1.2 },
-    { id: "cat", label: "Cat", eyeHeightM: 0.28, radiusM: 0.1, heightM: 0.38 },
-    { id: "lie", label: "Lie down", eyeHeightM: 0.22, radiusM: 0.18, heightM: 0.32 },
-  ];
-  const WALK_STEP_HEIGHT_M = 0.25;
-  const WALK_SPEED_MPS = 2.2;
-  const WALK_FLY_SPEED_MPS = 1.8;
   const WALK_FOV = 70;
   function selectionKindWord(kind) {
     return { instances: "instances", object: "object", pin: "pin", area: "area" }[kind] || kind;
@@ -726,7 +726,8 @@
     }
     const target = e.target;
     if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT")) return;
-    if (e.key === "r" || e.key === "R") {
+    if (e.key.toLowerCase() === "f" && !e.ctrlKey && !e.metaKey && !e.altKey) focusSelection();
+    if (e.key.toLowerCase() === "r" && !e.ctrlKey && !e.metaKey && !e.altKey) {
       if (state.cameraMode === "walk") resetWalkPosition();
       else resetCamera();
     }
@@ -743,7 +744,9 @@
     return res.json();
   }
 
+  let stateRequest = 0;
   async function refreshState() {
+    const id = ++stateRequest;
     let data;
     try {
       data = await fetchJson("/api/state");
@@ -751,7 +754,7 @@
       toast("Could not load project state: " + (err.message || err), true);
       return;
     }
-    applyState(data);
+    if (id === stateRequest) applyState(data);
   }
 
   function pendingProposals(data) {
@@ -763,7 +766,12 @@
     state.data = data;
     document.title = "Ash · " + data.project.name;
 
-    if (prev && prev.revision.current !== data.revision.current && state.cameraMode === "walk") {
+    if (prev && prev.revision.snapshotId !== data.revision.snapshotId) {
+      state.walkGrid = null;
+      state.walkPose = null;
+      walkRequest++;
+    }
+    if (prev && prev.revision.snapshotId !== data.revision.snapshotId && state.cameraMode === "walk") {
       exitWalkMode();
       toast("World changed — returned to orbit view.", false);
     }
@@ -807,20 +815,20 @@
     }
     // When a new candidate appears in the active Object-edit tab, show it in the viewport; when cleared, return to current.
     if (state.chatTab !== "scene") {
-      const prevCandHash = prev?.objectEdits?.[state.chatTab]?.candidate?.object?.hash;
-      const nowCandHash = data.objectEdits?.[state.chatTab]?.candidate?.object?.hash;
-      if (nowCandHash && nowCandHash !== prevCandHash) {
+      const previousCandidateTime = prev?.objectEdits?.[state.chatTab]?.candidate?.updatedAt;
+      const candidateTime = data.objectEdits?.[state.chatTab]?.candidate?.updatedAt;
+      if (candidateTime && candidateTime !== previousCandidateTime) {
         if (vp.mode !== "object" || vp.objectId !== state.chatTab) {
           vp.mode = "object";
           vp.objectId = state.chatTab;
         }
         vp.objectVariant = "candidate";
         vp.nav = null;
-      } else if (!nowCandHash && prevCandHash && vp.mode === "object" && vp.objectId === state.chatTab) {
+      } else if (!candidateTime && previousCandidateTime && vp.mode === "object" && vp.objectId === state.chatTab) {
         vp.objectVariant = "accepted";
       }
     }
-    if (state.seenPending === null) {
+    if (!data.activeRun && state.seenPending === null) {
       state.seenPending = new Set(pendingIds);
       if (pending.length > 0 && !state.reviewProposalId && state.chatTab === "scene" && state.cameraMode === "orbit") {
         const p0 = pending[0];
@@ -832,7 +840,7 @@
         setPresetActive("iso");
         state.composerTarget = { type: "proposal", id: p0.id };
       }
-    } else {
+    } else if (!data.activeRun) {
       const fresh = pending.filter((p) => !state.seenPending.has(p.id));
       for (const id of pendingIds) state.seenPending.add(id);
       if (fresh.length > 0 && !data.activeRun && state.chatTab === "scene" && vp.mode !== "object" && state.cameraMode === "orbit") {
@@ -847,10 +855,11 @@
       }
     }
     // Selections refer to a specific accepted revision; clear them when the world changes.
-    if (prev && prev.revision.current !== data.revision.current && state.selections.length) {
+    if (prev && prev.revision.snapshotId !== data.revision.snapshotId && state.selections.length) {
       state.selections = [];
     }
 
+    state.selections = state.selections.filter(g => !g.sceneKey || g.sceneKey === sceneKey(g.proposalId));
     renderHeader();
     renderChatTabs();
     renderSidebar();
@@ -865,7 +874,7 @@
 
     const activeEditRec = state.chatTab !== "scene" ? data.objectEdits?.[state.chatTab] : null;
     const sig = JSON.stringify([
-      data.revision.current,
+      data.revision.snapshotId,
       data.proposals.map((p) => [p.id, p.status, p.changes.map((c) => [c.id, c.status])]),
       vp.mode,
       vp.proposalId,
@@ -873,7 +882,7 @@
       vp.objectVariant,
       state.cameraMode,
       state.chatTab,
-      activeEditRec?.candidate?.object?.hash || null,
+      activeEditRec?.candidate?.updatedAt || null,
       (data.world.instances || []).length,
     ]);
     const changed = sig !== state.viewSig;
@@ -1309,7 +1318,7 @@
   }
 
   function snapshotCameraExplicit() {
-    if (!vp.meta || !vp.nav) return;
+    if (!vp.meta?.center || !vp.nav) return;
     vp.nav = {
       yaw: vp.meta.yaw,
       elevation: vp.meta.elevation,
@@ -1473,7 +1482,7 @@
     const hintEl = document.querySelector("#reviewPanel .comment-row .plan-hint");
     if (hintEl) hintEl.style.display = "";
     const proposal = activeReviewProposal();
-    if (!proposal) {
+    if (!proposal || editId) {
       panel.hidden = true;
       if (centerCol) centerCol.classList.remove("reviewing");
       return;
@@ -1481,7 +1490,8 @@
     panel.hidden = false;
     if (centerCol) centerCol.classList.add("reviewing");
     const busy = !!(state.data && state.data.activeRun);
-    const pendingCount = proposal.changes.filter((c) => c.status === "pending").length;
+    const groups = groupChanges(proposal);
+    const pendingCount = groups.filter(g => g.changes.some(c => c.status === "pending")).length;
     const statusEl = $("reviewStatus");
     statusEl.textContent = pendingCount > 0 ? `${pendingCount} pending` : proposal.status;
     statusEl.className = "badge " + (pendingCount > 0 ? "pending" : proposal.status);
@@ -1503,34 +1513,61 @@
     $("reviewCommentBtn").disabled = busy;
 
     const wrap = $("reviewChanges");
+    const previousTargets = new Set(Array.from(wrap.querySelectorAll("select"), el => el.value));
     wrap.innerHTML = "";
-    for (const c of proposal.changes) {
+    for (const g of groups) {
+      const c = g.objectChange || g.change;
+      const ids = g.changes.filter(c => c.status === "pending").map(c => c.id);
+      const status = groupStatus(g.changes);
+      const extra = g.objectChange ? g.instanceChanges.length : 0;
       const span = document.createElement("span");
-      span.className = "review-change " + c.status;
-      span.title = c.summary || "";
+      span.className = "review-change " + status;
+      span.title = g.changes.map(c => c.summary).join("\n");
       span.innerHTML =
-        `<span class="rc-kind">${esc(changeKindLabel(c.kind))}</span>` +
-        `<span class="rc-sum">${esc(c.summary)}</span>` +
-        `<span class="badge ${esc(c.status)}">${esc(c.status)}</span>`;
-      if (c.status === "pending" && !busy) {
+        `<span class="rc-kind">${esc(changeKindLabel(c.kind)) + (extra ? " + " + extra + " placed" : "")}</span>` +
+        `<span class="rc-sum">${esc(g.batch ? g.model + " × " + g.changes.length : c.summary)}</span>` +
+        `<span class="badge ${esc(status)}">${esc(status)}</span>`;
+      if (c.object && c.previews?.after) {
+        const inspect = document.createElement("button");
+        inspect.textContent = "Inspect";
+        inspect.title = "View this model in isolation";
+        inspect.addEventListener("click", () => openLightbox("/" + c.previews.after, c.summary));
+        span.appendChild(inspect);
+      }
+      if (ids.length && !busy) {
         const acc = document.createElement("button");
-        acc.type = "button";
-        acc.className = "accept";
-        acc.textContent = "Accept";
-        acc.addEventListener("click", (e) => {
-          e.stopPropagation();
-          reviewChanges(proposal.id, [c.id], "accept", acc);
-        });
         const rej = document.createElement("button");
-        rej.type = "button";
+        acc.className = "accept";
         rej.className = "reject";
-        rej.textContent = "Reject";
-        rej.addEventListener("click", (e) => {
-          e.stopPropagation();
-          reviewChanges(proposal.id, [c.id], "reject", rej);
-        });
-        span.appendChild(acc);
-        span.appendChild(rej);
+        let targets = ids;
+        function setTargets(next) {
+          targets = next;
+          const suffix = g.batch && next.length > 1 ? " (" + next.length + ")" : "";
+          acc.textContent = "Accept" + suffix;
+          rej.textContent = "Reject" + suffix;
+        }
+        setTargets(ids);
+        if (g.batch) {
+          const scope = document.createElement("select");
+          scope.setAttribute("aria-label", "Review placements of " + g.model);
+          scope.add(new Option("All pending (" + ids.length + ")", ""));
+          for (const item of g.changes) {
+            if (item.status !== "pending") continue;
+            const selected = previousTargets.has(proposal.id + "/" + item.id);
+            scope.add(new Option(item.summary, proposal.id + "/" + item.id, false, selected));
+            if (selected) setTargets([item.id]);
+          }
+          scope.addEventListener("change", () => {
+            const item = g.changes.find(x => proposal.id + "/" + x.id === scope.value);
+            setTargets(item ? [item.id] : ids);
+            if (item) focusPlacementChange(item, proposal);
+            else frameBounds(proposal.focusBounds);
+          });
+          span.appendChild(scope);
+        }
+        acc.addEventListener("click", () => reviewChanges(proposal.id, targets, "accept", acc));
+        rej.addEventListener("click", () => reviewChanges(proposal.id, targets, "reject", rej));
+        span.append(acc, rej);
       }
       wrap.appendChild(span);
     }
@@ -1539,7 +1576,7 @@
   function isPartSelected(objectId, partId, instanceId) {
     return state.selections.some(
       (g) =>
-        g.kind === "part" &&
+        g.kind === "part" && g.proposalId === currentProposalViewId() &&
         g.raw &&
         g.raw.kind === "part" &&
         g.raw.objectId === objectId &&
@@ -1578,7 +1615,7 @@
       chip.innerHTML = `<span class="pkind">${esc(part.kind)}</span>${esc(part.label || part.id)}`;
       chip.addEventListener("click", (e) => {
         e.stopPropagation();
-        void togglePartSelection(objectId, part.id, instanceId);
+        void enqueueSelectionToggle(() => togglePartSelection(objectId, part.id, instanceId));
       });
       row.appendChild(chip);
       container.appendChild(row);
@@ -1624,7 +1661,7 @@
   async function togglePartSelection(objectId, partId, instanceId) {
     const idx = state.selections.findIndex(
       (g) =>
-        g.kind === "part" &&
+        g.kind === "part" && g.proposalId === currentProposalViewId() &&
         g.raw &&
         g.raw.kind === "part" &&
         g.raw.objectId === objectId &&
@@ -1659,161 +1696,34 @@
     return [p.x, p.y, p.footZ + p.eyeHeightM];
   }
 
-  function navIndex(g, ix, iy, iz) {
-    return ix + g.dims[0] * (iy + g.dims[1] * iz);
-  }
-  function navCellSolid(g, ix, iy, iz) {
-    const [nx, ny, nz] = g.dims;
-    if (ix < 0 || iy < 0 || iz < 0 || ix >= nx || iy >= ny || iz >= nz) return false;
-    const idx = navIndex(g, ix, iy, iz);
-    return ((g.bits[idx >> 3] >> (idx & 7)) & 1) === 1;
-  }
-  function navSolidAt(g, x, y, z) {
-    return navCellSolid(
-      g,
-      Math.floor((x - g.min[0]) / g.cellMetres),
-      Math.floor((y - g.min[1]) / g.cellMetres),
-      Math.floor((z - g.min[2]) / g.cellMetres),
-    );
-  }
-  function navFloorHeight(g, x, y, maxZ) {
-    const ix = Math.floor((x - g.min[0]) / g.cellMetres);
-    const iy = Math.floor((y - g.min[1]) / g.cellMetres);
-    const [nx, ny, nz] = g.dims;
-    if (ix < 0 || iy < 0 || ix >= nx || iy >= ny) return null;
-    let iz = Math.min(nz - 1, Math.floor((maxZ - g.min[2]) / g.cellMetres - 1e-9));
-    for (; iz >= 0; iz--) {
-      if (navCellSolid(g, ix, iy, iz)) return g.min[2] + (iz + 1) * g.cellMetres;
-    }
-    return null;
-  }
-  function navBodyCollides(g, x, y, footZ, body, stepHeightM = WALK_STEP_HEIGHT_M) {
-    const cell = g.cellMetres;
-    const [nx, ny, nz] = g.dims;
-    const r = Math.max(0.02, body.radiusM);
-    const r2 = r * r;
-    const x0 = Math.floor((x - r - g.min[0]) / cell);
-    const x1 = Math.floor((x + r - g.min[0]) / cell);
-    const y0 = Math.floor((y - r - g.min[1]) / cell);
-    const y1 = Math.floor((y + r - g.min[1]) / cell);
-    const bottomZ = footZ + stepHeightM;
-    const topZ = footZ + Math.max(0.05, body.heightM);
-    if (topZ <= bottomZ) return false;
-    const z0 = Math.floor((bottomZ - g.min[2]) / cell);
-    const z1 = Math.floor((topZ - 1e-6 - g.min[2]) / cell);
-    for (let iz = Math.max(0, z0); iz <= Math.min(nz - 1, z1); iz++) {
-      for (let iy = Math.max(0, y0); iy <= Math.min(ny - 1, y1); iy++) {
-        const cy0 = g.min[1] + iy * cell;
-        const cy1 = cy0 + cell;
-        const dy = y < cy0 ? cy0 - y : y > cy1 ? y - cy1 : 0;
-        if (dy * dy > r2) continue;
-        for (let ix = Math.max(0, x0); ix <= Math.min(nx - 1, x1); ix++) {
-          const cx0 = g.min[0] + ix * cell;
-          const cx1 = cx0 + cell;
-          const dx = x < cx0 ? cx0 - x : x > cx1 ? x - cx1 : 0;
-          if (dx * dx + dy * dy > r2) continue;
-          if (navCellSolid(g, ix, iy, iz)) return true;
-        }
-      }
-    }
-    return false;
-  }
-  function navMoveWalk(g, pos, dx, dy, body) {
-    const stepHeight = WALK_STEP_HEIGHT_M;
-    const tryMove = (nx, ny) => {
-      const floor = navFloorHeight(g, nx, ny, pos.footZ + stepHeight);
-      if (floor === null) return null;
-      if (floor > pos.footZ + stepHeight + 1e-6) return null;
-      if (floor < pos.footZ - 0.75) return null;
-      if (navBodyCollides(g, nx, ny, floor, body)) return null;
-      return { x: nx, y: ny, footZ: floor };
-    };
-    const full = tryMove(pos.x + dx, pos.y + dy);
-    if (full) return { ...full, blocked: false, moved: Math.hypot(dx, dy) > 1e-9 };
-    if (dx !== 0 && dy !== 0) {
-      const xOnly = tryMove(pos.x + dx, pos.y);
-      if (xOnly) return { ...xOnly, blocked: true, moved: true };
-      const yOnly = tryMove(pos.x, pos.y + dy);
-      if (yOnly) return { ...yOnly, blocked: true, moved: true };
-    }
-    return { x: pos.x, y: pos.y, footZ: pos.footZ, blocked: true, moved: false };
-  }
-  function navGroundHeight(g) {
-    const [nx, ny, nz] = g.dims;
-    let lowest = null;
-    for (let iy = 0; iy < ny; iy++) {
-      for (let ix = 0; ix < nx; ix++) {
-        for (let iz = 0; iz < nz; iz++) {
-          if (!navCellSolid(g, ix, iy, iz)) continue;
-          const top = g.min[2] + (iz + 1) * g.cellMetres;
-          if (lowest === null || top < lowest) lowest = top;
-          break;
-        }
-      }
-    }
-    return lowest;
-  }
-  function navFindWalkStart(g, prefer, body) {
-    const [nx, ny] = g.dims;
-    const cell = g.cellMetres;
-    const cx = Math.min(nx - 1, Math.max(0, Math.floor((prefer.x - g.min[0]) / cell)));
-    const cy = Math.min(ny - 1, Math.max(0, Math.floor((prefer.y - g.min[1]) / cell)));
-    const maxZ = g.min[2] + g.dims[2] * cell;
-    const ground = navGroundHeight(g);
-    const search = (maxFloor, extraRadius) => {
-      const seen = new Set();
-      const probe = { radiusM: body.radiusM + extraRadius, heightM: body.heightM };
-      const check = (ix, iy) => {
-        if (ix < 0 || iy < 0 || ix >= nx || iy >= ny) return null;
-        const key = ix + nx * iy;
-        if (seen.has(key)) return null;
-        seen.add(key);
-        const x = g.min[0] + (ix + 0.5) * cell;
-        const y = g.min[1] + (iy + 0.5) * cell;
-        const floor = navFloorHeight(g, x, y, maxZ);
-        if (floor === null) return null;
-        if (maxFloor !== null && floor > maxFloor) return null;
-        if (navBodyCollides(g, x, y, floor, probe)) return null;
-        return { x, y, footZ: floor };
-      };
-      const maxR = Math.max(nx, ny);
-      for (let r = 0; r <= maxR; r++) {
-        for (let dy = -r; dy <= r; dy++) {
-          for (let dx = -r; dx <= r; dx++) {
-            if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
-            const found = check(cx + dx, cy + dy);
-            if (found) return found;
-          }
-        }
-      }
-      return null;
-    };
-    const clearance = 0.15;
-    if (ground !== null) {
-      const nearGroundClear = search(ground + 0.35, clearance);
-      if (nearGroundClear) return nearGroundClear;
-    }
-    const clear = search(null, clearance);
-    if (clear) return clear;
-    if (ground !== null) {
-      const nearGround = search(ground + 0.35, 0);
-      if (nearGround) return nearGround;
-    }
-    return search(null, 0);
-  }
-
-  async function ensureWalkGrid() {
-    const rev = state.data?.revision?.current ?? 0;
-    if (state.walkGrid && state.walkGrid.revision === rev) return state.walkGrid;
-    const res = await fetch("/api/nav?cell=0.05", { cache: "no-store" });
-    const text = await res.text();
-    if (!res.ok) throw new Error(text || "HTTP " + res.status);
-    const data = JSON.parse(text);
+  let walkRequest = 0;
+  let refreshingGrid = false;
+  async function loadWalkGrid(x, y, footZ) {
+    const center = [x, y, footZ + 2].map(n => n.toFixed(2)).join(",");
+    const data = await fetchJson("/api/nav?cell=0.05&center=" + center);
+    if (data.snapshotId !== state.data.revision.snapshotId) throw new Error("Scene changed during navigation.");
     const bin = atob(data.occupancyBase64);
     const bits = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bits[i] = bin.charCodeAt(i);
-    state.walkGrid = { revision: data.revision, cellMetres: data.cellMetres, min: data.min, dims: data.dims, bits };
-    return state.walkGrid;
+    return { local: true, cellMetres: data.cellMetres, min: data.min, dims: data.dims, bits };
+  }
+
+  async function refreshWalkGrid(p, grid) {
+    if (refreshingGrid) return;
+    const pos = [p.x, p.y, p.footZ + 2];
+    if (pos.every((v, i) => Math.abs(v - grid.min[i] - grid.dims[i] * grid.cellMetres / 2) < 2)) return;
+    refreshingGrid = true;
+    const id = walkRequest;
+    try {
+      const next = await loadWalkGrid(p.x, p.y, p.footZ);
+      if (id === walkRequest && state.walkGrid === grid) state.walkGrid = next;
+    } catch (err) {
+      if (id === walkRequest) {
+        toast("Could not load nearby terrain. Switched to Fly. " + err.message, true);
+        state.walkCollide = false;
+        renderCameraModeChrome();
+      }
+    } finally { refreshingGrid = false; }
   }
 
   function renderWalkPresets() {
@@ -1838,7 +1748,7 @@
     const bar = $("walkBar");
     if (bar) bar.hidden = !walk;
     for (const b of $("cameraModes").querySelectorAll("button")) {
-      b.classList.toggle("active", b.dataset.mode === state.cameraMode);
+      b.classList.toggle("active", b.dataset.mode === (walk && !state.walkCollide ? "fly" : state.cameraMode));
     }
     if (walk) {
       const toggle = $("walkModeToggle");
@@ -1858,6 +1768,7 @@
     container.innerHTML = "";
     for (const [mode, label, title] of [
       ["orbit", "Orbit", "Orthographic inspection orbit — objects, review and placement"],
+      ["fly", "Fly", "Free flight · WASD, Q/E up and down, Shift for long distances"],
       ["walk", "Walk", "Perspective walkthrough inside the scene (human/child/cat eye heights)"],
     ]) {
       const b = document.createElement("button");
@@ -1866,9 +1777,9 @@
       b.textContent = label;
       b.title = title;
       b.addEventListener("click", () => {
-        if (state.cameraMode === mode) return;
-        if (mode === "walk") void enterWalkMode();
-        else exitWalkMode();
+        if (mode === "orbit") exitWalkMode();
+        else if (state.cameraMode !== "walk") void enterWalkMode(mode === "fly");
+        else if ((mode === "walk") !== state.walkCollide) void toggleWalkCollision();
       });
       container.appendChild(b);
     }
@@ -1876,6 +1787,7 @@
   }
 
   function exitWalkMode() {
+    walkRequest++;
     if (state.cameraMode !== "walk") return;
     state.cameraMode = "orbit";
     state.walkKeys.clear();
@@ -1896,56 +1808,61 @@
     ensureViewportAfterState();
   }
 
-  async function enterWalkMode() {
-    if (state.cameraMode === "walk") return;
-    try {
-      await ensureWalkGrid();
-    } catch (err) {
-      toast("Walkthrough unavailable: " + (err.message || err), true);
-      renderCameraModeChrome();
-      return;
+  async function enterWalkMode(fly = false, reset = false) {
+    const id = ++walkRequest;
+    const world = state.data?.world;
+    if (!world?.instances.length) return toast("Place an object first.", true);
+    const bounds = instanceSelectionBounds(world.instances.map(i => i.id));
+    const center = bounds.min.map((n, i) => (n + bounds.max[i]) / 2);
+    const pin = !reset && state.selections.find(g => !g.proposalId && g.pin)?.pin.worldMetres;
+    const prev = !reset && !pin && state.walkPose;
+    const preset = WALK_PRESETS.find(p => p.id === state.walkPresetId) || WALK_PRESETS[0];
+    const target = pin || (!reset && vp.mode === "accepted" && vp.meta?.center) || center;
+    let x = prev ? prev.x : target[0], y = prev ? prev.y : target[1];
+    let footZ = prev ? prev.footZ : pin ? pin[2] : bounds.min[2];
+    // Sparse scenes can have empty space at the centre of their bounds.
+    // Prefer the nearest footprint and enter just inside its edge.
+    if (!pin && !fly) {
+      let best = Infinity, nearest;
+      for (const inst of world.instances) {
+        if (!inst.originMetres) continue;
+        const [ox, oy, z] = inst.originMetres, [w, d] = inst.footprintMetres;
+        const dist = Math.hypot(x - clamp(x, ox, ox + w), y - clamp(y, oy, oy + d));
+        if (dist >= best) continue;
+        best = dist;
+        const dx = Math.min(1, w / 2), dy = Math.min(1, d / 2);
+        nearest = [clamp(x, ox + dx, ox + w - dx), clamp(y, oy + dy, oy + d - dy), z];
+      }
+      if (nearest && (best > 0 || footZ > nearest[2] + 6)) [x, y, footZ] = nearest;
     }
-    const grid = state.walkGrid;
-    state.savedOrbitNav = vp.nav ? { ...vp.nav, center: vp.nav.center ? [...vp.nav.center] : null } : null;
-    if (state.chatTab !== "scene") {
-      state.chatTab = "scene";
-      state.inspectedObjectId = null;
-    }
-    state.composerTarget = null;
-    const preset = WALK_PRESETS.find((p) => p.id === (state.walkPose ? state.walkPose.presetId : state.walkPresetId)) || WALK_PRESETS[0];
-    let pose = state.walkPose;
-    let needsStart = !pose;
-    if (pose) {
-      const floor = navFloorHeight(grid, pose.x, pose.y, pose.footZ + WALK_STEP_HEIGHT_M);
-      if (floor === null || navBodyCollides(grid, pose.x, pose.y, floor, preset)) needsStart = true;
-      else pose = { ...pose, footZ: floor, presetId: preset.id, eyeHeightM: preset.eyeHeightM, radiusM: preset.radiusM, heightM: preset.heightM };
-    }
-    if (needsStart) {
-      const prefer =
-        vp.meta && vp.meta.center && Number.isFinite(vp.meta.center[0])
-          ? { x: vp.meta.center[0], y: vp.meta.center[1] }
-          : pose
-            ? { x: pose.x, y: pose.y }
-            : { x: grid.min[0] + (grid.dims[0] * grid.cellMetres) / 2, y: grid.min[1] + (grid.dims[1] * grid.cellMetres) / 2 };
-      const start = navFindWalkStart(grid, prefer, preset);
-      if (!start) {
-        toast("No walkable floor space found to start walking.", true);
-        renderCameraModeChrome();
+    let pose = { x, y, footZ, yaw: prev ? prev.yaw : vp.nav?.yaw ?? 0, pitch: prev ? prev.pitch : 0,
+      presetId: preset.id, eyeHeightM: preset.eyeHeightM, radiusM: preset.radiusM, heightM: preset.heightM };
+    if (!fly) {
+      try {
+        const grid = await loadWalkGrid(x, y, footZ);
+        if (id !== walkRequest) return;
+        const floor = navFloorHeight(grid, x, y, footZ + WALK_STEP_HEIGHT_M);
+        const start = (pin || prev) && floor !== null && !navBodyCollides(grid, x, y, floor, preset, 0)
+          ? { x, y, footZ: floor } : navFindWalkStart(grid, { x, y }, preset);
+        if (!start) throw new Error("No clear floor nearby. Pin a floor in Orbit or use Fly.");
+        pose = { ...pose, ...start };
+        state.walkGrid = grid;
+      } catch (err) {
+        if (id === walkRequest) toast(err.message, true);
         return;
       }
-      const yaw = pose ? pose.yaw : state.savedOrbitNav ? state.savedOrbitNav.yaw : 0;
-      pose = {
-        x: start.x,
-        y: start.y,
-        footZ: start.footZ,
-        yaw,
-        pitch: 0,
-        presetId: preset.id,
-        eyeHeightM: preset.eyeHeightM,
-        radiusM: preset.radiusM,
-        heightM: preset.heightM,
-      };
+    } else if (!prev) {
+      pose.footZ += pin ? 0.1 : Math.max(2, (bounds.max[2] - bounds.min[2]) * 0.6);
+      pose.pitch = -25;
     }
+    if (state.cameraMode !== "walk") {
+      state.savedOrbitNav = vp.mode === "accepted" && vp.nav ? structuredClone(vp.nav) : null;
+    }
+    state.walkCollide = !fly;
+    state.chatTab = "scene";
+    state.inspectedObjectId = null;
+    state.composerTarget = null;
+    state.selections = state.selections.filter(g => !g.proposalId);
     state.walkPose = pose;
     state.walkPresetId = preset.id;
     state.walkKeys.clear();
@@ -1955,6 +1872,7 @@
     vp.objectVariant = "accepted";
     vp.meta = null;
     state.cameraMode = "walk";
+    renderEditModeChrome();
     renderCameraModeChrome();
     renderChatTabs();
     renderPlans();
@@ -1994,37 +1912,30 @@
     requestViewport(false);
   }
 
-  function toggleWalkCollision() {
-    if (!state.walkPose || !state.walkGrid) return;
-    if (state.walkCollide) {
-      state.walkCollide = false;
-    } else {
-      const preset = WALK_PRESETS.find((p) => p.id === state.walkPose.presetId) || WALK_PRESETS[0];
-      const floor = navFloorHeight(state.walkGrid, state.walkPose.x, state.walkPose.y, state.walkPose.footZ + WALK_STEP_HEIGHT_M);
-      if (floor === null || navBodyCollides(state.walkGrid, state.walkPose.x, state.walkPose.y, floor, preset)) {
-        toast("No clear standing space here — stay in ghost mode or move to open floor.", true);
-        return;
-      }
-      state.walkPose.footZ = floor;
-      state.walkCollide = true;
+  async function toggleWalkCollision() {
+    const p = state.walkPose;
+    if (!p) return;
+    const id = ++walkRequest;
+    if (!state.walkCollide) {
+      try {
+        const grid = await loadWalkGrid(p.x, p.y, p.footZ);
+        if (id !== walkRequest || p !== state.walkPose) return;
+        const floor = navFloorHeight(grid, p.x, p.y, p.footZ + WALK_STEP_HEIGHT_M);
+        if (floor === null || navBodyCollides(grid, p.x, p.y, floor, p, 0)) {
+          return toast("Fly closer to clear ground to start walking.", true);
+        }
+        state.walkGrid = grid;
+        p.footZ = floor;
+      } catch (err) { return toast(err.message, true); }
     }
-    renderCameraModeChrome();
+    state.walkCollide = !state.walkCollide;
     state.walkKeys.clear();
+    renderCameraModeChrome();
     requestViewport(false);
   }
 
   function resetWalkPosition() {
-    if (!state.walkGrid || !state.walkPose) return;
-    const grid = state.walkGrid;
-    const preset = WALK_PRESETS.find((p) => p.id === state.walkPose.presetId) || WALK_PRESETS[0];
-    const prefer = { x: grid.min[0] + (grid.dims[0] * grid.cellMetres) / 2, y: grid.min[1] + (grid.dims[1] * grid.cellMetres) / 2 };
-    const start = navFindWalkStart(grid, prefer, preset);
-    if (!start) {
-      toast("No walkable floor space found.", true);
-      return;
-    }
-    state.walkPose = { ...state.walkPose, x: start.x, y: start.y, footZ: start.footZ, pitch: 0 };
-    requestViewport(false);
+    void enterWalkMode(!state.walkCollide, true);
   }
 
   function scheduleWalkSettle(delay = 120) {
@@ -2051,7 +1962,7 @@
     state.walkLastFrame = performance.now();
     const tick = (now) => {
       state.walkRaf = 0;
-      if (state.cameraMode !== "walk" || !state.walkPose || !state.walkGrid) return;
+      if (state.cameraMode !== "walk" || !state.walkPose || (state.walkCollide && !state.walkGrid)) return;
       const p = state.walkPose;
       const grid = state.walkGrid;
       const dt = Math.min(0.05, Math.max(0.001, (now - state.walkLastFrame) / 1000));
@@ -2076,6 +1987,7 @@
       if (state.walkCollide) {
         const speed = keys.has("run") ? WALK_SPEED_MPS * 1.7 : WALK_SPEED_MPS;
         if (mx !== 0 || my !== 0) {
+          void refreshWalkGrid(p, grid);
           const res = navMoveWalk(grid, { x: p.x, y: p.y, footZ: p.footZ }, mx * speed * dt, my * speed * dt, p);
           if (res.x !== p.x || res.y !== p.y || res.footZ !== p.footZ) {
             p.x = res.x;
@@ -2085,13 +1997,13 @@
           }
         }
       } else {
-        const speed = keys.has("run") ? WALK_FLY_SPEED_MPS * 1.8 : WALK_FLY_SPEED_MPS;
+        const speed = keys.has("run") ? WALK_FLY_SPEED_MPS * 12 : WALK_FLY_SPEED_MPS;
         const dx = mx * speed * dt;
         const dy = my * speed * dt;
         const dz = vert * speed * dt;
-        const nx = clamp(p.x + dx, grid.min[0] + 0.05, grid.min[0] + grid.dims[0] * grid.cellMetres - 0.05);
-        const ny = clamp(p.y + dy, grid.min[1] + 0.05, grid.min[1] + grid.dims[1] * grid.cellMetres - 0.05);
-        const nfoot = clamp(p.footZ + dz, grid.min[2] - 1, grid.min[2] + grid.dims[2] * grid.cellMetres + 1);
+        const nx = p.x + dx;
+        const ny = p.y + dy;
+        const nfoot = p.footZ + dz;
         if (Math.abs(nx - p.x) > 1e-9 || Math.abs(ny - p.y) > 1e-9 || Math.abs(nfoot - p.footZ) > 1e-9) {
           p.x = nx;
           p.y = ny;
@@ -2152,7 +2064,11 @@
         snapshotCameraExplicit();
         vp.mode = mode;
         vp.proposalId = proposalId;
-        if (mode === "proposal" && proposalId) state.reviewProposalId = proposalId;
+        if (mode === "proposal" && proposalId) {
+          state.reviewProposalId = proposalId;
+          state.composerTarget = { type: "proposal", id: proposalId };
+          renderComposer();
+        }
         renderViewModeButtons();
         renderReviewPanel();
         drawOverlay();
@@ -2203,7 +2119,8 @@
 
   function syncClipRange() {
     const d = state.data;
-    const maxH = d ? Math.max(0.05, Math.round((d.world.maxHeightM || 0) * 100) / 100) : 3;
+    const proposedHeight = activeReviewProposal()?.focusBounds?.max[2] || 0;
+    const maxH = d ? Math.max(0.05, proposedHeight, Math.round((d.world.maxHeightM || 0) * 100) / 100) : 3;
     vp.maxH = maxH;
     const range = $("clipRange");
     range.max = String(maxH);
@@ -2212,19 +2129,26 @@
     range.value = String(vp.clipM === null ? maxH : vp.clipM);
     $("clipVal").textContent = vp.clipM === null ? "off" : "< " + fmtM(vp.clipM) + " m";
     const hasGeom = d && d.world.instances.length > 0;
-    range.disabled = !hasGeom || vp.mode === "object" || state.cameraMode === "walk";
+    range.disabled = (!hasGeom && !proposedHeight) || vp.mode === "object" || state.cameraMode === "walk";
+  }
+
+  function sceneKey(id) {
+    const base = state.data?.revision.snapshotId;
+    if (!id) return base;
+    const p = proposalById(id);
+    return base + "|" + id + "|" + p?.changes.filter(c => c.status === "pending").length;
   }
 
   function viewportContextKey() {
     if (state.cameraMode === "walk") {
-      return ["walk", state.data?.revision?.current ?? "", state.walkCollide ? "walk" : "ghost"].join("|");
+      return ["walk", sceneKey(currentProposalViewId()) ?? "", state.walkCollide ? "walk" : "ghost"].join("|");
     }
     const rec = vp.mode === "object" && vp.objectId ? state.data?.objectEdits?.[vp.objectId] : null;
     return [
       vp.mode,
       vp.mode === "proposal" ? vp.proposalId || "" : "",
-      vp.mode === "object" ? `${vp.objectId || ""}:${vp.objectVariant || "accepted"}:${rec?.candidate?.object?.hash || ""}` : "",
-      state.data?.revision?.current ?? "",
+      vp.mode === "object" ? `${vp.objectId || ""}:${vp.objectVariant || "accepted"}:${rec?.candidate?.updatedAt || ""}` : "",
+      sceneKey(currentProposalViewId()) ?? "",
     ].join("|");
   }
 
@@ -2266,7 +2190,7 @@
       q.set("elevation", String(vp.nav.elevation));
       if (!vp.nav.framed && vp.nav.center && vp.nav.scale) {
         q.set("center", vp.nav.center.map((v) => v.toFixed(4)).join(","));
-        q.set("scale", (vp.nav.scale * (size.w / FULL.w)).toFixed(5));
+        q.set("scale", String(vp.nav.scale * (size.w / FULL.w)));
       }
     }
     if (vp.clipM !== null && vp.mode !== "object") q.set("clip", "0," + vp.clipM.toFixed(3));
@@ -2297,6 +2221,10 @@
       const metaHeader = res.headers.get("X-Ash-Meta");
       const meta = metaHeader ? JSON.parse(metaHeader) : null;
       const bitmap = await createImageBitmap(await res.blob());
+      if (vp.dragging?.mode === "area") {
+        bitmap.close();
+        return;
+      }
       if (viewportContextKey() !== ctxKey) {
         // A stale response from a previous viewport context (mode/proposal/object/revision):
         // discard it; the latest pending request will render the current context.
@@ -2329,6 +2257,10 @@
       drawOverlay();
     } catch (err) {
       if (viewportContextKey() !== ctxKey) return;
+      vp.meta = null;
+      vp.hasImage = false;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      drawOverlay();
       vp.errorMsg = err && err.message ? err.message : String(err);
       if (vp.errorMsg.includes("No placed geometry") || vp.errorMsg.includes("no placed instances")) {
         $("vpMessage").innerHTML = "Nothing here yet.<br />Describe what you want to build in the chat — attach reference images if you have them.";
@@ -2345,11 +2277,11 @@
 
   function updateViewportStats(meta) {
     if (state.cameraMode === "walk" && state.walkPose) {
-      const eye = walkEyeMetres();
+      const eye = meta.eyeMetres;
       const preset = WALK_PRESETS.find((p) => p.id === state.walkPose.presetId);
       const label = preset ? preset.label : "Custom";
       $("vpStats").textContent =
-        `walk${state.walkCollide ? "" : " (ghost)"} · ${label} ${fmtM(state.walkPose.eyeHeightM)} m · eye (${fmtM(eye[0])}, ${fmtM(eye[1])}, ${fmtM(eye[2])}) m · yaw ${fmtM(state.walkPose.yaw, 0)}° · pitch ${fmtM(state.walkPose.pitch, 0)}°${meta && Number.isFinite(meta.ms) ? ` · ${Math.round(meta.ms)} ms` : ""}`;
+        `walk${state.walkCollide ? "" : " (ghost)"} · ${label} ${fmtM(state.walkPose.eyeHeightM)} m · eye (${fmtM(eye[0])}, ${fmtM(eye[1])}, ${fmtM(eye[2])}) m · yaw ${fmtM(meta.yaw, 0)}° · pitch ${fmtM(meta.pitch, 0)}°${meta && Number.isFinite(meta.ms) ? ` · ${Math.round(meta.ms)} ms` : ""}`;
       return;
     }
     if (vp.mode === "object") {
@@ -2359,7 +2291,7 @@
       return;
     }
     const label = vp.mode === "proposal" ? "proposal preview" : "accepted world";
-    const clip = vp.clipM === null ? "full" : "clip < " + fmtM(vp.clipM) + " m";
+    const clip = !meta.clipMetres ? "full" : "clip < " + fmtM(meta.clipMetres[1]) + " m";
     $("vpStats").textContent =
       `${label} · ${meta.width}×${meta.height} · yaw ${fmtM(meta.yaw, 1)}° elev ${fmtM(meta.elevation, 1)}° · ${fmtM(meta.scale, 1)} px/m · ${clip} · ${Math.round(meta.ms)} ms`;
   }
@@ -2388,7 +2320,11 @@
       $("vpMessage").classList.add("on");
       $("vpStats").textContent = "";
       vp.nav = null;
+      vp.meta = null;
       vp.hasImage = false;
+      const canvas = $("vpCanvas");
+      canvas.getContext("2d").clearRect(0, 0, canvas.width, canvas.height);
+      drawOverlay();
       return;
     }
     if (!vp.nav) {
@@ -2405,14 +2341,15 @@
 
   function cameraForSelection() {
     const meta = vp.meta;
-    if (!meta) return null;
-    if (state.cameraMode === "walk" && state.walkPose) {
+    if (!meta || meta.sceneKey !== sceneKey(currentProposalViewId()) || meta.view !== vp.mode ||
+        (meta.projection === "perspective") !== (state.cameraMode === "walk")) return null;
+    if (meta.projection === "perspective") {
       return {
         projection: "perspective",
-        eyeMetres: walkEyeMetres(),
-        yaw: state.walkPose.yaw,
-        pitch: state.walkPose.pitch,
-        fov: WALK_FOV,
+        eyeMetres: meta.eyeMetres,
+        yaw: meta.yaw,
+        pitch: meta.pitch,
+        fov: meta.fov,
         width: meta.width,
         height: meta.height,
       };
@@ -2421,6 +2358,7 @@
       yaw: meta.yaw,
       elevation: meta.elevation,
       centerMetres: meta.center,
+      clipMetres: meta.clipMetres,
       scalePxPerM: meta.scale,
       width: meta.width,
       height: meta.height,
@@ -2636,7 +2574,7 @@
       ctx.strokeRect(x, y, w, h);
       ctx.restore();
     }
-    state.selections.forEach((g, idx) => drawSelectionGroup(ctx, g, idx, meta));
+    state.selections.forEach((g, idx) => { if (g.sceneKey === meta.sceneKey) drawSelectionGroup(ctx, g, idx, meta); });
   }
 
   function currentProposalViewId() {
@@ -2644,23 +2582,36 @@
   }
 
   async function resolveSelectionSeed(seed, index) {
+    if (index > 8) throw new Error("At most 8 selection groups per message.");
+    const epoch = selectionEpoch;
     const proposalId = currentProposalViewId();
+    const key = sceneKey(proposalId);
     const res = await fetchJson("/api/select", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ seed, index, ...(proposalId ? { proposalId } : {}) }),
+      body: JSON.stringify({ seed, index, sceneKey: key, ...(proposalId ? { proposalId } : {}) }),
     });
-    return res.selection;
+    if (key !== sceneKey(currentProposalViewId())) throw new Error("Selection view changed. Select again.");
+    if (epoch !== selectionEpoch) throw new Error("Selection cancelled.");
+    return { ...res.selection, sceneKey: key };
   }
 
   function selectionsChanged() {
+    const proposalId = currentProposalViewId();
+    if (proposalId && state.selections.some(g => g.proposalId === proposalId)) {
+      state.composerTarget = { type: "proposal", id: proposalId };
+    }
     renderComposer();
     renderSidebar();
     updateSendDisabled();
     drawOverlay();
   }
 
-  async function addSelectionSeed(seed) {
+  function addSelectionSeed(seed) {
+    return enqueueSelectionToggle(() => addSelectionSeedNow(seed));
+  }
+
+  async function addSelectionSeedNow(seed) {
     if (state.selections.length >= 8) {
       toast("At most 8 selection groups per message.", true);
       return;
@@ -2675,19 +2626,29 @@
   }
 
   function removeSelection(idx) {
+    selectionEpoch++;
     state.selections.splice(idx, 1);
     selectionsChanged();
   }
 
   function clearSelections() {
+    selectionEpoch++;
     if (!state.selections.length) return;
     state.selections = [];
     selectionsChanged();
   }
 
+  // Serialize the entire pick → resolve → attach sequence in click order.
+  // Removing chips or sending a message invalidates unfinished work.
+  let selectionEpoch = 0;
   let selectionToggleQueue = Promise.resolve();
   function enqueueSelectionToggle(fn) {
-    selectionToggleQueue = selectionToggleQueue.then(fn, () => fn());
+    const epoch = selectionEpoch;
+    const key = sceneKey(currentProposalViewId());
+    const apply = () => {
+      if (epoch === selectionEpoch && key === sceneKey(currentProposalViewId())) return fn();
+    };
+    selectionToggleQueue = selectionToggleQueue.then(apply, apply);
     return selectionToggleQueue;
   }
 
@@ -2696,7 +2657,7 @@
   }
 
   async function toggleInstanceSelectionNow(id) {
-    const existingIdx = state.selections.findIndex((g) => g.kind === "instances");
+    const existingIdx = state.selections.findIndex((g) => g.kind === "instances" && g.proposalId === currentProposalViewId());
     const existing = existingIdx >= 0 ? state.selections[existingIdx] : null;
     const currentIds = existing && existing.raw && existing.raw.kind === "instances" ? existing.raw.instanceIds.slice() : [];
     const nextIds = currentIds.includes(id) ? currentIds.filter((x) => x !== id) : [...currentIds, id];
@@ -2721,7 +2682,7 @@
   }
 
   async function toggleObjectSelectionNow(id) {
-    const existingIdx = state.selections.findIndex((g) => g.kind === "object");
+    const existingIdx = state.selections.findIndex((g) => g.kind === "object" && g.proposalId === currentProposalViewId());
     const existing = existingIdx >= 0 ? state.selections[existingIdx] : null;
     const currentIds = existing && existing.raw && existing.raw.kind === "object" ? existing.raw.objectIds.slice() : [];
     const nextIds = currentIds.includes(id) ? currentIds.filter((x) => x !== id) : [...currentIds, id];
@@ -2767,52 +2728,39 @@
     canvasEl.style.cursor = mode === "area" || mode === "pin" ? "crosshair" : "";
   }
 
-  async function pickAtPixel(pixel) {
-    const camera = cameraForSelection();
+  async function pickAtPixel(pixel, camera) {
     if (!camera) return null;
     const proposalId = currentProposalViewId();
+    const key = sceneKey(proposalId);
     const data = await fetchJson("/api/pick", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ camera, pixel, ...(proposalId ? { proposalId } : {}) }),
+      body: JSON.stringify({ camera, pixel, sceneKey: key, ...(proposalId ? { proposalId } : {}) }),
     });
+    if (key !== sceneKey(currentProposalViewId())) throw new Error("Selection view changed. Select again.");
     return data.hit || null;
   }
 
-  async function handleViewportClick(d) {
-    if (vp.mode !== "accepted" && vp.mode !== "proposal") return;
-    const camera = cameraForSelection();
-    if (!camera || !d.startPx) return;
-    const pixel = d.startPx;
-    if (state.selectMode === "object") {
+  function handleViewportClick(d) {
+    const mode = state.selectMode;
+    const epoch = selectionEpoch;
+    return enqueueSelectionToggle(async () => {
+      if (vp.mode !== "accepted" && vp.mode !== "proposal") return;
+      const camera = d.camera;
+      if (!camera || d.sceneKey !== sceneKey(currentProposalViewId()) || !d.startPx) return;
+      const pixel = d.startPx;
+      if (mode === "pin") return addSelectionSeedNow({ kind: "pin", camera, pixel });
       try {
-        const hit = await pickAtPixel(pixel);
-        if (!hit) {
-          toast("No object under that point.", true);
-          return;
-        }
-        await toggleInstanceSelection(hit.instanceId);
+        const hit = await pickAtPixel(pixel, camera);
+        if (epoch !== selectionEpoch) return;
+        if (!hit) return toast("No object under that point.", true);
+        if (mode === "object") return toggleInstanceSelectionNow(hit.instanceId);
+        if (!hit.part) return toast("No semantic part here. Use Pin or Area to mark the voxels.", true);
+        return togglePartSelection(hit.part.objectId, hit.part.partId, hit.instanceId);
       } catch (err) {
         toast(err.message || String(err), true);
       }
-    } else if (state.selectMode === "part") {
-      try {
-        const hit = await pickAtPixel(pixel);
-        if (!hit) {
-          toast("No object under that point.", true);
-          return;
-        }
-        if (!hit.part) {
-          toast("No semantic part at that point — ask the agent to label parts, or use Pin/Area for exact voxels.", true);
-          return;
-        }
-        await togglePartSelection(hit.part.objectId, hit.part.partId, hit.instanceId);
-      } catch (err) {
-        toast(err.message || String(err), true);
-      }
-    } else if (state.selectMode === "pin") {
-      await addSelectionSeed({ kind: "pin", camera, pixel: [pixel[0], pixel[1]] });
-    }
+    });
   }
 
   canvasEl.addEventListener("contextmenu", (e) => e.preventDefault());
@@ -2828,7 +2776,7 @@
           x: e.clientX,
           y: e.clientY,
           pointerId: e.pointerId,
-          startPx: pStart,
+          startPx: pStart, camera: cameraForSelection(), sceneKey: vp.meta?.sceneKey,
           startClientX: e.clientX,
           startClientY: e.clientY,
         };
@@ -2842,7 +2790,7 @@
         y: e.clientY,
         startClientX: e.clientX,
         startClientY: e.clientY,
-        startPx: pStart,
+        startPx: pStart, camera: cameraForSelection(), sceneKey: vp.meta?.sceneKey,
         pointerId: e.pointerId,
         moved: false,
       };
@@ -2862,7 +2810,7 @@
         x: e.clientX,
         y: e.clientY,
         pointerId: e.pointerId,
-        startPx: pStart,
+        startPx: pStart, camera: cameraForSelection(), sceneKey: vp.meta?.sceneKey,
         startClientX: e.clientX,
         startClientY: e.clientY,
       };
@@ -2877,7 +2825,7 @@
       x: e.clientX,
       y: e.clientY,
       pointerId: e.pointerId,
-      startPx: pStart,
+      startPx: pStart, camera: cameraForSelection(), sceneKey: vp.meta?.sceneKey,
       startClientX: e.clientX,
       startClientY: e.clientY,
       moved: false,
@@ -2926,7 +2874,7 @@
     d.x = e.clientX;
     d.y = e.clientY;
     if (Math.abs(e.clientX - d.startClientX) > 3 || Math.abs(e.clientY - d.startClientY) > 3) d.moved = true;
-    if (!vp.nav || !vp.meta) return;
+    if (!vp.nav?.center || !vp.meta?.scale) return;
     setPresetActive(null);
     if (d.mode === "orbit") {
       vp.nav.yaw = (((vp.nav.yaw - dx * 0.45) % 360) + 360) % 360;
@@ -2956,10 +2904,11 @@
         try { canvasEl.releasePointerCapture(d.pointerId); } catch (_) {}
         const r = state.marquee;
         state.marquee = null;
+        scheduleWalkSettle();
         drawOverlay();
-        if (r && Math.abs(r.x1 - r.x0) >= 4 && Math.abs(r.y1 - r.y0) >= 4) {
-          const camera = cameraForSelection();
-          if (camera) {
+        if (e?.type === "pointerup" && r && Math.abs(r.x1 - r.x0) >= 4 && Math.abs(r.y1 - r.y0) >= 4) {
+          const camera = d.camera;
+          if (camera && d.sceneKey === sceneKey(currentProposalViewId())) {
             void addSelectionSeed({
               kind: "area",
               camera,
@@ -2982,7 +2931,7 @@
           (state.selectMode === "object" || state.selectMode === "part" || state.selectMode === "pin")
         ) {
           clearTimeout(state.walkSettleTimer);
-          void handleViewportClick({ startPx: look.startPx });
+          void handleViewportClick(look);
         } else {
           scheduleWalkSettle(40);
         }
@@ -2998,10 +2947,11 @@
     if (d.mode === "area") {
       const r = state.marquee;
       state.marquee = null;
+      requestViewport(false);
       drawOverlay();
-      if (r && Math.abs(r.x1 - r.x0) >= 4 && Math.abs(r.y1 - r.y0) >= 4) {
-        const camera = cameraForSelection();
-        if (camera) {
+      if (e?.type === "pointerup" && r && Math.abs(r.x1 - r.x0) >= 4 && Math.abs(r.y1 - r.y0) >= 4) {
+        const camera = d.camera;
+        if (camera && d.sceneKey === sceneKey(currentProposalViewId())) {
           void addSelectionSeed({
             kind: "area",
             camera,
@@ -3029,7 +2979,7 @@
 
   let wheelSettle = 0;
   canvasEl.addEventListener("wheel", (e) => {
-    if (!vp.nav || !vp.meta) return;
+    if (state.cameraMode === "walk" || !vp.nav?.center || !vp.meta?.scale) return;
     e.preventDefault();
     const meta = vp.meta;
     const rect = canvasEl.getBoundingClientRect();
@@ -3037,9 +2987,9 @@
     const kPix = rect.width > 0 ? W / rect.width : 1;
     const px = (e.clientX - rect.left) * kPix;
     const py = (e.clientY - rect.top) * kPix;
-    const oldOut = meta.scale;
+    const oldOut = vp.nav.scale * (W / FULL.w);
     const zoom = Math.exp(-e.deltaY * 0.0014);
-    const newRef = clamp(vp.nav.scale * zoom, 2, 30000);
+    const newRef = clamp(vp.nav.scale * zoom, 0.0001, 30000);
     if (newRef === vp.nav.scale) return;
     const newOut = newRef * (W / FULL.w);
     const { right, up } = basis(vp.nav.yaw, vp.nav.elevation);
@@ -3058,7 +3008,7 @@
     clearTimeout(wheelSettle);
     wheelSettle = setTimeout(() => requestViewport(false), 150);
   }, { passive: false });
-  canvasEl.addEventListener("dblclick", () => resetCamera());
+  // Rapid selection clicks must not reset the view. Reset and R still reframe it.
 
   $("resetView").addEventListener("click", resetCamera);
   $("backToSceneBtn").addEventListener("click", () => switchChatTab("scene"));
@@ -3129,6 +3079,8 @@
     vp.mode = "proposal";
     vp.proposalId = p.id;
     state.reviewProposalId = p.id;
+    state.composerTarget = { type: "proposal", id: p.id };
+    renderComposer();
     renderViewModeButtons();
     renderReviewPanel();
     drawOverlay();
@@ -3527,11 +3479,37 @@
     if (wasObjectMode) renderSceneViewportForTab();
     renderAllUi();
     if (wasObjectMode) ensureViewportAfterState();
-    void toggleInstanceSelection(instanceId);
+    if (vp.mode === "proposal") {
+      renderSceneViewportForTab();
+      state.composerTarget = null;
+      renderAllUi();
+    }
+    frameBounds(instanceSelectionBounds([instanceId]));
+    if (!state.selections.some(g => !g.proposalId && g.raw.instanceIds?.includes(instanceId))) void toggleInstanceSelection(instanceId);
   }
 
+  function frameBounds(bounds) {
+    if (!bounds) return;
+    vp.nav = frameNavOnBounds(bounds, vp.nav?.yaw ?? ISO.yaw, vp.nav?.elevation ?? ISO.elevation);
+    setPresetActive(null);
+    requestViewport(false);
+  }
+
+  function focusSelection() {
+    if (state.chatTab !== "scene") return;
+    const parts = state.selections.filter(g => g.proposalId === currentProposalViewId() && g.boundsMetres).map(g => g.boundsMetres);
+    if (!parts.length) return toast("Select something in this view to focus.", false);
+    if (state.cameraMode === "walk") exitWalkMode();
+    frameBounds({
+      min: [0,1,2].map(i => Math.min(...parts.map(b => b.min[i])) - 0.15),
+      max: [0,1,2].map(i => Math.max(...parts.map(b => b.max[i])) + 0.15),
+    });
+  }
+  $("frameSelection").addEventListener("click", focusSelection);
+
   function instanceSelectionBounds(instIds) {
-    const list = (state.data?.world.instances || []).filter((i) => instIds.includes(i.id));
+    const ids = new Set(instIds);
+    const list = (state.data?.world.instances || []).filter((i) => ids.has(i.id));
     if (list.length === 0) return null;
     const min = [Infinity, Infinity, Infinity];
     const max = [-Infinity, -Infinity, -Infinity];
@@ -3555,6 +3533,7 @@
     if (state.cameraMode === "walk") exitWalkMode();
     if (!state.modelRefs.some((r) => r.objectId === objectId)) state.modelRefs.push({ objectId });
     state.composerTarget = null;
+    state.selections = state.selections.filter(g => !g.proposalId);
     state.inspectedObjectId = null;
     state.tab = "instances";
     if (state.chatTab !== "scene") state.chatTab = "scene";
@@ -3570,7 +3549,7 @@
     $("chatInput").focus();
     if (instIds.length > 0) {
       try {
-        const existingIdx = state.selections.findIndex((g) => g.kind === "instances");
+        const existingIdx = state.selections.findIndex((g) => g.kind === "instances" && g.proposalId === currentProposalViewId());
         const index = existingIdx >= 0 ? existingIdx + 1 : state.selections.length + 1;
         const group = await resolveSelectionSeed({ kind: "instances", instanceIds: instIds }, index);
         if (existingIdx >= 0) state.selections[existingIdx] = group;
@@ -3826,8 +3805,7 @@
 
     if (nearBottom) container.scrollTop = container.scrollHeight;
     $("chatStatus").textContent = busy ? "working on your request…" : d.chat.length ? "" : "";
-    $("sendBtn").disabled = busy;
-    $("attachBtn").disabled = busy;
+    updateSendDisabled();
   }
 
   function renderChatScrollToBottom() {
@@ -3838,20 +3816,46 @@
   function groupChanges(p) {
     const groups = [];
     const byObject = new Map();
+    const batches = new Map();
+    // A definition and its initial placements must be reviewed together.
     for (const c of p.changes) {
-      if (c.kind === "add_object") {
-        const g = { objectChange: c, instanceChanges: [], changes: [c] };
-        byObject.set(c.lock.id, g);
-        groups.push(g);
-      } else if (c.kind === "add_instance" && c.instance && byObject.has(c.instance.objectId)) {
-        const g = byObject.get(c.instance.objectId);
+      if (c.kind !== "add_object") continue;
+      const g = { objectChange: c, instanceChanges: [], changes: [c] };
+      byObject.set(c.lock.id, g);
+      groups.push(g);
+    }
+    for (const c of p.changes) {
+      if (c.kind === "add_object") continue;
+      const id = (c.instance || c.baseInstance)?.objectId;
+      if (c.kind === "add_instance" && byObject.has(id)) {
+        const g = byObject.get(id);
         g.instanceChanges.push(c);
         g.changes.push(c);
-      } else {
-        groups.push({ change: c, changes: [c] });
-      }
+      } else if (id) {
+        // Existing models have independent placements. Keep single decisions available.
+        const key = c.kind + ":" + id;
+        let g = batches.get(key);
+        if (!g) {
+          g = { change: c, model: id, changes: [] };
+          batches.set(key, g);
+          groups.push(g);
+        }
+        g.changes.push(c);
+        g.batch = g.changes.length > 1;
+      } else groups.push({ change: c, changes: [c] });
     }
     return groups;
+  }
+
+  function focusPlacementChange(change, proposal) {
+    const inst = change.instance || change.baseInstance;
+    const model = (change.instance && proposal.changes.find(c => c.object?.id === inst.objectId)?.object)
+      || state.data.world.objects.find(o => o.id === inst.objectId);
+    if (!model) return;
+    const min = inst.origin.map(n => n * state.data.world.metersPerUnit);
+    const rotated = inst.yaw === 90 || inst.yaw === 270;
+    const size = rotated ? [model.d, model.w, model.h] : [model.w, model.d, model.h];
+    frameBounds({ min, max: min.map((v, i) => v + size[i] / model.density) });
   }
 
   function groupStatus(changes) {
@@ -3900,7 +3904,10 @@
       let ids;
       if (g.objectChange && g.instanceChanges.length > 0) {
         kindLabel = g.instanceChanges.length === 1 ? "new object + placement" : `new object + ${g.instanceChanges.length} placements`;
-        ids = g.changes.map((c) => c.id).join(", ");
+        ids = g.objectChange.id;
+      } else if (g.batch) {
+        kindLabel = changeKindLabel(g.change.kind) + " × " + g.changes.length;
+        ids = g.model;
       } else if (g.objectChange) {
         kindLabel = "new object";
         ids = g.objectChange.id;
@@ -3915,13 +3922,24 @@
 
       const chSummary = document.createElement("div");
       chSummary.className = "change-summary";
-      chSummary.textContent = g.objectChange ? g.objectChange.summary : g.change.summary;
+      chSummary.textContent = g.batch
+        ? g.model + " · " + pendingInGroup.length + " pending"
+        : (g.objectChange || g.change).summary;
       box.appendChild(chSummary);
-      for (const ic of g.instanceChanges || []) {
+      const subchanges = g.batch ? g.changes : g.instanceChanges || [];
+      let container = box;
+      if (subchanges.length > 3) {
+        container = document.createElement("details");
+        const summary = document.createElement("summary");
+        summary.textContent = subchanges.length + " placements";
+        container.appendChild(summary);
+        box.appendChild(container);
+      }
+      for (const ic of subchanges) {
         const subline = document.createElement("div");
         subline.className = "subchange";
         subline.textContent = "↳ " + ic.summary + (ic.status !== gStatus && ic.status !== "pending" ? ` (${ic.status})` : "");
-        box.appendChild(subline);
+        container.appendChild(subline);
       }
 
       for (const c of g.changes.filter((x) => x.conflict)) {
@@ -3942,7 +3960,7 @@
         const rejectBtn = document.createElement("button");
         rejectBtn.type = "button";
         rejectBtn.className = "reject";
-        rejectBtn.textContent = "Reject";
+        rejectBtn.textContent = g.batch ? "Reject (" + pendingInGroup.length + ")" : "Reject";
         rejectBtn.disabled = busy;
         rejectBtn.addEventListener("click", () => reviewChanges(p.id, pendingInGroup.map((c) => c.id), "reject", rejectBtn));
         actions.appendChild(acceptBtn);
@@ -4098,8 +4116,8 @@
     const usableSelections = inObjectTab ? 0 : state.selections.length;
     const usableModelRefs = inObjectTab ? 0 : state.modelRefs.length;
     const canSend = text || state.pendingRefs.length > 0 || usableSelections > 0 || usableModelRefs > 0;
-    $("sendBtn").disabled = busy || state.uploading || !canSend || (inObjectTab && !text);
-    $("attachBtn").disabled = busy || state.uploading || (!inObjectTab && !!state.composerTarget);
+    $("sendBtn").disabled = busy || state.uploading || !canSend || ((inObjectTab || state.composerTarget) && !text);
+    $("attachBtn").disabled = busy || state.uploading;
     const clearBtn = $("clearSelections");
     if (clearBtn) clearBtn.disabled = busy || state.selections.length === 0;
   }
@@ -4152,6 +4170,8 @@
   $("sendBtn").addEventListener("click", () => void sendMessage());
 
   async function sendMessage() {
+    await selectionToggleQueue;
+    if ($("sendBtn").disabled) return;
     const input = $("chatInput");
     const text = input.value.trim();
     const inObjectTab = state.chatTab !== "scene";
@@ -4189,41 +4209,34 @@
           : "Please look at the attached image.");
     if (target && !text) return;
     const referenceIds = state.pendingRefs.map((r) => r.id);
-    const selections = state.selections.map((g) => g.raw);
+    if (state.selections.some(g => g.proposalId && (target?.type !== "proposal" || target.id !== g.proposalId))) {
+      return toast("Comment on the selected proposal or remove its After selections first.", true);
+    }
+    const selections = state.selections.map(g => ({ ...g.raw, sceneKey: g.sceneKey, view: g.view || "accepted" }));
     const modelRefs = state.modelRefs.map((r) => r.objectId);
+    const viewport = cameraForSelection();
+    const message = {
+      text: finalText, referenceIds, selections, modelRefs,
+      ...(viewport && (vp.mode === "accepted" || (target?.type === "proposal" && target.id === vp.proposalId))
+        ? { viewport, sceneKey: vp.meta.sceneKey, view: vp.mode } : {}),
+    };
     $("sendBtn").disabled = true;
     try {
-      let data;
-      if (target && target.type === "proposal") {
-        data = await fetchJson(`/api/proposals/${encodeURIComponent(target.id)}/comment`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ text: finalText, ...(selections.length ? { selections } : {}) }),
-        });
-      } else if (target && target.type === "plan") {
-        data = await fetchJson(`/api/plans/${encodeURIComponent(target.id)}/comment`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ text: finalText }),
-        });
-      } else {
-        data = await fetchJson("/api/chat", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            text: finalText,
-            referenceIds,
-            ...(selections.length ? { selections } : {}),
-            ...(modelRefs.length ? { modelRefs } : {}),
-          }),
-        });
-      }
+      const url = target ? `/api/${target.type === "proposal" ? "proposals" : "plans"}/${encodeURIComponent(target.id)}/comment` : "/api/chat";
+      const data = await fetchJson(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(message),
+      });
       if (!data.ok) throw new Error("Could not start the turn");
       input.value = "";
       state.pendingRefs = [];
+      selectionEpoch++;
       state.selections = [];
       state.modelRefs = [];
-      state.composerTarget = null;
+      // A question can leave the original proposal pending. Keep the comment
+      // target until a decision, a superseding proposal or an explicit dismissal.
+      if (target?.type !== "proposal") state.composerTarget = null;
       renderComposer();
       renderSidebar();
       drawOverlay();
@@ -4239,19 +4252,29 @@
 
   function startPolling() {
     if (state.activePoll) return;
-    state.activePoll = setInterval(async () => {
+    const poll = async () => {
+      const timer = state.activePoll;
       try {
-        const data = await fetchJson("/api/state");
-        applyState(data);
-        if (!data.activeRun) stopPolling();
-      } catch (err) {
-        // keep trying; a transient poll failure should not kill the loop
-      }
-    }, 750);
+        const { activeRun } = await fetchJson("/api/activity");
+        if (timer !== state.activePoll) return;
+        const prev = state.data?.activeRun;
+        if (!activeRun || prev?.id !== activeRun.id) {
+          await refreshState();
+        } else if (prev.activity.length !== activeRun.activity.length) {
+          state.data.activeRun = activeRun;
+          const list = $("messages").querySelector(".activity ul");
+          if (list) list.innerHTML = activeRun.activity.slice(-14).map(a =>
+            `<li class="${a.kind === "error" ? "err" : ""}"><b>${esc(a.label)}</b>${a.detail ? " — " + esc(a.detail) : ""}</li>`
+          ).join("");
+        }
+      } catch { /* Retry without overlapping polls. */ }
+      if (timer === state.activePoll) state.activePoll = setTimeout(poll, 750);
+    };
+    state.activePoll = setTimeout(poll, 750);
   }
 
   function stopPolling() {
-    if (state.activePoll) clearInterval(state.activePoll);
+    if (state.activePoll) clearTimeout(state.activePoll);
     state.activePoll = null;
   }
 

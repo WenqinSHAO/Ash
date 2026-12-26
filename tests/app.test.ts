@@ -148,12 +148,18 @@ test("M1 app server: upload a layout plot, run the mock agent, review, accept, r
     const em = JSON.parse(pvExplicit.headers.get("x-ash-meta")!);
     assert.deepEqual(em.center, [2, 1.5, 1.2]);
     assert.equal(em.scale, 45);
+    assert.deepEqual(em.clipMetres, [0, 1.2]);
+    assert.ok(em.sceneKey);
 
     // review: accepting a single change moves the revision; accept-all finishes
     const single = await fetch(app.url + `/api/proposals/${p.id}/changes/c1/accept`, { method: "POST" });
     assert.equal(single.status, 200);
     const sMid = await (await fetch(app.url + "/api/state")).json();
     assert.equal(sMid.project.currentRevision, 2);
+    const stale = await fetch(app.url + "/api/select", {
+      method: "POST", body: JSON.stringify({ proposalId: p.id, sceneKey: em.sceneKey, seed: { kind: "instances", instanceIds: ["bed"] } }),
+    });
+    assert.equal(stale.status, 409);
     assert.equal(sMid.world.objects.length, 1);
     assert.equal(sMid.proposals[0].status, "pending");
 
@@ -1036,6 +1042,9 @@ test("M1 app server: object edit sandbox — candidate render, save update all p
       return st.activeRun === null && st.objectEdits.cube.candidate?.suggestedId === "cube-blue" ? st : null;
     }, 10000, "blue candidate");
     const blueHash = s5.objectEdits.cube.candidate.object.hash;
+    await post("/api/undo");
+    assert.equal((await post("/api/object-edits/cube/save-update")).status, 409, "refuse stale candidate");
+    await post("/api/redo");
     const saveNew = await post("/api/object-edits/cube/save-new", {});
     assert.equal(saveNew.status, 200);
     assert.equal(saveNew.body.ok, true);
@@ -1162,6 +1171,13 @@ test("M1 app server: perspective render endpoint and walkthrough nav grid", asyn
     const bits = Buffer.from(nav.occupancyBase64, "base64");
     assert.ok(bits.length >= Math.ceil((nav.dims[0] * nav.dims[1] * nav.dims[2]) / 8));
     assert.ok(bits.some((b: number) => b !== 0), "grid has occupied cells");
+    const local = await (await fetch(app.url + "/api/nav?center=2,2,2")).json();
+    assert.equal(local.local, true);
+    assert.deepEqual(local.dims, [160, 160, 240]);
+    assert.deepEqual(local.min, [-2, -2, -4]);
+    assert.equal(local.snapshotId, meta.sceneKey);
+    const activity = await (await fetch(app.url + "/api/activity")).json();
+    assert.deepEqual(activity, { activeRun: null });
     const badCell = await fetch(app.url + "/api/nav?cell=0.9");
     assert.equal(badCell.status, 400);
   } finally {
