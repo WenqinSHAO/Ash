@@ -393,9 +393,25 @@ HD-2D production:
 The first implementation ranks temporary candidates from the current request,
 semantic containment, repeated rows and shared motion. It records promotion
 evidence and isolated rejections. See the README for the two benchmarks.
-Open questions include irregular assemblies, following a moving host,
-distinguishing incidental coordinated movement and measuring future reuse
-on held-out projects.
+
+### Deferred pending a project-wide review
+
+The first candidate matched the exact target in 16 of 20 controlled cases.
+At the time of this review, only four apartment edits and no Saint-Louis
+edits qualified for historical replay. One of the four matched exactly.
+Moved placements are an imperfect proxy for a useful group. These results
+leave the effect on completed edits, user effort and model cost open.
+
+| Deferred work | Evidence worth collecting before expanding it |
+|---|---|
+| Compare complete edits with suggestions enabled and disabled | Replay the same requests from matched snapshots. Track correct results, unrelated changes, review rounds, time to acceptance, tool calls and tokens including setup. |
+| Infer adjacency, support, connectivity, irregular assemblies and regions attached to moving hosts | Find recurring edits where today's groups miss the target. Test individual relationships against those cases and on a different scene. |
+| Promote, split, merge and retire groups over time | Check whether people reuse accepted groups across later edits and how often they correct or remove them. Separate individual decisions from batch approval. |
+
+Revisit these alongside interaction, navigation, rendering and agent
+reliability. Trace representative tasks from the initial request through
+review and correction. Rank recurring problems by frequency, impact on
+the user, confidence in the evidence and effort to fix them.
 
 A user might ask for a room to feel brighter. During construction the agent
 may discover a window, shutter and curtain that need to move together. The
