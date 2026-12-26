@@ -99,6 +99,29 @@ can carry forward the previous request, photos and current revision marks.
   a clear floor after editing, Ash preserves the camera and switches to Fly.
   When the first proposal has no accepted floor, use Fly to inspect it.
 
+### Light and atmosphere
+
+- Click **☀ Light** above the viewport. **Daylight** starts with a clear
+  interior view. **Outdoors** adds distance haze for larger scenes. **Dusk**
+  lowers the sun and sky fill. Adjust direction and height to move the
+  shadows. **Unlit** shows the original colours. **Lit** recalls your setup.
+- For a lamp, select a bulb with **Part** on a placed model, then click
+  **Use …** in Light. In the apartment kitchen, try the pendant's
+  `pendant:bulb` part and lower Sky fill to about 53%. Toggle the lamp
+  without moving the camera. With **Cast shadows** enabled, the shade
+  blocks light above the bulb. A pin emits from one voxel. Selecting an
+  entire placement makes the whole model glow, so reserve that for small
+  fixtures. Only one lamp is active per view.
+- **Views → Save current view** remembers the lighting, lamp and edge
+  smoothing with the camera. These are display settings. They leave the
+  scene, agent images, picks and proposal Diff unchanged. Before and After
+  share a light setup. A missing or clipped source stops contributing.
+- **Smooth edges when still** adds samples after movement stops. It can
+  reveal thin details where a centre-ray pick still misses. **Sample entire
+  PNG at 2×** traces four rays per output pixel on export, keeping the
+  1024 × 768 frame. Both options cost extra render time. PNG metadata
+  records the active lighting and sampling settings.
+
 ### Walking and flying
 
 **Orbit** is the default for building, reviewing and inspecting. **Walk** and **Fly** explore the accepted scene and proposal previews. Pin a floor in Orbit to start there, or use **Reset position** to search near the centre. If the centre is empty, Walk looks for a nearby occupied footprint.
@@ -272,8 +295,8 @@ DSL_REFERENCE.md    the object-script reference written for an LLM
   horizontal, `y` rows run back → front; instances use integer origins and
   90° yaw steps; all voxel coords non-negative. An opaque layer pixel is a unit
   cube, so a stack renders as an orthographic voxel volume.
-- **Renderer** — one ray per output pixel, nearest opaque voxel, no lighting /
-  blending / AA, transparent background. Cameras: `front`, `back`, `left`,
+- **Renderer** — one centre ray per pixel by default, nearest opaque voxel,
+  transparent background. The studio offers optional lighting and extra samples. Cameras: `front`, `back`, `left`,
   `right`, `top`, `iso` (yaw 45°, elevation 35.264°) or explicit yaw/elevation;
   auto-fit picks an integer scale for crisp previews; `clip: [z0, z1)` hides
   layers outside a height range.

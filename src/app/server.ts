@@ -34,6 +34,7 @@ import { encodePng, withCameraMetadata } from "../core/png.ts";
 import { reviewGroups, reviewItems } from "../agent/review-items.ts";
 import { ViewportRenderer } from "./viewport.ts";
 import { groupSummaries } from "../core/groups.ts";
+import { validateLighting, type Lighting } from "../core/lighting.ts";
 import { WALK_PRESETS } from "../core/walk.ts";
 import { instanceBoundsMetres, probe } from "../core/spatial.ts";
 import { validateScene } from "../core/validation.ts";
@@ -126,6 +127,19 @@ function floatParam(url: URL, key: string): number | undefined {
   const n = Number(raw);
   if (!Number.isFinite(n)) throw new HttpError(400, `invalid ${key}`);
   return n;
+}
+
+function presentation(light: unknown, quality: unknown) {
+  const settings: { lighting?: Lighting; quality?: "edges" | "full" } = {};
+  if (light !== undefined) {
+    try { settings.lighting = validateLighting(light); }
+    catch (e) { throw new HttpError(400, String(e)); }
+  }
+  if (quality !== undefined) {
+    if (quality !== "edges" && quality !== "full") throw new HttpError(400, "Invalid sampling quality");
+    settings.quality = quality;
+  }
+  return settings;
 }
 
 function intParam(url: URL, key: string, fallback: number): number {
@@ -371,6 +385,12 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         !(url.searchParams.has("center") && url.searchParams.has("scale"))) {
       throw new HttpError(400, "No placed geometry yet — ask the agent to build and place something first.");
     }
+    let light: unknown;
+    if (url.searchParams.has("lighting")) {
+      try { light = JSON.parse(url.searchParams.get("lighting")!); }
+      catch { throw new HttpError(400, "Invalid lighting JSON"); }
+    }
+    const style = diff ? {} : presentation(light, url.searchParams.get("quality") ?? undefined);
     const mpu = world.metersPerUnit ?? 1;
     const key = sceneKey(proposalId, item);
     const object = objectId ? world.objects[objectId] : undefined;
@@ -399,12 +419,12 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         if (!world.instances.length && !(diff && accepted.instances.length)) {
           const cam = resolvePerspectiveCamera(perspective);
           return { png: encodePng({width:w, height:h, pixels:new Uint32Array(w*h)}),
-            meta:{ view, proposalId, sceneKey:key, projection:"perspective", eyeMetres:eyeM,
+            meta:{ ...style, view, proposalId, sceneKey:key, projection:"perspective", eyeMetres:eyeM,
               yaw:cam.yaw, pitch:cam.pitch, fov:cam.fov, nearMetres:nearM, farMetres:farM,
               width:w, height:h, opaquePixels:0, ms:0, diff } };
         }
         img = await viewportRenderer.render(renderKey, world, {
-          perspective, size: [w, h], ...(clip ? { clip } : {}),
+          ...style, perspective, size: [w, h], ...(clip ? { clip } : {}),
         }, diff ? accepted : undefined);
       } catch (e) {
         throw new HttpError(400, e instanceof Error ? e.message : String(e));
@@ -416,6 +436,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       return {
         png,
         meta: {
+          ...style, lampActive:img.meta.lampActive,
           view,
           proposalId,
           sceneKey: key,
@@ -451,19 +472,20 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
     const clip: [number, number] | undefined = clipM ? [clipM[0] / mpu, clipM[1] / mpu] : undefined;
     if (!world.instances.length && !(diff && accepted.instances.length) && center && scalePerM) {
       return { png: encodePng({width:w, height:h, pixels:new Uint32Array(w*h)}),
-        meta: { sceneKey:key, view, proposalId, width:w, height:h, yaw:yaw ?? 45,
+        meta: { ...style, sceneKey:key, view, proposalId, width:w, height:h, yaw:yaw ?? 45,
           elevation:elevation ?? 35, scale:scalePerM, center, opaquePixels:0, ms:0, clipMetres:clipM } };
     }
     const t0 = performance.now();
     let img;
     try {
-      img = await viewportRenderer.render(renderKey, world, { camera, size: [w, h], clip, exactFit: true }, diff ? accepted : undefined);
+      img = await viewportRenderer.render(renderKey, world, { ...style, camera, size: [w, h], clip, exactFit: true }, diff ? accepted : undefined);
     } catch (e) {
       throw new HttpError(400, e instanceof Error ? e.message : String(e));
     }
     const ms = performance.now() - t0;
     const png = img.png;
     const meta = {
+      ...style, lampActive:img.meta.lampActive,
       diff,
       sceneKey: key,
       ...(clipM ? { clipMetres: clipM } : {}),
@@ -956,7 +978,8 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
           "Content-Type": "image/png",
           "Content-Length": String(png.length),
           "Cache-Control": "no-store",
-          "X-Ash-Meta": JSON.stringify(meta),
+          // An instance ID in a lamp anchor may contain non-ASCII text.
+          "X-Ash-Meta": JSON.stringify(meta).replace(/[^\x20-\x7e]/g, c => "\\u"+c.charCodeAt(0).toString(16).padStart(4,"0")),
         });
         res.end(png);
         return;
@@ -1099,7 +1122,10 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
             typeof opacity !== "number" || !(opacity >= 0 && opacity <= 1))) {
           throw new HttpError(400, "Invalid reference overlay.");
         }
+        const {lighting,quality} = presentation(body.lighting,body.quality);
+        if (quality === "full") throw new HttpError(400, "Full sampling is for export only");
         views.push({ id:newId("view"), name, camera, mode,
+          lighting,quality,
           ...(mode !== "orbit" && preset ? {presetId:preset.id} : {}),
           ...(typeof referenceId === "string" && typeof opacity === "number" ? {referenceId,opacity} : {}),
           revision:store.info().currentRevision });

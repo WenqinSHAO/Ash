@@ -46,6 +46,8 @@ export interface SavedView {
   id: string;
   name: string;
   camera: SelectionCameraMetres;
+  lighting?: import("../core/lighting.ts").Lighting;
+  quality?: "edges";
   mode: "orbit" | "walk" | "fly";
   presetId?: string;
   referenceId?: string;

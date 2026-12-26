@@ -485,6 +485,19 @@
   #briefList strong { color:var(--accent); font:12px var(--mono); margin-right:auto; }
   #briefText { width:100%; margin:8px 0; resize:vertical; background:var(--bg); border:1px solid var(--line); padding:9px; }
   #briefError { color:var(--red); }
+  #lightTools { color:var(--muted); font-size:12px; padding:12px; }
+  #lightTools .hist-section { color:var(--accent); margin:0 0 9px; }
+  #lightTools section { border-top:1px solid var(--line); padding:12px 0; }
+  #lightTools .row { display:flex; gap:5px; align-items:center; flex-wrap:wrap; }
+  #lightTools .row button { flex:1; }
+  #lightTools input { accent-color:var(--accent); }
+  #lightTools label { display:block; margin-top:9px; }
+  #lightTools input[type=range] { width:100%; margin:5px 0 0; }
+  #lightTools output { float:right; color:var(--text); font:11px var(--mono); }
+  #lightTools p { line-height:1.45; margin:7px 0; }
+  #lampName,#useLamp { overflow-wrap:anywhere; width:100%; }
+  #lampName { font:11px var(--mono); margin:0 0 7px; color:var(--amber); }
+  #lightTools [hidden] { display:none; }
   #viewTools { color:var(--muted); font-size:12px; padding:12px; }
   #viewTools .hist-section { color:var(--accent); margin:4px 0 8px; }
   #viewTools input,#viewTools select { width:100%; min-width:0; accent-color:var(--accent); }
@@ -541,6 +554,32 @@
         <div id="groupList"></div>
       </details>
       <div class="tab-body" id="tabBody"></div>
+      <div class="tab-body" id="lightTools" hidden>
+        <div class="hist-section">Light &amp; atmosphere</div>
+        <div class="row"><button id="unlit">Unlit</button><button id="lit">Lit</button></div>
+        <p id="lightHelp">Save the look with a camera in Views. Diff always uses authored colours.</p>
+        <section>
+          <div class="row"><button id="daylight">Daylight</button><button id="outdoor">Outdoors</button><button id="dusk">Dusk</button></div>
+          <div id="lightSliders"></div>
+          <label><input id="shadows" type="checkbox" /> Cast shadows</label>
+        </section>
+        <section id="lampSection">
+          <div class="hist-section">Warm lamp</div>
+          <div id="lampControls" hidden>
+            <div id="lampName"></div>
+            <div class="row"><button id="lampSwitch"></button><button id="removeLamp">Remove</button></div>
+            <label>Power <output id="lampValue"></output><input type="range" min="0" max="3" step=".05" id="lampPower" /></label>
+          </div>
+          <p>Pick a bulb part, a pin or one small placement. The latest selection anchors one light.</p>
+          <button id="useLamp">Use selection</button>
+        </section>
+        <section>
+          <div class="hist-section">Detail</div>
+          <label><input id="smoothEdges" type="checkbox" /> Smooth edges when still</label>
+          <label><input id="smoothPng" type="checkbox" /> Sample entire PNG at 2×</label>
+          <p>Extra samples take longer. Moving views stay at native resolution.</p>
+        </section>
+      </div>
       <div class="tab-body" id="viewTools" hidden>
         <div id="viewObjectHint" hidden>Return to Scene to save or open views.</div>
         <form id="viewForm">
@@ -567,6 +606,7 @@
       </div>
       <div class="viewport-toolbar">
         <div class="seg" id="cameraModes"></div>
+        <button type="button" id="lightButton" aria-controls="lightTools" title="Lighting, atmosphere and edge smoothing">☀ Light</button>
         <button type="button" id="capturePng" title="Download the settled view · 1024 × 768 · no overlays">↓ PNG</button>
         <div class="seg" id="viewModes"></div>
         <div class="seg" id="presets"></div>
@@ -712,6 +752,9 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     out = out.replace(/(https?:\/\/[^\s<]+[^\s<.,;:)\]])/g, '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>');
     return out;
   }
+
+  const daylight = {sky:.78,sun:.52,azimuth:310,elevation:40,haze:0,shadows:true};
+  let light = {...daylight}, lit = false, smooth = false;
 
   const state = {
     data: null,
@@ -991,7 +1034,11 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   function applyState(data, advance) {
     const prev = state.data;
     state.data = data;
-    if (prev && prev.project.id !== data.project.id) $("briefDialog").close();
+    if (prev && prev.project.id !== data.project.id) {
+      $("briefDialog").close();
+      light = {...daylight};
+      lit = smooth = false;
+    }
     if (prev?.project.id === data.project.id && prev.brief.version !== data.brief.version &&
         data.brief.entries.some(e => e.source && !prev.brief.entries.some(old => old.id === e.id && old.source === e.source))) {
       toast("Ash saved a standing instruction. Open Brief to review or undo.");
@@ -2137,11 +2184,99 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     requestViewport(true);
     scheduleWalkSettle();
   };
+  // Lighting is a property of the view. Keep the last setup while comparing
+  // with Unlit and use the exact same setup on both sides of a proposal.
+  const lightFields = [
+    ["sky","Sky fill",0,1.5,.01],["sun","Sun strength",0,1.5,.01],
+    ["azimuth","Sun direction",0,360,1],["elevation","Sun height",5,90,1],
+    ["haze","Distance haze",0,1,.01],
+  ];
+  for (const [name,label,min,max,step] of lightFields) {
+    const row = document.createElement("label");
+    row.innerHTML = label+' <output id="'+name+'Value"></output><input id="'+name+'" type="range" min="'+min+'" max="'+max+'" step="'+step+'">';
+    $("lightSliders").append(row);
+    $(name).oninput = () => { light[name] = Number($(name).value); changeLight(true,true); };
+  }
+  function changeLight(enabled, preview=false) {
+    lit = enabled;
+    renderLight();
+    if (vp.mode === "proposal" && state.diff) return;
+    clearTimeout(vp.settleTimer);
+    requestViewport(preview);
+    if (preview) vp.settleTimer = setTimeout(() => requestViewport(false),180);
+  }
+  $("lightButton").onclick = () => {
+    state.tab = state.tab === "light" ? "instances" : "light";
+    renderSidebar();
+  };
+  $("unlit").onclick = () => changeLight(false);
+  $("lit").onclick = () => changeLight(true);
+  for (const [id,values] of Object.entries({
+    daylight, outdoor:{...daylight,haze:.24},
+    dusk:{...daylight,sky:.5,sun:.65,azimuth:255,elevation:14,haze:.15},
+  })) {
+    $(id).onclick = () => { Object.assign(light,values); changeLight(true); };
+  }
+  $("shadows").onchange = e => { light.shadows = e.target.checked; changeLight(true); };
+  $("smoothEdges").onchange = e => { smooth = e.target.checked; changeLight(lit); };
+
+  function lampAnchor() {
+    const g = state.selections.at(-1);
+    if (g?.pin) return {instanceId:g.pin.instanceId, voxel:g.pin.localVoxel};
+    const raw = g?.raw;
+    if (raw?.kind === "part" && raw.instanceId) return {instanceId:raw.instanceId,partId:raw.partId};
+    if (raw?.kind === "instances" && raw.instanceIds.length === 1) return {instanceId:raw.instanceIds[0]};
+  }
+  function lampLabel(lamp) {
+    return lamp.instanceId + (lamp.partId ? " / "+lamp.partId : lamp.voxel ? " ["+lamp.voxel.join(", ")+"]" : "");
+  }
+  $("useLamp").onclick = () => {
+    const anchor = lampAnchor();
+    if (!anchor) return;
+    light.lamp = {...anchor,on:true,power:light.lamp?.power ?? 1.6};
+    changeLight(true);
+  };
+  $("lampSwitch").onclick = () => { light.lamp.on = !light.lamp.on; changeLight(true); };
+  $("removeLamp").onclick = () => { delete light.lamp; changeLight(lit); };
+  $("lampPower").oninput = e => { light.lamp.power = Number(e.target.value); changeLight(true,true); };
+  function renderLight() {
+    const open = state.tab === "light";
+    const diff = vp.mode === "proposal" && state.diff;
+    $("lightTools").hidden = !open;
+    $("lightButton").setAttribute("aria-expanded",String(open));
+    $("lightButton").classList.toggle("active",lit && !diff);
+    if (!open) return;
+    $("lightHelp").textContent = diff ? "Diff stays unlit. Switch to Before or After to see these settings."
+      : "Save the look with a camera in Views. Diff always uses authored colours.";
+    $("unlit").classList.toggle("active",!lit);
+    $("lit").classList.toggle("active",lit);
+    for (const [name,,,,step] of lightFields) {
+      $(name).value = light[name];
+      $(name+"Value").textContent = step === 1 ? light[name]+"°" : Math.round(light[name]*100)+"%";
+    }
+    $("shadows").checked = light.shadows;
+    $("smoothEdges").checked = smooth;
+    $("lampSection").hidden = vp.mode === "object";
+    const target = lampAnchor();
+    $("useLamp").disabled = !target;
+    $("useLamp").textContent = target ? "Use "+lampLabel(target) : "Select a light source";
+    const lamp = light.lamp;
+    $("lampControls").hidden = !lamp;
+    if (lamp) {
+      $("lampName").textContent = lampLabel(lamp);
+      $("lampPower").value = lamp.power;
+      $("lampValue").textContent = lamp.power.toFixed(2);
+      $("lampSwitch").textContent = lamp.on ? "Turn off" : "Turn on";
+      $("lampSwitch").classList.toggle("active",lamp.on);
+    }
+  }
+
   function renderViews() {
     const d = state.data;
     const scene = vp.mode !== "object";
     $("viewTools").hidden = state.tab !== "views";
-    $("tabBody").hidden = state.tab === "views";
+    renderLight();
+    $("tabBody").hidden = state.tab === "views" || state.tab === "light";
     $("viewForm").hidden = !scene;
     $("viewObjectHint").hidden = scene;
     $("viewFovRow").hidden = state.cameraMode !== "walk";
@@ -2168,7 +2303,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       open.disabled = !scene;
       open.textContent = v.name;
       const sub = document.createElement("small");
-      sub.textContent = [v.mode, v.camera.fov ? v.camera.fov+"°" : null, v.referenceId, "rev "+v.revision].filter(Boolean).join(" · ");
+      sub.textContent = [v.mode, v.camera.fov ? v.camera.fov+"°" : null, v.referenceId, v.lighting && "lit", "rev "+v.revision].filter(Boolean).join(" · ");
       open.append(sub);
       open.onclick = () => restoreView(v);
       const remove = document.createElement("button");
@@ -2217,6 +2352,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     if (!camera || vp.mode === "object") return;
     const mode = state.cameraMode === "orbit" ? "orbit" : state.walkCollide ? "walk" : "fly";
     void changeView({action:"save", name:$("viewName").value.trim(), mode, camera,
+      lighting:lit ? light : undefined, quality:smooth ? "edges" : undefined,
       presetId:state.walkPresetId, ...(pairedRef ? {referenceId:pairedRef, opacity:Number($("viewOpacity").value)/100} : {})});
   };
 
@@ -2226,6 +2362,9 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     state.walkKeys.clear();
     state.walkLooking = null;
     vp.meta = null;
+    lit = !!v.lighting;
+    light = structuredClone(v.lighting ?? daylight);
+    smooth = !!v.quality;
     pairedRef = v.referenceId || "";
     $("viewOpacity").value = Math.round((v.opacity ?? 0.45)*100);
     if (v.mode === "orbit") {
@@ -2257,6 +2396,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       q.set("scale",String(c.scalePxPerM * 1024/c.width));
       q.set("center",c.centerMetres.join(","));
     }
+    if ($("smoothPng").checked && !vp.meta.diff) q.set("quality","full");
     q.set("capture","1");
     q.set("sceneKey",vp.meta.sceneKey);
     const { project, revision } = state.data;
@@ -2649,6 +2789,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   }
 
   function renderViewModeButtons() {
+    renderLight();
     void refreshGroups();
     const container = $("viewModes");
     container.innerHTML = "";
@@ -2750,6 +2891,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     const rec = vp.mode === "object" && vp.objectId ? state.data?.objectEdits?.[vp.objectId] : null;
     return [
       state.cameraMode, state.viewEpoch,
+      vp.mode === "proposal" && state.diff ? "" : JSON.stringify([lit ? light : null,smooth]),
       vp.mode,
       vp.mode === "proposal" ? vp.proposalId || "" : "",
       vp.mode === "proposal" && state.diff ? "diff" : "",
@@ -2769,6 +2911,10 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
           : FULL;
     const q = new URLSearchParams();
     q.set("view", vp.mode);
+    if (!(vp.mode === "proposal" && state.diff)) {
+      if (lit) q.set("lighting",JSON.stringify(vp.mode === "object" ? {...light,lamp:undefined} : light));
+      if (smooth && !fast) q.set("quality","edges");
+    }
     if (vp.mode === "proposal" && vp.proposalId) {
       q.set("proposalId", vp.proposalId);
       if (state.reviewId) q.set("reviewId", state.reviewId);
@@ -2877,6 +3023,13 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
           vp.nav.scale = meta.scale * (FULL.w / meta.width);
         }
         updateViewportStats(meta);
+        if (meta.lighting) {
+          $("vpStats").textContent += meta.lampActive ? " · lit + lamp" : " · lit";
+          if (meta.lighting.lamp?.on && meta.lighting.lamp.power > 0 && !meta.lampActive && vp.mode !== "object") {
+            $("vpStats").textContent += " · lamp missing or clipped";
+          }
+        }
+        if (meta.quality) $("vpStats").textContent += " · smooth";
       }
       drawOverlay();
     } catch (err) {

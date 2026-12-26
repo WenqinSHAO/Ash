@@ -5,7 +5,7 @@ Revisit after each round of real scene editing. Compare apartment interiors, Sai
 ## Agreed sequence · Review from where you stand
 
 1. **Camera and spatial review** (`feature/camera-spatial-review`) covers Walk/Fly review, saved viewpoints, manual reference alignment and PNG capture.
-2. **Light and atmosphere** covers optional shading, sky and sun, local lighting, distance and motion quality experiments.
+2. **Light and atmosphere** (`feature/light-atmosphere`) covers optional shading, sky and sun, local lighting, distance and motion quality experiments.
 3. **Navigation and cinematography** covers a floor map, relocation, turntables and camera paths.
 
 Keep subsequent experiments evidence-driven. Revisit this order after each branch.
@@ -49,6 +49,52 @@ These are local timings. Repeat with the same pose before and after lighting exp
 - Next test one warm point light with distance falloff alongside daylight. **Emission** makes a bulb look bright. A **point light** lights its surroundings. Start with one emitter attached to a lamp part and a per-placement on/off flag. Avoid making every glowing voxel a light. Compare light leakage through a wall with and without an occlusion check. See [Godot's light types](https://docs.godotengine.org/en/4.5/tutorials/3d/lights_and_shadows.html).
 - Distinguish authored blockiness, jagged edges in a still and flicker in motion (**temporal aliasing**). At 70° vertical field of view, a front-facing 2.5 cm cell at 3 m spans about 0.89 pixels at 150 px height and 2.14 at 360 px. Detail can vanish while moving. Compare a fixed slow pan with a higher moving resolution and with selective extra samples on depth or normal edges. Try supersampling offline. Compare thin-feature retention, flicker, frame time and memory before adding [temporal filtering](https://docs.godotengine.org/en/latest/tutorials/3d/3d_antialiasing.html). Motion blur is a separate artistic effect.
 - Use the kitchen, a distant street, and a single prop with thin legs. Save paired frames and a short identical camera path. Judge shape, intended colour, groundedness, depth and stability separately. Ensure fixed settings reproduce the same pixels. Keep overlays and change masks independent of styling. Review lighting-only changes in a separate lit comparison with a locked exposure.
+
+#### Branch 2 findings · `feature/light-atmosphere`
+
+Unlit remains the default. **Light** changes the current view and saves with its camera. Use Lit / Unlit or the lamp switch for a fixed-camera comparison. Before and After share the settings, with no automatic exposure. Diff and agent renders always use authored colours. There is no scene lighting revision or per-voxel material schema.
+
+- In apartment revision 56 the existing `pendant:bulb` part on `kitchen-pendant-black#1` made a useful source. Without visibility rays, the lamp illuminated upper cabinets through its own opaque shade. With them, the light reached the counter and table below. The wall, cutaway and roof fixtures isolate occlusion from other changes. Sky fill is an artistic ambient term and still reaches a closed room.
+- In Saint-Louis revision 10, cast tree shadows separated the canopies from the plaza. On the high flyover, 48% haze washed out the distant blocks. The Outdoors preset uses 24%. The background remains transparent. Voxel faces have hard shadow edges.
+- Each worker reuses up to 150,000 shaded faces on the current snapshot. Changing the clip or light setup clears them. Haze stays per ray. No geometry buffers cross the worker boundary. Warm-cache tests compare with independent renders across projection, cut, quality and lamp changes.
+
+**Pan timings** in ms, median / p95. Each pass uses the Branch 1 camera benchmark protocol with 20 measured frames after warm-up, one sample per pixel, PNG encoding and the eye probe. Each row pair uses the same path. The lamp case uses 53% fill and power 1.6. Day uses the Outdoors preset. These are local worker timings, with cold setup, browser transport and input latency outside the measurement.
+
+| Scene | Look | Moving 200 × 150 | Settled 480 × 360 |
+|---|---|---:|---:|
+| Apartment | Unlit | 54 / 66 | 248 / 260 |
+| Apartment | Day | 61 / 75 | 299 / 318 |
+| Saint-Louis | Unlit | 34 / 51 | 154 / 189 |
+| Saint-Louis | Day | 55 / 77 | 273 / 317 |
+| Kitchen | Unlit | 57 / 65 | 311 / 342 |
+| Kitchen | Sun and lamp | 72 / 80 | 383 / 407 |
+
+An earlier run with a frame-local cache measured 49 ms unlit and 96 ms with the lamp during movement. Reuse across frames reduced that gap from 47 to 15 ms in these runs. Machine load varied. The city still has a substantial lighting cost, especially at rest.
+
+**Thin prop experiment** · 41 steps over 6 cm, 70° field of view, 25 mm legs at 3 m. At each step, sum alpha across each half of a row through both legs. Report standard deviation of apparent leg width normalized to 150 px height as a proxy for flicker. A missed frame loses at least one leg. Timing here measures only the small synthetic scene. Memory counts allocated image and sampling arrays per frame and excludes scene, bins, cache and encoder.
+
+| Sampling | Missed frames | Width SD (px) | Median ms | Image and sampling arrays (kB) |
+|---|---:|---:|---:|---:|
+| Native 200 × 150 | 3 | 0.239 | 2.68 | 120 |
+| Native 320 × 240 | 0 | 0.312 | 6.11 | 307 |
+| Selective 200 × 150 | 0 | 0.148 | 6.52 | 780 |
+| Full 2 × 2 at 200 × 150 | 0 | 0.148 | 9.75 | 480 |
+
+Refining only edges detected by a centre ray missed the same three frames as native sampling. Starting with two diagonal samples caught the legs on this path. Differences in colour or geometry trigger the other two rays. This cannot guarantee retention of every subpixel feature. The extra cost keeps smoothing opt-in at rest and full sampling an export option. Revisit movement quality with real editing paths before enabling more work during navigation.
+
+**Reproduce** from the repo root. Snapshot comparisons need those local revisions. The thin fixture runs independently. Outputs stay out of project history. The four tiles show Unlit, Daylight, then either a lamp or outdoor haze with shadows disabled and enabled.
+
+```sh
+node tests/light-bench.mjs /tmp/ash-frames
+node tests/thin-bench.mjs /tmp/ash-frames
+for mode in raw day; do
+  node tests/camera-bench.mjs projects/appartment 56 7.234,2.1923,1.2,72.43,-4.56 "$mode"
+  node tests/camera-bench.mjs projects/saint-louis 10 "" "$mode"
+done
+for mode in raw lamp; do
+  node tests/camera-bench.mjs projects/appartment 56 1.23,3.98,1.58,13,-10 "$mode"
+done
+```
 
 ### 3 · Navigation and physical behaviour
 

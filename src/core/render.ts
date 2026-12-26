@@ -1,8 +1,9 @@
 // Voxel raycast renderer (orthographic + perspective). Pure and deterministic.
 //
 // Each opaque pixel of layer z is the unit cube [x,x+1] × [y,y+1] × [z,z+1].
-// One ray per output pixel; the nearest opaque voxel wins. No lighting,
-// shading, blending or anti-aliasing.
+// The default is one unlit ray per pixel. Presentation passes are opt-in.
+import { LAMP_RADIUS_M, makeShader, resolveLamp, type Lighting, type RenderItem, type Emitter, type Blocked } from "./lighting.ts";
+import { multisample, type Sample } from "./sampling.ts";
 
 import {
   cameraBasis,
@@ -52,6 +53,8 @@ export interface RenderOptions {
    * resolution, so it requests exactFit.
    */
   exactFit?: boolean;
+  lighting?: Lighting;
+  quality?: "edges" | "full";
 }
 
 export interface RenderMeta {
@@ -63,6 +66,7 @@ export interface RenderMeta {
   bounds: AABB;
   size: [number, number];
   opaquePixels: number;
+  lampActive?: boolean;
   perspective?: {
     eye: Vec3;
     yaw: number;
@@ -75,17 +79,6 @@ export interface RenderMeta {
 
 export interface RenderResult extends Image {
   meta: RenderMeta;
-}
-
-interface RenderItem {
-  object: ObjectVersion;
-  origin: [number, number, number];
-  yaw: Yaw;
-  /** World coordinate units per local voxel (1 in unitless worlds). */
-  scale: number;
-  aabb: AABB;
-  /** Order in the instance list, for deterministic tie-breaking. */
-  order: number;
 }
 
 const MAX_RENDER_SIDE = 1024;
@@ -193,6 +186,7 @@ function firstOpaque(
   zScale: number,
   clip: [number, number] | undefined,
   limitT: number,
+  emits?: Emitter,
 ): VoxelHit | null {
   const w = obj.w;
   const d = obj.d;
@@ -241,7 +235,7 @@ function firstOpaque(
     const wz = zOrigin + zScale * cz;
     if (clip === undefined || (wz >= clip[0] && wz < clip[1])) {
       const c = voxels[cx + w * (cy + d * cz)];
-      if (c !== 0) return { color: c, t, cx, cy, cz };
+      if (c !== 0 && !emits?.(cx,cy,cz)) return { color: c, t, cx, cy, cz };
     }
     if (tMaxX <= tMaxY && tMaxX <= tMaxZ) {
       if (stepX === 0) return null;
@@ -323,7 +317,38 @@ function perspectiveBox(a: AABB, eye: Vec3, basis: ReturnType<typeof perspective
   return { x0, x1, y0, y1 };
 }
 
-function renderPerspectiveItems(items: RenderItem[], bounds: AABB, options: RenderOptions): RenderResult {
+// The light sees a different set of blockers than the eye. Bin the whole
+// scene on a plane perpendicular to the sun, including off-screen roofs.
+function shadowTest(items: RenderItem[], bounds: AABB, options: RenderOptions,
+    metres: number, lamp?: Vec3): Blocked {
+  const {right:r,up:u} = cameraBasis(options.lighting!.azimuth,options.lighting!.elevation);
+  const center = bounds.min.map((v,i) => (v+bounds.max[i])/2) as Vec3;
+  const scale = 1020 / Math.hypot(...bounds.max.map((v,i) => v-bounds.min[i]));
+  const bins = orthoTiles(items,1024,1024,center,scale,r,u);
+  const nearby: number[] = [];
+  if (lamp) items.forEach(({aabb},i) => {
+    if (lamp.every((v,k) => v>=aabb.min[k]-LAMP_RADIUS_M/metres && v<=aabb.max[k]+LAMP_RADIUS_M/metres)) nearby.push(i);
+  });
+  return ([x,y,z],[dx,dy,dz],limit,source,emits) => {
+    const a = x-center[0], b = y-center[1], c = z-center[2];
+    const candidates = source ? nearby : bins(512+scale*(a*r[0]+b*r[1]+c*r[2]),512-scale*(a*u[0]+b*u[1]+c*u[2]));
+    for (const i of candidates) {
+      const item = items[i];
+      const {object,origin,yaw,scale:s,aabb} = item;
+      const t = intersectAABB(x,y,z,dx,dy,dz,aabb.min,aabb.max);
+      if (!t || t[0]>=limit) continue;
+      const [lx,ly] = worldToLocalPoint((x-origin[0])/s,(y-origin[1])/s,object.w,object.d,yaw);
+      const [vx,vy] = worldToLocalVector(dx,dy,yaw);
+      if (firstOpaque(object,lx,ly,(z-origin[2])/s,vx/s,vy/s,dz/s,t[0],t[1],origin[2],s,
+          options.clip,limit,item === source ? emits : undefined)) return true;
+    }
+    return false;
+  };
+}
+
+type Shader = ReturnType<typeof makeShader>;
+
+function renderPerspectiveItems(items: RenderItem[], bounds: AABB, options: RenderOptions, sample: Sample, shader?: Shader): RenderResult {
   const [W, H] = validateSize(options.size);
   const clip = validateClip(options.clip);
   const cam = resolvePerspectiveCamera(options.perspective!);
@@ -370,9 +395,10 @@ function renderPerspectiveItems(items: RenderItem[], bounds: AABB, options: Rend
 
   const candidates = screenTiles(visible, W, H);
   for (let py = 0; py < H; py++) {
-    const ndcY = 1 - (2 * (py + 0.5)) / H;
+    const ndcY = 1 - (2 * (py + sample.y)) / H;
     for (let px = 0; px < W; px++) {
-      const ndcX = (2 * (px + 0.5)) / W - 1;
+      if (sample.mask && !sample.mask[py * W + px]) continue;
+      const ndcX = (2 * (px + sample.x)) / W - 1;
       const dir = perspectiveRayDirection(basis, cam.fov, aspect, ndcX, ndcY);
       const ddx = dir[0], ddy = dir[1], ddz = dir[2];
       const invX = ddx !== 0 ? 1 / ddx : 0;
@@ -449,7 +475,8 @@ function renderPerspectiveItems(items: RenderItem[], bounds: AABB, options: Rend
       }
       if (count === 0) continue;
 
-      let color = 0;
+      let winner: RenderItem | undefined;
+      let hit: VoxelHit | undefined;
       let bestT = far;
       for (let k = 0; k < count; k++) {
         const te = hitEnter[k];
@@ -479,11 +506,13 @@ function renderPerspectiveItems(items: RenderItem[], bounds: AABB, options: Rend
         );
         if (found !== null && found.t < bestT) {
           bestT = found.t;
-          color = found.color;
+          winner = item;
+          hit = found;
         }
       }
-      if (color !== 0) {
-        pixels[py * W + px] = color;
+      if (hit && winner) {
+        const index = py * W + px;
+        pixels[index] = shader ? shader(index,winner,hit,ex,ey,ez,ddx,ddy,ddz,0,sample.geometry) : hit.color;
         opaquePixels++;
       }
     }
@@ -507,13 +536,37 @@ function renderPerspectiveItems(items: RenderItem[], bounds: AABB, options: Rend
   };
 }
 
-function renderItems(items: RenderItem[], options: RenderOptions): RenderResult {
-  if (items.length === 0) throw new Error("nothing to render");
-  const bounds = unionAABB(items.map((it) => it.aabb));
+// A worker owns an immutable snapshot. Hold only its most recent lighting
+// setup. Camera, resolution and sampling changes can reuse the same faces.
+function rendererForItems(items: RenderItem[], metres: number) {
+  const bounds = unionAABB(items.map(it => it.aabb));
   if (!bounds) throw new Error("nothing to render");
-  if (options.perspective !== undefined) {
-    return renderPerspectiveItems(items, bounds, options);
-  }
+  let previous: string | undefined;
+  let shade: Shader | undefined;
+  let lampActive = false;
+  return (options: RenderOptions): RenderResult => {
+    const [w,h] = validateSize(options.size);
+    const key = options.lighting ? JSON.stringify([options.lighting,options.clip]) :
+      options.quality === "edges" ? "geometry" : undefined;
+    if (key !== previous) {
+      const lamp = resolveLamp(items,options.lighting?.lamp,options.clip);
+      const blocked = options.lighting?.shadows ? shadowTest(items,bounds,options,metres,lamp?.center) : undefined;
+      shade = key ? makeShader(items,metres,options.lighting,lamp,blocked) : undefined;
+      lampActive = !!lamp;
+      previous = key;
+    }
+    const render = (sample: Sample) => {
+      const shader = options.lighting || sample.geometry ? shade : undefined;
+      return options.perspective ? renderPerspectiveItems(items,bounds,options,sample,shader)
+        : renderOrthoItems(items,bounds,options,sample,shader);
+    };
+    const result = options.quality ? multisample(w,h,options.quality,render) : render({x:.5,y:.5});
+    if (options.lighting?.lamp) result.meta.lampActive = lampActive;
+    return result;
+  };
+}
+
+function renderOrthoItems(items: RenderItem[], bounds: AABB, options: RenderOptions, sample: Sample, shader?: Shader): RenderResult {
   const [W, H] = validateSize(options.size);
   const clip = validateClip(options.clip);
   const cam = resolveCamera(options.camera);
@@ -557,12 +610,13 @@ function renderItems(items: RenderItem[], options: RenderOptions): RenderResult 
   }
 
   // Distance to place ray origins behind all geometry.
-  let backDist = 8;
+  let backDist = 8, frontDist = -Infinity;
   for (const c of corners) {
     const px = c[0] - target[0];
     const py = c[1] - target[1];
     const pz = c[2] - target[2];
     const along = -(px * f[0] + py * f[1] + pz * f[2]);
+    frontDist = Math.max(frontDist,along);
     if (along + 4 > backDist) backDist = along + 4;
   }
 
@@ -578,9 +632,10 @@ function renderItems(items: RenderItem[], options: RenderOptions): RenderResult 
   const halfH = H / 2;
   const candidates = orthoTiles(items, W, H, target, scale, r, u);
   for (let py = 0; py < H; py++) {
-    const v = (halfH - (py + 0.5)) / scale;
+    const v = (halfH - (py + sample.y)) / scale;
     for (let px = 0; px < W; px++) {
-      const uu = ((px + 0.5) - halfW) / scale;
+      if (sample.mask && !sample.mask[py * W + px]) continue;
+      const uu = ((px + sample.x) - halfW) / scale;
       // Point on the focal plane through target, then step back along -forward.
       const ox = target[0] + r[0] * uu + u[0] * v - f[0] * backDist;
       const oy = target[1] + r[1] * uu + u[1] * v - f[1] * backDist;
@@ -607,7 +662,8 @@ function renderItems(items: RenderItem[], options: RenderOptions): RenderResult 
       }
       if (count === 0) continue;
 
-      let color = 0;
+      let winner: RenderItem | undefined;
+      let hit: VoxelHit | undefined;
       let bestT = Infinity;
       for (let k = 0; k < count; k++) {
         const te = hitEnter[k];
@@ -637,11 +693,13 @@ function renderItems(items: RenderItem[], options: RenderOptions): RenderResult 
         );
         if (found !== null && found.t < bestT) {
           bestT = found.t;
-          color = found.color;
+          winner = item;
+          hit = found;
         }
       }
-      if (color !== 0) {
-        pixels[py * W + px] = color;
+      if (hit && winner) {
+        const index = py * W + px;
+        pixels[index] = shader ? shader(index,winner,hit,ox,oy,oz,f[0],f[1],f[2],backDist-frontDist,sample.geometry) : hit.color;
         opaquePixels++;
       }
     }
@@ -665,13 +723,18 @@ function renderItems(items: RenderItem[], options: RenderOptions): RenderResult 
 
 export function renderObject(object: ObjectVersion, options: RenderOptions = {}): RenderResult {
   const aabb: AABB = { min: [0, 0, 0], max: [object.w, object.d, object.h] };
-  return renderItems(
+  return rendererForItems(
     [{ object, origin: [0, 0, 0], yaw: 0, scale: 1, aabb, order: 0 }],
-    options,
-  );
+    1/object.density,
+  )(options);
 }
 
 export function renderWorld(world: World, options: RenderOptions = {}): RenderResult {
+  return rendererForSnapshot(world)(options);
+}
+
+/** For repeated views of one immutable scene. Discard on any world edit. */
+export function rendererForSnapshot(world: World) {
   if (world.instances.length === 0) throw new Error("world has no placed instances");
   const items: RenderItem[] = world.instances.map((inst: Instance, i: number) => {
     const object = world.objects[inst.objectId];
@@ -679,6 +742,7 @@ export function renderWorld(world: World, options: RenderOptions = {}): RenderRe
     const scale = instanceScale(object, world);
     return {
       object,
+      id: inst.id,
       origin: inst.origin,
       yaw: inst.yaw,
       scale,
@@ -686,7 +750,7 @@ export function renderWorld(world: World, options: RenderOptions = {}): RenderRe
       order: i,
     };
   });
-  return renderItems(items, options);
+  return rendererForItems(items, world.metersPerUnit ?? 1);
 }
 
 // --- picking -----------------------------------------------------------------

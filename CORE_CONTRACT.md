@@ -60,13 +60,26 @@ backs the viewport, library thumbnails, proposal previews and agent renders; an
 accelerated viewport path is acceptable only if it is pixel-identical on
 fixture scenes.
 
-- Orthographic and perspective projection use one ray per output pixel. The
+- Orthographic and perspective projection use one ray per output pixel by default. The
   nearest opaque voxel wins. Rendering and picking bin projected instance
   bounds into screen tiles in scene order to preserve tie breaking. Tiles
   grow when needed to limit index memory. The app uses a persistent worker
   for interactive rendering and PNG encoding. Camera changes reuse its snapshot.
-- No lighting, shading, blending or anti-aliasing. The authored colour is the
-  output pixel. Background is transparent unless a backdrop is requested.
+- Default output preserves authored colour, with a transparent background
+  unless a backdrop is requested. Picks always use pixel centres. Agent
+  renders, thumbnails and visible-pixel Diff use the unlit, single-ray path.
+- Optional `lighting` belongs to a saved view. Sky fill, banded directional
+  sun and one warm point light use axis-aligned world face normals. Sun
+  angles follow the orbit camera convention. Shadow rays respect the same
+  clip as the eye. A lamp follows an instance ID and optionally a part ID
+  or a local voxel. Only the emitter itself is exempt from its own shadow
+  rays. Light and haze use metres in metric worlds. Orbit haze starts at
+  the front of the projected scene bounds. Perspective uses eye distance.
+- Optional `quality` uses subpixel rays. `edges` refines a diagonal pair
+  where colours disagree or depth, face or instance changes. `full` uses
+  a 2 × 2 grid everywhere. Fractional output alpha represents sample
+  coverage only. Voxel opacity stays binary. The legacy `opaquePixels`
+  count includes pixels with any coverage. Sampling never changes framing.
 - Instances may have different scales (mixed-density scenes, §7). The ray is
   transformed per instance into its local voxel grid; hit distances, occlusion
   and clipping are in world space. `camera.scale` is output pixels per world

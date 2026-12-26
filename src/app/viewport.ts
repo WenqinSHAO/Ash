@@ -4,7 +4,7 @@ import { parentPort, Worker, workerData } from "node:worker_threads";
 import type { World } from "../core/model.ts";
 import { rgba, red, green, blue } from "../core/color.ts";
 import { encodePng } from "../core/png.ts";
-import { renderWorld, type RenderMeta, type RenderOptions } from "../core/render.ts";
+import { rendererForSnapshot, renderWorld, type RenderMeta, type RenderOptions } from "../core/render.ts";
 
 interface Job {
   id: number;
@@ -22,6 +22,8 @@ interface Frame {
 // Compare visible pixels at exactly the same camera and clip. An occlusion
 // change is a changed pixel, not proof that the underlying voxel was deleted.
 export function renderComparison(after: World, before: World, options: RenderOptions) {
+  // A shadow or a fractional coverage sample must never create a change.
+  options = { ...options, lighting:undefined, quality:undefined };
   const image = renderWorld(after.instances.length ? after : before, options);
   const { target, scale, yaw, elevation } = image.meta;
   // Perspective already has an explicit eye and lens. Only auto-fitted
@@ -50,13 +52,15 @@ export function renderComparison(after: World, before: World, options: RenderOpt
 
 const port = parentPort;
 if (port && workerData?.ashViewport) {
-  let scene: World | undefined;
-  let base: World | undefined;
+  let render: ReturnType<typeof rendererForSnapshot> | undefined;
   port.on("message", ({ id, world, options, before }: Job) => {
     try {
-      if (world) { scene = world; base = before; }
-      if (!scene) throw new Error("Missing viewport snapshot");
-      const image = base ? renderComparison(scene, base, options) : renderWorld(scene, options);
+      if (world) {
+        render = undefined;
+        render = before ? opts => renderComparison(world,before,opts) : rendererForSnapshot(world);
+      }
+      if (!render) throw new Error("Missing viewport snapshot");
+      const image = render(options);
       const { width, height, meta } = image;
       port.postMessage({ id, frame: { width, height, meta, png: encodePng(image) } });
     } catch (e) {

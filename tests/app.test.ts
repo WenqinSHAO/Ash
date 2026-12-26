@@ -179,7 +179,19 @@ test("M1 app server: upload a layout plot, run the mock agent, review, accept, r
     assert.equal(pm.sceneKey,scoped.sceneKey);
     assert.deepEqual(pm.eyeMetres,[2.1,1.1,2.1]);
     assert.ok(pm.opaquePixels > 100);
-    assert.notDeepEqual(await afterBed.arrayBuffer(),await diffBed.arrayBuffer());
+    const rawDiff = await diffBed.arrayBuffer();
+    assert.notDeepEqual(await afterBed.arrayBuffer(),rawDiff);
+    const lighting = {sky:.7,sun:.6,azimuth:0,elevation:35,haze:.2,shadows:true,
+      lamp:{instanceId:"灯",on:true,power:1}};
+    const style = "&"+new URLSearchParams({lighting:JSON.stringify(lighting),quality:"edges"});
+    const litBed = await fetch(app.url+view+style);
+    const styled = JSON.parse(litBed.headers.get("x-ash-meta")!);
+    assert.deepEqual(styled.lighting,lighting);
+    assert.equal(styled.lampActive,false);
+    assert.equal(styled.quality,"edges");
+    assert.deepEqual(await (await fetch(app.url+view+style+"&diff=1")).arrayBuffer(),rawDiff);
+    assert.equal((await fetch(app.url+view+"&lighting=bad")).status,400);
+    assert.equal((await fetch(app.url+view+"&quality=bad")).status,400);
     const pick = await post("/api/pick",{...scope,sceneKey:pm.sceneKey,camera:pm,pixel:[80,60]});
     assert.equal((await pick.json()).hit.instanceId,"bed");
     const shot = await fetch(app.url + view + "&capture=1&sceneKey=" + encodeURIComponent(pm.sceneKey));
@@ -1385,7 +1397,7 @@ test("project viewpoints persist separately from scene history and reject invali
       body:JSON.stringify({action:"save",name:"Doorway",camera,mode:"walk",presetId:"adult",
         projectId:start.project.id,snapshotId:start.revision.snapshotId,...extra}),
     });
-    for (const extra of [{mode:"orbit"},{name:"  "},{presetId:"bad"},{referenceId:"fake",opacity:1},
+    for (const extra of [{lighting:{sky:4}},{quality:"full"},{mode:"orbit"},{name:"  "},{presetId:"bad"},{referenceId:"fake",opacity:1},
       {camera:{...camera,pitch:100}},{camera:{...camera,width:500}}]) {
       assert.equal((await save(extra)).status,400);
     }

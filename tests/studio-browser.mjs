@@ -147,9 +147,33 @@ try {
   await click('[data-tab="views"]');
   await run("viewRef.selectedIndex=1; viewRef.dispatchEvent(new Event('change')); viewFov.value=61; viewFov.dispatchEvent(new Event('input'))");
   await until("vpCanvas.width===480 && performance.getEntriesByType('resource').some(e=>e.name.includes('fov=61') && e.name.includes('w=480')) && !viewPhoto.hidden && viewPhoto.naturalWidth");
+  await click("#lightButton");
+  await click("#daylight");
+  await until("vpStats.innerText.endsWith(' · lit')");
+  // Pick at the centre of the lamp from the aligned perspective camera.
+  const point = await run("(() => {const r=vpCanvas.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()");
+  for (const type of ["mousePressed","mouseReleased"]) {
+    await send("Input.dispatchMouseEvent",{type,...point,button:"left",clickCount:1});
+  }
+  await until("composerChips.querySelector('.sel') && /red|blue/.test(composerChips.querySelector('.sel').innerText)");
+  await click("#useLamp");
+  await until("vpStats.innerText.includes('lit + lamp')");
+  await click("#lampSwitch");
+  await until("vpStats.innerText.endsWith(' · lit')");
+  await click("#lampSwitch");
+  await click("#smoothEdges");
+  await until("vpStats.innerText.endsWith('lit + lamp · smooth')");
+  if (process.env.ASH_VIEW_TEST_SHOTS) {
+    const shot = await send("Page.captureScreenshot",{format:"png"});
+    fs.writeFileSync(path.join(process.env.ASH_VIEW_TEST_SHOTS,"light.png"),Buffer.from(shot.data,"base64"));
+  }
+  await click('[data-tab="views"]');
   await run("viewName.value='Lamp corner';saveView.click()");
   await until("savedViews.querySelector('.open-view')");
   const saved = app.store.listViews()[0];
+  assert.ok(models.includes(saved.lighting.lamp.instanceId));
+  assert.equal(saved.lighting.shadows,true);
+  assert.equal(saved.quality,"edges");
   assert.equal(saved.mode,"walk");
   assert.equal(saved.camera.fov,61);
   assert.equal(saved.referenceId,"ref-0001");
@@ -162,12 +186,6 @@ try {
     }
     await send("Emulation.clearDeviceMetricsOverride",{});
   }
-  // Pick at the centre of the lamp from the aligned perspective camera.
-  const point = await run("(() => {const r=vpCanvas.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()");
-  for (const type of ["mousePressed","mouseReleased"]) {
-    await send("Input.dispatchMouseEvent",{type,...point,button:"left",clickCount:1});
-  }
-  await until("composerChips.querySelector('.sel') && /red|blue/.test(composerChips.querySelector('.sel').innerText)");
   await run("chatInput.value='Can you check this lamp?'; chatInput.dispatchEvent(new Event('input')); sendBtn.click()");
   await until("messages.innerText.includes('Can you check this lamp?') && reviewActions.querySelector('.accept:enabled')");
   const comment = app.store.getRun(app.store.loadChat().messages.at(-1).runId);
@@ -183,6 +201,7 @@ try {
   await send("Input.dispatchKeyEvent",{type:"keyUp",code:"KeyB",key:"b"});
   await until("vpStats.innerText.includes('pixel diff · walk')");
   assert.deepEqual(await run("vpStats.innerText.split(' · ').slice(3,6)"),walkPose);
+  assert.ok(!await run("vpStats.innerText.includes(' · lit') || vpStats.innerText.includes('smooth')"));
   const renderCount = () => run("performance.getEntriesByType('resource').filter(e=>e.name.includes('/api/render?')).length");
   const count = await renderCount();
   await click("#reviewBefore");
@@ -199,6 +218,11 @@ try {
   await until("reviewScope.value !== "+JSON.stringify(itemId)+" && vpStats.innerText.includes('proposal preview · fly')");
   await click("#reviewPrev");
   await until("reviewScope.value === "+JSON.stringify(itemId));
+  await click("#lightButton");
+  await click("#unlit");
+  await click("#smoothEdges");
+  await until("!vpStats.innerText.includes(' · lit') && !vpStats.innerText.includes('smooth')");
+  await click('[data-tab="views"]');
   await camera("orbit");
   await until("vpStats.innerText.includes('800×600')");
   await run("viewName.value='Overview'; saveView.click()");
@@ -209,6 +233,10 @@ try {
   assert.deepEqual(await run("vpStats.innerText.split(' · ').slice(3,6)"),walkPose);
   assert.equal(await run("reviewScope.value"),itemId);
   await send("Browser.setDownloadBehavior",{behavior:"allow",downloadPath:tmp});
+  assert.ok(await run("vpStats.innerText.includes('lit + lamp · smooth')"));
+  await click("#lightButton");
+  await click("#smoothPng");
+  await click('[data-tab="views"]');
   await click("#capturePng");
   const download = await waitFor(() => fs.readdirSync(tmp).find(f=>f.endsWith(".png")),"camera PNG download");
   const png = fs.readFileSync(path.join(tmp,download));
@@ -218,6 +246,8 @@ try {
   const shot = JSON.parse(png.toString("utf8",49,41+png.readUInt32BE(33)));
   assert.deepEqual(shot.eyeMetres,saved.camera.eyeMetres);
   assert.equal(shot.fov,61);
+  assert.deepEqual(shot.lighting,saved.lighting);
+  assert.equal(shot.quality,"full");
   assert.equal(shot.view,"proposal");
   assert.ok(shot.sceneKey.endsWith("|"+itemId));
   await click("#reviewActions .accept");
@@ -244,7 +274,7 @@ try {
   await until("vpStats.innerText.includes('accepted world · fly')");
   assert.deepEqual(await run("vpStats.innerText.split(' · ').slice(3,6)"),walkPose);
   assert.deepEqual(errors,[]);
-  console.log("Studio passed · brief, plan, Walk/Fly, bookmarks, overlay, PNG, scoped comment, picks, separate outlines, item comparison, accept, reject, step progression");
+  console.log("Studio passed · brief, plan, Walk/Fly, lighting, lamp, smoothing, bookmarks, overlay, PNG, scoped comment, picks, separate outlines, item comparison, accept, reject, step progression");
 } finally {
   ws?.close();
   chrome.kill();
