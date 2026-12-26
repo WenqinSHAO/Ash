@@ -39,6 +39,13 @@ function chunk(type: string, data: Buffer): Buffer {
   return out;
 }
 
+// Attach an uncompressed UTF-8 iTXt chunk after IHDR in an Ash-encoded PNG.
+// Keep the original frame data, including its alpha channel, byte-for-byte.
+export function withCameraMetadata(png: Uint8Array, settings: unknown): Buffer {
+  const text = Buffer.from("Ash\0\0\0\0\0" + JSON.stringify(settings), "utf8");
+  return Buffer.concat([png.subarray(0, 33), chunk("iTXt", text), png.subarray(33)]);
+}
+
 export function makeImage(width: number, height: number, fill: PackedColor = 0): Image {
   const pixels = new Uint32Array(width * height);
   if (fill !== 0) pixels.fill(fill);

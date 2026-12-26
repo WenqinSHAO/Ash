@@ -166,6 +166,32 @@ test("M1 app server: upload a layout plot, run the mock agent, review, accept, r
     assert.deepEqual(JSON.parse(diff.headers.get("x-ash-meta")!).center, scoped.center);
     assert.notDeepEqual(await diff.arrayBuffer(), await singleFrame.arrayBuffer());
     const post = (url:string, body:object) => fetch(app.url + url, { method:"POST", body:JSON.stringify(body) });
+    // The first addition has an empty Before. A scoped perspective comparison
+    // must use the same camera and allow picks only on the displayed item.
+    const angle = "&projection=perspective&eye=2.1,1.1,2.1&yaw=8&pitch=-89&fov=62&near=0.03&far=300&w=160&h=120";
+    const view = "/api/render?view=proposal&" + new URLSearchParams(scope) + angle;
+    const before = await fetch(app.url + "/api/render?view=accepted" + angle);
+    assert.equal(JSON.parse(before.headers.get("x-ash-meta")!).opaquePixels,0);
+    const afterBed = await fetch(app.url + view);
+    const diffBed = await fetch(app.url + view + "&diff=1");
+    const pm = JSON.parse(diffBed.headers.get("x-ash-meta")!);
+    assert.equal(pm.diff,true);
+    assert.equal(pm.sceneKey,scoped.sceneKey);
+    assert.deepEqual(pm.eyeMetres,[2.1,1.1,2.1]);
+    assert.ok(pm.opaquePixels > 100);
+    assert.notDeepEqual(await afterBed.arrayBuffer(),await diffBed.arrayBuffer());
+    const pick = await post("/api/pick",{...scope,sceneKey:pm.sceneKey,camera:pm,pixel:[80,60]});
+    assert.equal((await pick.json()).hit.instanceId,"bed");
+    const shot = await fetch(app.url + view + "&capture=1&sceneKey=" + encodeURIComponent(pm.sceneKey));
+    const data = Buffer.from(await shot.arrayBuffer());
+    assert.equal(data.toString("ascii",37,41),"iTXt");
+    const settings = JSON.parse(data.toString("utf8",49,41+data.readUInt32BE(33)));
+    assert.equal(settings.revision,1);
+    assert.equal(settings.sceneKey,pm.sceneKey);
+    assert.equal(settings.fov,62);
+    const raw = Buffer.from(await (await fetch(app.url + view)).arrayBuffer());
+    assert.deepEqual(data.subarray(45+data.readUInt32BE(33)),raw.subarray(33));
+    assert.equal((await fetch(app.url + view + "&capture=1&sceneKey=stale")).status,409);
     const seed = { kind:"instances", instanceIds:["bedroom","bed"] };
     const multi = await post("/api/select", { proposalId:p.id, sceneKey:em.sceneKey, seed });
     const marks = (await multi.json()).selection.placements;
@@ -1342,5 +1368,44 @@ test("brief changes reject stale or cross-project writes and cannot spoof a sour
     const after = await state();
     assert.deepEqual(after.brief.entries,[]);
     assert.equal(after.revision.snapshotId,before.revision.snapshotId);
+  } finally { await app.close(); }
+});
+
+test("project viewpoints persist separately from scene history and reject invalid or stale cameras", async () => {
+  const projectDir = tempDir();
+  let app = await startAppServer({projectDir,port:0,mock:true});
+  try {
+    const state = async () => (await fetch(app.url+"/api/state")).json();
+    const start = await state();
+    assert.deepEqual(start.views,[]);
+    assert.ok(!fs.existsSync(path.join(projectDir,"views.json")));
+    const camera = {projection:"perspective",eyeMetres:[2,1,1.65],yaw:13,pitch:-15,fov:55,width:480,height:360};
+    const save = (extra:Record<string,unknown>) => fetch(app.url+"/api/views",{
+      method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({action:"save",name:"Doorway",camera,mode:"walk",presetId:"adult",
+        projectId:start.project.id,snapshotId:start.revision.snapshotId,...extra}),
+    });
+    for (const extra of [{mode:"orbit"},{name:"  "},{presetId:"bad"},{referenceId:"fake",opacity:1},
+      {camera:{...camera,pitch:100}},{camera:{...camera,width:500}}]) {
+      assert.equal((await save(extra)).status,400);
+    }
+    assert.equal((await save({snapshotId:"stale"})).status,409);
+    assert.equal((await save({projectId:"unrelated"})).status,409);
+    const ref = app.store.addReference({bytes:tinyPng("#778899"),mime:"image/png",kind:"upload",filename:"view.png"});
+    const linked = {referenceId:ref.id,opacity:0.35};
+    assert.equal((await save({...linked,opacity:1.9})).status,400);
+    assert.equal((await save(linked)).status,200);
+    const orbit = {yaw:45,elevation:40,centerMetres:[2,1,3],width:800,height:600,scalePxPerM:50,clipMetres:[0,1.5]};
+    assert.equal((await save({name:"Cutaway",mode:"orbit",camera:orbit})).status,200);
+    await app.close();
+    app = await startAppServer({projectDir,port:0,mock:true});
+    const {views,revision} = await state();
+    assert.equal(revision.snapshotId,start.revision.snapshotId);
+    assert.equal(views.length,2);
+    assert.deepEqual(views[0],{id:views[0].id,name:"Doorway",revision:1,camera,mode:"walk",presetId:"adult",...linked});
+    assert.deepEqual(views[1].camera,orbit);
+    assert.equal((await save({action:"remove",id:views[0].id})).status,200);
+    assert.equal((await save({action:"remove",id:views[0].id})).status,404);
+    assert.deepEqual((await state()).views,[views[1]]);
   } finally { await app.close(); }
 });

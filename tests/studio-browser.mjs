@@ -5,6 +5,9 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
+import { addObject, placeInstance } from "../src/core/model.ts";
+import { runScript } from "../src/dsl/sandbox.ts";
+import { encodePng, makeImage } from "../src/core/png.ts";
 import { startAppServer } from "../src/app/server.ts";
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ash-studio-"));
@@ -33,6 +36,11 @@ const app = await startAppServer({ projectDir:path.join(tmp,"studio"), mock:true
     }};
   },
 });
+const world = app.store.loadCurrentWorld();
+addObject(world,runScript('const s=stack({w:80,d:80,h:1});s.box([0,0,0],[79,79,0],"#999999");return s;', {name:"floor",density:20}));
+placeInstance(world,{id:"floor",objectId:"floor",at:[-1500,-1000,-50]});
+app.store.addRevision(world,{reason:"floor for walking"});
+app.store.addReference({bytes:encodePng(makeImage(12,9,0xffcccccc)),mime:"image/png",kind:"upload",filename:"photo.png"});
 const chrome = spawn(process.env.CHROME || "google-chrome", [
   "--headless=new", "--disable-background-networking", "--no-first-run",
   "--user-data-dir="+path.join(tmp,"profile"), "--remote-debugging-port=0", "--window-size=1280,820", app.url,
@@ -129,14 +137,114 @@ try {
   await click("#reviewAfter");
   await until("vpStats.innerText.includes('proposal preview')");
   assert.deepEqual(await run("vpStats.innerText.split(' · ').slice(2,5)"),pose);
+  // Preserve a scoped preview across camera modes. Record a bookmark from
+  // a settled frame and check that its overlay never gets baked into a PNG.
+  const camera = mode => click('#cameraModes [data-mode="'+mode+'"]');
+  await camera("walk");
+  await until("vpStats.innerText.includes('proposal preview · walk') && !reviewPanel.hidden");
+  await click("#reviewFocus");
+  await until("vpStats.innerText.includes('pitch -')");
+  await click('[data-tab="views"]');
+  await run("viewRef.selectedIndex=1; viewRef.dispatchEvent(new Event('change')); viewFov.value=61; viewFov.dispatchEvent(new Event('input'))");
+  await until("vpCanvas.width===480 && performance.getEntriesByType('resource').some(e=>e.name.includes('fov=61') && e.name.includes('w=480')) && !viewPhoto.hidden && viewPhoto.naturalWidth");
+  await run("viewName.value='Lamp corner';saveView.click()");
+  await until("savedViews.querySelector('.open-view')");
+  const saved = app.store.listViews()[0];
+  assert.equal(saved.mode,"walk");
+  assert.equal(saved.camera.fov,61);
+  assert.equal(saved.referenceId,"ref-0001");
+  if (process.env.ASH_VIEW_TEST_SHOTS) {
+    for (const [width,height] of [[1440,900],[1024,690],[890,640]]) {
+      await send("Emulation.setDeviceMetricsOverride",{width,height,deviceScaleFactor:1,mobile:false});
+      await sleep(120);
+      const shot = await send("Page.captureScreenshot",{format:"png"});
+      fs.writeFileSync(path.join(process.env.ASH_VIEW_TEST_SHOTS,"camera-"+width+".png"),Buffer.from(shot.data,"base64"));
+    }
+    await send("Emulation.clearDeviceMetricsOverride",{});
+  }
+  // Pick at the centre of the lamp from the aligned perspective camera.
+  const point = await run("(() => {const r=vpCanvas.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()");
+  for (const type of ["mousePressed","mouseReleased"]) {
+    await send("Input.dispatchMouseEvent",{type,...point,button:"left",clickCount:1});
+  }
+  await until("composerChips.querySelector('.sel') && /red|blue/.test(composerChips.querySelector('.sel').innerText)");
+  await run("chatInput.value='Can you check this lamp?'; chatInput.dispatchEvent(new Event('input')); sendBtn.click()");
+  await until("messages.innerText.includes('Can you check this lamp?') && reviewActions.querySelector('.accept:enabled')");
+  const comment = app.store.getRun(app.store.loadChat().messages.at(-1).runId);
+  assert.deepEqual(comment.request.viewport,saved.camera);
+  assert.equal(comment.request.selections[0].view,"proposal");
+  assert.ok(comment.request.reviewChangeIds.includes(await run("reviewScope.value")));
+  assert.deepEqual(comment.request.referenceIds,[],"overlay photos are not sent without attachment");
+  const walkPose = await run("vpStats.innerText.split(' · ').slice(3,6)");
+  await click("#reviewDiff");
+  await until("vpStats.innerText.includes('pixel diff · walk') && viewPhoto.hidden && !diffLegend.hidden");
+  await send("Input.dispatchKeyEvent",{type:"keyDown",code:"KeyB",key:"b"});
+  await until("vpStats.innerText.includes('accepted world · walk')");
+  await send("Input.dispatchKeyEvent",{type:"keyUp",code:"KeyB",key:"b"});
+  await until("vpStats.innerText.includes('pixel diff · walk')");
+  assert.deepEqual(await run("vpStats.innerText.split(' · ').slice(3,6)"),walkPose);
+  const renderCount = () => run("performance.getEntriesByType('resource').filter(e=>e.name.includes('/api/render?')).length");
+  const count = await renderCount();
+  await click("#reviewBefore");
+  await until("vpStats.innerText.includes('accepted world · walk')");
+  await click("#reviewDiff");
+  await until("vpStats.innerText.includes('pixel diff · walk')");
+  assert.equal(await renderCount(),count,"repeat comparisons use settled frames");
+  await camera("fly");
+  await until("vpStats.innerText.includes('pixel diff · fly')");
+  await click("#reviewAfter");
+  await until("vpStats.innerText.includes('proposal preview · fly')");
+  const itemId = await run("reviewScope.value");
+  await click("#reviewNext");
+  await until("reviewScope.value !== "+JSON.stringify(itemId)+" && vpStats.innerText.includes('proposal preview · fly')");
+  await click("#reviewPrev");
+  await until("reviewScope.value === "+JSON.stringify(itemId));
+  await camera("orbit");
+  await until("vpStats.innerText.includes('800×600')");
+  await run("viewName.value='Overview'; saveView.click()");
+  await until("savedViews.querySelectorAll('.open-view').length===2");
+  await click("#hidePhoto");
+  await click(".open-view");
+  await until("vpStats.innerText.includes('proposal preview · walk') && !viewPhoto.hidden");
+  assert.deepEqual(await run("vpStats.innerText.split(' · ').slice(3,6)"),walkPose);
+  assert.equal(await run("reviewScope.value"),itemId);
+  await send("Browser.setDownloadBehavior",{behavior:"allow",downloadPath:tmp});
+  await click("#capturePng");
+  const download = await waitFor(() => fs.readdirSync(tmp).find(f=>f.endsWith(".png")),"camera PNG download");
+  const png = fs.readFileSync(path.join(tmp,download));
+  assert.equal(png.readUInt32BE(16),1024);
+  assert.equal(png.readUInt32BE(20),768);
+  assert.equal(png.toString("ascii",37,41),"iTXt");
+  const shot = JSON.parse(png.toString("utf8",49,41+png.readUInt32BE(33)));
+  assert.deepEqual(shot.eyeMetres,saved.camera.eyeMetres);
+  assert.equal(shot.fov,61);
+  assert.equal(shot.view,"proposal");
+  assert.ok(shot.sceneKey.endsWith("|"+itemId));
   await click("#reviewActions .accept");
   await until("reviewScope.options.length===2 && reviewScope.value && reviewActions.querySelector('.reject:enabled') !== null");
-  assert.equal(app.store.loadCurrentWorld().instances.length,1);
+  assert.equal(app.store.loadCurrentWorld().instances.length,2);
+  await until("vpStats.innerText.includes('walk') && reviewScope.value !== "+JSON.stringify(itemId));
+  assert.deepEqual(await run("vpStats.innerText.split(' · ').slice(3,6)"),walkPose);
   await click("#reviewActions .reject");
   await until("reviewPanel.hidden && planActions.innerText.includes('Run step 2')");
-  assert.equal(app.store.loadCurrentWorld().instances.length,1);
+  assert.equal(app.store.loadCurrentWorld().instances.length,2);
+  await until("vpStats.innerText.includes('accepted world · walk')");
+  await click("#savedViews > div:nth-child(2) .open-view");
+  await until("vpStats.innerText.includes('800×600')");
+  // Reopen the project in a fresh document. Removing the supporting floor
+  // should preserve the saved eye and fall back to free flight.
+  const changed = app.store.loadCurrentWorld();
+  changed.instances = changed.instances.filter(i=>i.id!=="floor");
+  app.store.addRevision(changed,{reason:"remove floor fixture"});
+  await send("Page.reload",{ignoreCache:true});
+  await sleep(350);
+  await until("document.getElementById('projectMeta')?.innerText.includes('revision 4/4')");
+  await click('[data-tab="views"]');
+  await click(".open-view");
+  await until("vpStats.innerText.includes('accepted world · fly')");
+  assert.deepEqual(await run("vpStats.innerText.split(' · ').slice(3,6)"),walkPose);
   assert.deepEqual(errors,[]);
-  console.log("Studio passed · plan, picks, separate outlines, item comparison, accept, reject, step progression");
+  console.log("Studio passed · brief, plan, Walk/Fly, bookmarks, overlay, PNG, scoped comment, picks, separate outlines, item comparison, accept, reject, step progression");
 } finally {
   ws?.close();
   chrome.kill();

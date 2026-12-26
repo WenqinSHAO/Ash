@@ -24,8 +24,11 @@ interface Frame {
 export function renderComparison(after: World, before: World, options: RenderOptions) {
   const image = renderWorld(after.instances.length ? after : before, options);
   const { target, scale, yaw, elevation } = image.meta;
+  // Perspective already has an explicit eye and lens. Only auto-fitted
+  // orthographic views need to inherit the resolved target and scale.
+  const matched = options.perspective ? options : { ...options, camera: { target, scale, yaw, elevation } };
   const old = !after.instances.length ? image.pixels.slice() : before.instances.length
-    ? renderWorld(before, { ...options, camera: { target, scale, yaw, elevation } }).pixels
+    ? renderWorld(before, matched).pixels
     : new Uint32Array(image.pixels.length);
   if (!after.instances.length) image.pixels.fill(0);
   let opaque = 0;

@@ -27,14 +27,15 @@ import {
   rejectChange,
   rejectChanges,
 } from "../agent/review.ts";
-import { pickWithSelectionCamera, resolveSelection, validateSelectionCameraMetres, type SelectionGroup } from "../agent/selection.ts";
-import type { CameraSpec, Vec3 } from "../core/camera.ts";
+import { pickWithSelectionCamera, resolveSelection, validateSelectionCameraMetres, type SelectionCameraMetres, type SelectionGroup } from "../agent/selection.ts";
+import { resolvePerspectiveCamera, type CameraSpec, type Vec3 } from "../core/camera.ts";
 import { instanceScale, rotatedDims, type ObjectVersion, type World } from "../core/model.ts";
-import { encodePng } from "../core/png.ts";
+import { encodePng, withCameraMetadata } from "../core/png.ts";
 import { reviewGroups, reviewItems } from "../agent/review-items.ts";
 import { ViewportRenderer } from "./viewport.ts";
 import { groupSummaries } from "../core/groups.ts";
-import { instanceBoundsMetres } from "../core/spatial.ts";
+import { WALK_PRESETS } from "../core/walk.ts";
+import { instanceBoundsMetres, probe } from "../core/spatial.ts";
 import { validateScene } from "../core/validation.ts";
 import { buildNavGrid } from "../core/navigate.ts";
 import { partContainsVoxel, partVolume } from "../core/semantic.ts";
@@ -267,6 +268,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
     for (const rec of store.listObjectEdits()) objectEdits[rec.objectId] = rec;
     const brief = store.loadBrief();
     return {
+      views: store.listViews(),
       brief: {
         version: brief.version, entries: brief.entries, canUndo: !!brief.previous,
         groups: (world.groups ?? []).map(({ id, label }) => ({ id, label })),
@@ -365,7 +367,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       world = accepted;
     }
     const diff = view === "proposal" && url.searchParams.get("diff") === "1";
-    if (world.instances.length === 0 && !(diff && accepted.instances.length) &&
+    if (world.instances.length === 0 && url.searchParams.get("projection") !== "perspective" && !(diff && accepted.instances.length) &&
         !(url.searchParams.has("center") && url.searchParams.has("scale"))) {
       throw new HttpError(400, "No placed geometry yet — ask the agent to build and place something first.");
     }
@@ -389,27 +391,28 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       if (!(nearM > 0) || !(farM > nearM)) throw new HttpError(400, "near must be > 0 and far must be > near");
       const clipM = clipParam(url, "clip");
       const clip = clipM ? ([clipM[0] / mpu, clipM[1] / mpu] as [number, number]) : undefined;
+      const eye = eyeM.map(n => n / mpu) as Vec3;
+      const perspective = { eye, yaw, pitch, fov, near: nearM / mpu, far: farM / mpu };
       const t0 = performance.now();
       let img;
       try {
+        if (!world.instances.length && !(diff && accepted.instances.length)) {
+          const cam = resolvePerspectiveCamera(perspective);
+          return { png: encodePng({width:w, height:h, pixels:new Uint32Array(w*h)}),
+            meta:{ view, proposalId, sceneKey:key, projection:"perspective", eyeMetres:eyeM,
+              yaw:cam.yaw, pitch:cam.pitch, fov:cam.fov, nearMetres:nearM, farMetres:farM,
+              width:w, height:h, opaquePixels:0, ms:0, diff } };
+        }
         img = await viewportRenderer.render(renderKey, world, {
-          perspective: {
-            eye: [eyeM[0] / mpu, eyeM[1] / mpu, eyeM[2] / mpu],
-            yaw,
-            pitch,
-            fov,
-            near: nearM / mpu,
-            far: farM / mpu,
-          },
-          size: [w, h],
-          ...(clip ? { clip } : {}),
-        });
+          perspective, size: [w, h], ...(clip ? { clip } : {}),
+        }, diff ? accepted : undefined);
       } catch (e) {
         throw new HttpError(400, e instanceof Error ? e.message : String(e));
       }
       const ms = performance.now() - t0;
       const png = img.png;
       const pmeta = img.meta.perspective!;
+      const obstruction = world.metersPerUnit && probe(world, eyeM, [1,0,0], 0.000001);
       return {
         png,
         meta: {
@@ -417,6 +420,8 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
           proposalId,
           sceneKey: key,
           projection: "perspective",
+          diff,
+          eyeBlocked: !!(obstruction && obstruction.hit && obstruction.distance === 0),
           eyeMetres: eyeM,
           yaw: pmeta.yaw,
           pitch: pmeta.pitch,
@@ -459,6 +464,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
     const ms = performance.now() - t0;
     const png = img.png;
     const meta = {
+      diff,
       sceneKey: key,
       ...(clipM ? { clipMetres: clipM } : {}),
       view,
@@ -938,7 +944,14 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         return;
       }
       if (url.pathname === "/api/render") {
-        const { png, meta } = await renderForUI(url);
+        const capture = url.searchParams.get("capture") === "1";
+        const revision = capture ? store.info().currentRevision : undefined;
+        const { png: frame, meta } = await renderForUI(url);
+        if (capture && url.searchParams.get("sceneKey") !== meta.sceneKey) {
+          throw new HttpError(409, "View changed. Capture again.");
+        }
+        const { ms: _renderTime, ...settings } = meta;
+        const png = capture ? withCameraMetadata(frame, { revision, ...settings }) : frame;
         res.writeHead(200, {
           "Content-Type": "image/png",
           "Content-Length": String(png.length),
@@ -1056,6 +1069,43 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       });
       const info: ReferenceMeta & { url: string } = { ...meta, url: `/references/${meta.filename}` };
       sendJson(res, 200, { ok: true, reference: info });
+      return;
+    }
+
+    if (url.pathname === "/api/views") {
+      const body = await mutationBody(req);
+      if (body.projectId !== path.basename(projectDir) || body.snapshotId !== store.snapshotId()) {
+        throw new HttpError(409, "Project changed. Refresh the view.");
+      }
+      const views = store.listViews();
+      if (body.action === "remove") {
+        const index = views.findIndex(v => v.id === body.id);
+        if (index < 0) throw new HttpError(404, "View no longer exists.");
+        views.splice(index, 1);
+      } else if (body.action === "save") {
+        const name = typeof body.name === "string" ? body.name.trim() : "";
+        if (!name || name.length > 80) throw new HttpError(400, "Name the view in 1–80 characters.");
+        let camera: SelectionCameraMetres;
+        try { camera = validateSelectionCameraMetres(body.camera); }
+        catch (e) { throw new HttpError(400, String(e)); }
+        const {mode, referenceId, opacity} = body;
+        const preset = WALK_PRESETS.find(p => p.id === body.presetId);
+        if ((mode !== "orbit" && mode !== "walk" && mode !== "fly") ||
+            camera.width*3 !== camera.height*4 || (camera.projection === "perspective"
+          ? (!preset || (mode !== "walk" && mode !== "fly")) : mode !== "orbit")) {
+          throw new HttpError(400, "Use a 4:3 camera matching the current mode.");
+        }
+        if (referenceId !== undefined && (typeof referenceId !== "string" || !store.getReference(referenceId) ||
+            typeof opacity !== "number" || !(opacity >= 0 && opacity <= 1))) {
+          throw new HttpError(400, "Invalid reference overlay.");
+        }
+        views.push({ id:newId("view"), name, camera, mode,
+          ...(mode !== "orbit" && preset ? {presetId:preset.id} : {}),
+          ...(typeof referenceId === "string" && typeof opacity === "number" ? {referenceId,opacity} : {}),
+          revision:store.info().currentRevision });
+      } else throw new HttpError(400, "Choose save or remove.");
+      store.saveViews(views);
+      sendJson(res,200,{ok:true,views});
       return;
     }
 

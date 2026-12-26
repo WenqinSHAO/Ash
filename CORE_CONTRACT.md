@@ -339,7 +339,7 @@ remain proposals.
   ("look from the doorway").
 - Physical units make navigation well-defined: eye height (~1.65 m), step
   height, door widths and voxel collision. Walk and Fly controls are available.
-  Walk uses a local occupancy grid. Saved viewpoints remain proposed.
+  Walk uses a local occupancy grid. Saved views use metre-based camera coordinates.
 - Backdrops: under orthographic projection distance does not shrink anything,
   so an outdoors view in a diorama is a coarse set piece placed behind the
   window opening (walls occlude it normally). Under perspective, a real
@@ -363,10 +363,20 @@ remain proposals.
   window at 5 cm resolution and recentres it while moving. Occupancy uses
   overlapping opaque voxels, including sub-cell surfaces. The legacy endpoint
   without a centre still enforces a whole-world cell cap. Fly skips grid
-  loading and allows vertical motion. Both explore the accepted scene
-  and support perspective picking. The app serves the same movement module
+  loading and allows vertical motion. Both support scoped proposal review,
+  perspective picking and settled-frame comparisons at a fixed eye and FOV.
+  Walk collision always uses the accepted snapshot. The app serves the same movement module
   used by core tests at `/walk.js`.
-- Open work includes saved viewpoints, a custom eye-height slider, arbitrary
+- `POST /api/views` saves or removes a named 4:3 camera in `views.json`
+  using the project ID and current snapshot ID. A saved view stores a
+  selection camera in metres, navigation mode, optional eye preset and
+  reference overlay, plus the source revision. It has no proposal lock.
+  Restoring it keeps the current review scope. Walk poses are rechecked
+  against current occupancy, falling back to Fly at the same eye if blocked.
+- `GET /api/render` with `capture=1` requires a matching `sceneKey`. Its PNG
+  carries an uncompressed `Ash` iTXt chunk with revision and frame metadata.
+  Photo alignment is a client overlay, excluded from PNGs, picks and agent input.
+- Open work includes a custom eye-height slider, arbitrary
   agent camera placement, LOD resolution, refinement and attachments.
 
 ## 8. Selection, semantic parts and gravity

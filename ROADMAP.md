@@ -2,9 +2,15 @@
 
 Revisit after each round of real scene editing. Compare apartment interiors, Saint-Louis and small synthetic fixtures. Record time, correctness and cost together. Promote a follow-up when the evidence warrants it.
 
-## Proposed next cycle · Review from where you stand
+## Agreed sequence · Review from where you stand
 
-**First test.** Stand in the kitchen doorway, align a view to a reference photo, then inspect one proposed cabinet from that exact position. Hold B for Before, release for After, stop for Diff, comment on the cabinet, and return after a revision. The camera, review item and picks should stay in agreement. Repeat from above a Saint-Louis street in Fly. The order below is a proposal for discussion.
+1. **Camera and spatial review** (`feature/camera-spatial-review`) covers Walk/Fly review, saved viewpoints, manual reference alignment and PNG capture.
+2. **Light and atmosphere** covers optional shading, sky and sun, local lighting, distance and motion quality experiments.
+3. **Navigation and cinematography** covers a floor map, relocation, turntables and camera paths.
+
+Keep subsequent experiments evidence-driven. Revisit this order after each branch.
+
+**First test.** Stand in the kitchen doorway, align a view to a reference photo, then inspect one proposed cabinet from that exact position. Hold B for Before, release for After, stop for Diff, comment on the cabinet, and return after a revision. The camera, review item and picks should stay in agreement. Repeat from above a Saint-Louis street in Fly.
 
 | Order | Work | Why now or what would move it up |
 |---|---|---|
@@ -22,6 +28,19 @@ Revisit after each round of real scene editing. Compare apartment interiors, Sai
 - Initially walk on accepted geometry and inspect After as a preview. Freeze movement while comparing if necessary. Never teleport on a Before/After toggle. If a changed wall encloses the eye, flag it and offer Fly or a return to the last safe view. A later preview walkthrough would need a collision grid keyed to that same draft.
 - Save a named camera bookmark with position and orientation or orbit target and scale, projection, field of view, aspect and cutaway. Keep it independent of the active proposal. Optionally pair it with a photo after manual alignment. A pin identifies a point, a camera also records where the viewer was looking. Let the agent reuse the view through the existing camera rendering path. Save a clean PNG without UI overlays and record the rendered revision and settings.
 - Verify zero camera drift across toggles, no stale selections, no changes outside the reviewed scope, correct handling of empty Before/After, and no extra model calls for navigation. Time the path from opening an item to a decision. Record median and p95 input-to-frame time while moving, time to settle, and review cache hits. Compare to the same route on main before implementation.
+
+### Camera branch checks · 26 December
+
+- Walk and Fly now retain the active item and camera through comparison, comments and decisions. **Look at** rotates in place. The navigation surface stays on the accepted revision. A missing supporting floor after restore falls back to Fly. Manual overlays, saved cameras and clean PNG capture are available. See [the workflow](README.md#viewpoints-photo-alignment-and-pngs).
+- Scripted Chrome checks exercise perspective picking, a held B peek, cached comparisons, changes of scope and camera mode, a downloaded PNG with matching camera metadata, partial acceptance and a saved view after removing its supporting floor. Repeating Before → Diff once warm required zero new render requests. Inspected layouts at 1440 × 900, 1024 × 690 and 890 × 640.
+- `tests/camera-bench.mjs` measured 20 visible frames per pass after warm-up. Times in milliseconds include worker rendering, PNG encoding and the eye probe. Each cell gives median / p95. The apartment used a recorded interior camera and Saint-Louis used the default flyover.
+
+| Revision pair | Moving 200 × 150 | Settled 480 × 360 | Uncached Diff 480 × 360 |
+|---|---:|---:|---:|
+| Apartment 55 → 56 | 53 / 69 | 261 / 277 | 524 / 556 |
+| Saint-Louis 9 → 10 | 35 / 55 | 168 / 177 | 290 / 329 |
+
+These are local timings. Repeat with the same pose before and after lighting experiments. Browser input-to-frame latency, time to reach a decision and accuracy of manual photo alignment still need real use.
 
 ### 2 · Keep authored colour, test a lit view
 

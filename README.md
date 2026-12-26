@@ -74,9 +74,34 @@ once to planning within the same turn budget. It never retries partially
 built drafts as plans. Immediately after a failure, “take it in steps”
 can carry forward the previous request, photos and current revision marks.
 
+### Viewpoints, photo alignment and PNGs
+
+- Choose **Views** in the left sidebar. Give the camera a name and click
+  **Save current view**. Reopening it brings the camera back to that position
+  on the current scene. You keep the active review item. The revision number
+  is a label, so opening a camera never rolls back edits.
+- To match a photo, select it in **Views**, adjust opacity and move the camera.
+  Walk and Fly also expose the vertical field of view. The photo fits inside
+  the frame without stretching. The saved view remembers the reference and
+  opacity. The × on the photo clears the overlay. Use **＋ Image** to attach
+  the photo to a message if the agent should see it too.
+- Click **↓ PNG** after movement settles to download a 1024 × 768 render.
+  The file retains transparency and records the revision, scene key and
+  camera in an Ash PNG text chunk. The image excludes the photo, selection
+  outlines and interface. Diff produces the comparison colours.
+- Review individual items in Orbit, Walk or Fly. In perspective **Look at**
+  turns toward the change without moving the eye. Use Before, After, Diff
+  or hold **B** for a quick comparison. Diff shows After while moving,
+  compares visible pixels at rest and picks from the proposed geometry.
+  Use Before to select something that was removed.
+- Walk follows accepted floors and walls throughout review. Fly lets you
+  pass through geometry. If the saved or current position no longer has
+  a clear floor after editing, Ash preserves the camera and switches to Fly.
+  When the first proposal has no accepted floor, use Fly to inspect it.
+
 ### Walking and flying
 
-**Orbit** is the default for building, reviewing and inspecting. **Walk** and **Fly** explore the accepted scene. Pin a floor in Orbit to start there, or use **Reset position** to search near the centre. If the centre is empty, Walk looks for a nearby occupied footprint.
+**Orbit** is the default for building, reviewing and inspecting. **Walk** and **Fly** explore the accepted scene and proposal previews. Pin a floor in Orbit to start there, or use **Reset position** to search near the centre. If the centre is empty, Walk looks for a nearby occupied footprint.
 
 - **WASD** or **arrow keys** move, **Shift** speeds up, and dragging looks around. Object, Part and Pin remain available on click. In Area mode, drag a rectangle to select or hold Shift while dragging to look.
 - **Walk** follows the floor, slides along walls and steps up to 0.25 m. A rolling 8 × 8 × 12 m collision grid at 5 cm resolution follows the camera. Thin surfaces occupy every cell they intersect, so very tight gaps can be smaller than they look.
@@ -89,7 +114,7 @@ The header **Projects ▾** button lists every Ash project folder in the project
 
 Environment for the real backend: `DEEPSEEK_API_KEY` (required), `DEEPSEEK_MODEL` (default **`deepseek-flash`**, DeepSeek's alias for the latest Flash family (currently V4.1 Flash) — the vision-capable model; the agent must see your reference images and its own renders. Text-only models such as `deepseek-v4-pro` silently ignore images, so the app warns if one is configured), `DEEPSEEK_BASE_URL` (default `https://api.deepseek.com`; a trailing `/v1` is accepted), `DEEPSEEK_WEB_TOOLS=0` to disable search/fetch. Web tools use DeepSeek Search (`/v1/tools/search`) and Fetch (`/v1/tools/fetch`).
 
-Project data lives in the `--project` folder (created if missing): `project.json`, `revisions/`, `objects/` (content-addressed voxel blobs), `proposals/`, `previews/`, `renders/`, `references/`, `runs/`, `chat.json`, and `brief.json` after the first instruction. `projects/` is gitignored.
+Project data lives in the `--project` folder (created if missing): `project.json`, `revisions/`, `objects/` (content-addressed voxel blobs), `proposals/`, `previews/`, `renders/`, `references/`, `runs/`, `chat.json`, and `brief.json` after the first instruction. Camera bookmarks live in `views.json` after the first save. `projects/` is gitignored.
 
 ### M1 in the box
 
@@ -432,6 +457,17 @@ with 96 models. It compares the previous static overview with the focused
 one. It counts UTF-8 bytes and checks whether each overview includes the
 chosen hierarchy, protected bounds, member positions and semantic part ids.
 It excludes unchanged prompt sections, tool schemas and follow-up calls.
+
+### Measuring viewport rendering
+
+Run `node tests/camera-bench.mjs projects/<name> [revision] [x,y,z,yaw,pitch]`.
+The optional camera uses metres and degrees. The default flies above the
+scene. The benchmark compares two consecutive revisions without writing
+to the project. It times a short camera pan at moving and settled sizes,
+then a comparison at the same angles. Each pass warms up twice and reports
+the median and p95 of 20 worker renders with PNG encoding and the eye probe.
+This excludes scene loading, HTTP, browser decoding, UI work and frame cache
+hits. Check the visible-frame counts before interpreting the timings.
 
 ### Measuring an existing project
 

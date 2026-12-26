@@ -42,6 +42,17 @@ export interface ReferenceMeta {
   createdAt: string;
 }
 
+export interface SavedView {
+  id: string;
+  name: string;
+  camera: SelectionCameraMetres;
+  mode: "orbit" | "walk" | "fly";
+  presetId?: string;
+  referenceId?: string;
+  opacity?: number;
+  revision: number;
+}
+
 export interface ChatMessage {
   id: string;
   role: "user" | "assistant";
@@ -602,6 +613,15 @@ export class ProjectStore {
     const records = this.objectEditRecords();
     records[record.objectId] = record;
     writeJsonAtomic(path.join(this.root, "object-edits.json"), records);
+  }
+
+  // Views are camera bookmarks. Restoring one always uses the current world.
+  listViews(): SavedView[] {
+    return readJson(path.join(this.root, "views.json"), []);
+  }
+
+  saveViews(views: SavedView[]): void {
+    writeJsonAtomic(path.join(this.root, "views.json"), views);
   }
 
   // The brief is independent of geometry revisions. Existing projects do not
