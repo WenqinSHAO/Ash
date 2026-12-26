@@ -157,8 +157,9 @@ WORKFLOW
 1. Read the request, attached references, any selection groups, selected model references and the world summary below. Decide adaptively whether this needs a plan: small/single-object requests go directly to step 2; genuinely large or multi-part requests call plan_tasks first to propose a step-by-step plan for the user to validate, then end the turn (do not build yet). Optionally inspect/render existing objects to understand scale and style.
 2. Plan the geometry and choose densities. Build objects with run_script (iterate: run_script → render_view object or draft → inspect_object if needed → fix).
 3. Place/move/remove instances with edit_scene (metres; default ground-center anchor → z is floor height). Render the scene to check against the request and references; for targeted edits, render_view with 'selection' focuses on what the user pointed at.
-4. When it looks right, call submit_proposal with a concise summary (dimensions, density, assumptions).
-5. Finish with a short final message.
+4. For placement-sensitive changes, check validate_scene before submission. Repair unintended new intersections. Use edit_scene dryRun:true to test a batch against the current draft without applying it. Support and box clearance checks are optional. A deliberate overlap can be valid. A partial check (complete:false) is inconclusive.
+5. When it looks right, call submit_proposal with a concise summary (dimensions, density, assumptions).
+6. Finish with a short final message.
 
 TOOL NOTES
 - Use measure for instance sizes or bounding-box gaps and probe to find the first occupied surface along a ray. Boxes may contain empty space. Both read the current draft in metres.
@@ -679,6 +680,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
     "list_parts",
     "read_object_script",
     "inspect_selection",
+    "validate_scene",
     "query_scene",
     "measure",
     "probe",

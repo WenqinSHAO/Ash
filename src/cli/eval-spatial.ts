@@ -1,3 +1,4 @@
+import { evaluateValidation, evaluateIncremental } from "../eval/validation.ts";
 import { baseline, direct, evaluate } from "../eval/spatial.ts";
 
 for (const [name, strategy] of Object.entries({ baseline, direct })) {
@@ -11,3 +12,9 @@ for (const [name, strategy] of Object.entries({ baseline, direct })) {
     ...(process.argv.includes("--details") ? { results } : { failures }),
   }));
 }
+
+const validation = evaluateValidation();
+const incremental = evaluateIncremental();
+console.log(JSON.stringify({ validation, incremental }));
+if (validation.occupied.falsePositives || validation.occupied.falseNegatives ||
+    !incremental.sameFindings || incremental.introduced !== 1) process.exitCode = 1;

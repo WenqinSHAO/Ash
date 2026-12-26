@@ -22,7 +22,17 @@ function fn(name: string, description: string, parameters: Record<string, unknow
 export function buildToolSchemas(webEnabled: boolean): OpenAITool[] {
   const vector = { type: "array", items: { type: "number" }, minItems: 3, maxItems: 3 };
   const target = { oneOf: [{ type: "string", minLength: 1 }, vector] };
+  const checks = {
+    support: { type: "boolean", description: "Flag elevated placements without bottom contact. Opt in for grounded objects." },
+    groundZ: { type: "number", description: "Ground plane in metres for support checks, default 0." },
+    clearance: { type: "number", minimum: 0, description: "Optional minimum XY bounding-box gap in metres for placements overlapping vertically." },
+    offset: { type: "integer", minimum: 0 },
+  };
   const tools: OpenAITool[] = [
+    fn("validate_scene", "Compare draft to accepted geometry. Find duplicate placements and actual occupied voxel intersections. Advisory findings are introduced, existing or resolved. Use nextOffset to page.", {
+      type: "object", additionalProperties: false,
+      properties: { ...checks, scope: { type: "string", enum: ["changes", "scene"], description: "Default changes. scene includes unaffected placements." } },
+    }),
     fn("measure", "Measure a draft instance's axis-aligned bounds and size, or the shortest gap between two instance boxes or points [x,y,z] in metres. A zero gap does not prove a voxel collision.", {
       type: "object", additionalProperties: false, required: ["a"], properties: { a: target, b: target },
     }),
@@ -192,9 +202,11 @@ export function buildToolSchemas(webEnabled: boolean): OpenAITool[] {
         additionalProperties: false,
         required: ["ops"],
         properties: {
+          dryRun: { type: "boolean", description: "Simulate the complete batch and check against the current draft. No edits applied. Omit check options on real edits." },
+          ...checks,
           ops: {
             type: "array",
-            minItems: 1,
+            minItems: 1, maxItems: 60,
             items: {
               type: "object",
               required: ["op"],

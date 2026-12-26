@@ -3,6 +3,7 @@
 // into reviewable changes. Nothing in this file touches committed state.
 
 import { instanceBoundsMetres, measure, probe } from "../core/spatial.ts";
+import { validateScene, type CheckOptions } from "../core/validation.ts";
 import { encodePng } from "../core/png.ts";
 import { toHex } from "../core/color.ts";
 import {
@@ -94,6 +95,18 @@ function err(text: string): ToolResult {
 
 function ok(text: string, imageDataUrl?: string): ToolResult {
   return imageDataUrl ? { text, imageDataUrl } : { text };
+}
+
+function checkOptions(args: Record<string, unknown>): CheckOptions {
+  const { scope, support, groundZ, clearance, offset } = args;
+  if (scope !== undefined && scope !== "changes" && scope !== "scene") throw new Error("scope must be changes or scene.");
+  if (support !== undefined && typeof support !== "boolean") throw new Error("support must be a boolean.");
+  if (groundZ !== undefined && (typeof groundZ !== "number" || !Number.isFinite(groundZ))) throw new Error("groundZ must be finite.");
+  if (clearance !== undefined && (typeof clearance !== "number" || !Number.isFinite(clearance) || clearance < 0)) {
+    throw new Error("clearance must be a nonnegative distance.");
+  }
+  if (offset !== undefined && (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0)) throw new Error("Invalid offset.");
+  return { scope, support, groundZ, clearance, offset };
 }
 
 function parseNumberTriple(v: unknown, label: string): [number, number, number] {
@@ -593,6 +606,7 @@ export class TurnSession {
 
   editSceneTool(args: Record<string, unknown>): ToolResult {
     if (this.submitted) return err("A proposal was already submitted this turn; finish with a final message.");
+    if (args.dryRun !== undefined && typeof args.dryRun !== "boolean") return err("dryRun must be boolean.");
     const input = args.ops;
     if (!Array.isArray(input) || input.length === 0) return err("edit_scene needs a non-empty `ops` array.");
     const ops: Record<string, unknown>[] = [];
@@ -621,7 +635,7 @@ export class TurnSession {
         if (kind === "place") {
           const objectId = typeof op.objectId === "string" ? op.objectId : "";
           const object = this.objects[objectId];
-          if (!object) {
+          if (!Object.hasOwn(this.objects, objectId) || !object) {
             if (this.lockedBy("object", objectId)) {
               throw new Error(`ops[${i}]: object "${objectId}" is locked by a pending change and cannot be used by new instances`);
             }
@@ -678,19 +692,20 @@ export class TurnSession {
           throw new Error(`ops[${i}]: unknown op "${String(kind)}" (use place, move or remove)`);
         }
       }
+      const summary = { created, updated, removed, instanceCount: instances.length };
+      if (args.dryRun) {
+        const current = this.currentWorld();
+        const checks = validateScene(current, { ...current, instances }, checkOptions(args));
+        return ok(JSON.stringify({ dryRun: true, ...summary, checks }));
+      }
+      if (["support", "groundZ", "clearance", "offset", "scope"].some(key => args[key] !== undefined)) {
+        return err("Check options require dryRun:true. No edits applied.");
+      }
+      this.instances = instances;
+      return ok(JSON.stringify({ ok: true, ...summary }));
     } catch (e) {
       return err(e instanceof Error ? e.message : String(e));
     }
-    this.instances = instances;
-    return ok(
-      JSON.stringify({
-        ok: true,
-        created,
-        updated,
-        removed,
-        instanceCount: this.instances.length,
-      }),
-    );
   }
 
   // --- references -----------------------------------------------------------
@@ -1307,6 +1322,12 @@ export class TurnSession {
 
   async execute(name: string, args: Record<string, unknown>): Promise<ToolResult> {
     switch (name) {
+      case "validate_scene":
+        try {
+          return ok(JSON.stringify(validateScene(this.baseWorld, this.currentWorld(), checkOptions(args))));
+        } catch (e) {
+          return err(e instanceof Error ? e.message : String(e));
+        }
       case "measure":
       case "probe": {
         try {

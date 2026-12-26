@@ -292,3 +292,27 @@ the same questions. Compare correctness first, then tool calls and UTF-8
 bytes of tool results. The counts exclude tool schemas, model prompts, tokens
 and inference costs. These fixtures measure tool behaviour on a controlled
 workload. Human acceptance and agent reasoning require separate trials.
+
+### Checking a draft
+
+Use `edit_scene({ops, dryRun:true})` to simulate a batch with the same locks,
+rounding, rotation and ids as a real edit. It returns checks against the current
+draft without saving the simulation. Use `validate_scene({})` to compare the
+draft against the accepted revision. `scope:"scene"` also includes untouched
+placements. Results include introduced, existing and resolved counts, plus
+20 findings at a time. Identity is by check and placement ids.
+
+- Intersections require occupied voxels with positive overlap on all axes.
+  Findings include a point inside the overlap. Identical placements of the
+  same model are reported separately as duplicates.
+- `support:true` checks for any bottom contact above `groundZ` (default 0).
+  The check follows changes to supporting geometry. It does not infer a
+  load-bearing area or simulate stability.
+- `clearance` checks the horizontal gap between placement boxes overlapping
+  vertically, in metres. Hollow models can trigger this conservative check.
+- Findings are advisory. A wall embedded in terrain may be intentional.
+  An exhausted work budget returns `complete:false` with a reason.
+
+The spatial evaluation also compares occupied intersections and bounding
+boxes against exhaustive voxel pairs, and reports candidate pair counts for
+a single edit in a thousand-placement line. Pair counts exclude index building.

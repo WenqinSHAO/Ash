@@ -1140,3 +1140,33 @@ test("agent can measure and probe its pending draft through edits without touchi
   assert.equal(store.loadCurrentWorld().instances.length, 0);
   assert.equal(store.listProposals().length, 0);
 });
+
+test("simulate placement batches, check the draft and repair a collision before submitting", async () => {
+  const store = tempStore();
+  const ops = [{ op: "place", objectId: "cube", at: [0,0,0], spacing: [0.09,0,0], count: 2 }];
+  const client = new ScriptedClient([
+    { name: "run_script", args: { name: "cube",
+      code: 'const s=stack({w:2,d:2,h:2});s.box([0,0,0],[1,1,1],"#ff0000");return s;' } },
+    { name: "edit_scene", args: { ops, dryRun: true, support: true } },
+    { name: "edit_scene", args: { ops, dryRun: "false" } },
+    { name: "query_scene", args: {} },
+    { name: "edit_scene", args: { ops } },
+    { name: "validate_scene", args: {} },
+    { name: "edit_scene", args: { ops: [{ op: "move", instanceId: "cube#2", at: [0.15,0,0] }] } },
+    { name: "validate_scene", args: { clearance: 0.05, support: true } },
+    { name: "submit_proposal", args: { summary: "Two cubes, 5 cm apart" } },
+    "Done",
+  ]);
+  const result = await runAgentTurn({ store, client, userText: "Place two cubes with a 5 cm gap" });
+  assert.ok(client.toolNamesSeen[0].includes("validate_scene"));
+  const calls = result.run.toolCalls;
+  const trial = JSON.parse(calls[1].resultText!);
+  assert.equal(trial.checks.issues[0].kind, "intersection");
+  assert.match(calls[2].error!, /boolean/);
+  assert.equal(JSON.parse(calls[3].resultText!).total, 0);
+  assert.deepEqual(JSON.parse(calls[4].resultText!).created, trial.created);
+  assert.equal(JSON.parse(calls[5].resultText!).counts.introduced, 1);
+  assert.equal(JSON.parse(calls[7].resultText!).counts.introduced, 0);
+  assert.ok(result.proposalId);
+  assert.equal(store.loadCurrentWorld().instances.length, 0);
+});
