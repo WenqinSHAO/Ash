@@ -96,6 +96,28 @@ for mode in raw lamp; do
 done
 ```
 
+#### Branch 2 follow-up · Finding and switching lights
+
+- Apartment revision 57 yielded nine likely fixtures. Saint-Louis revision
+  10 yielded 128 placements of one unannotated model. Its pair of lanterns
+  has bright glass behind opaque metal. Bright voxels alone barely changed
+  the visible surface. The fallback separates regions across gaps and
+  includes the immediate outer shell. Agent review can replace that guess
+  with named parts or model-local boxes, or reject a model. Reuse those
+  decisions by saving the scene setup. No LLM call during rendering.
+- Run `node tests/lamp-bench.mjs /tmp/ash-lamps.png` for the fixed street
+  camera and paired frames. All 128 placements resolved. After warm-up,
+  median 200 × 150 render and PNG time over 20 camera angles was 51 ms
+  with the lamps disabled and 51 ms with them enabled. This measures a
+  warm street view with cached faces. It excludes transport and cold
+  setup and does not predict dense interior performance.
+- Scripted Chrome checks exercise a 128-placement list, automatic reveal
+  of parts, batch and individual switches, an agent preview and its undo,
+  default persistence and fixed canvas geometry at three window widths.
+  Agent checks use scripted tool calls. Real-model precision and recall on
+  unfamiliar models remain open. Track false positives, missed fixtures
+  and corrected emitter boxes per distinct model before automating more.
+
 ### 3 · Navigation and physical behaviour
 
 - A small floor slice can show walls, the current camera cone, saved views and the active change. Use a coarse extent or tiles for the overview. The rolling Walk grid covers only the immediate neighbourhood. Render the selected floor band so a roof or upper floor cannot obscure the room. Distinguish unknown space from empty space.

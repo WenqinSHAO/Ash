@@ -2,7 +2,7 @@
 //
 // Each opaque pixel of layer z is the unit cube [x,x+1] × [y,y+1] × [z,z+1].
 // The default is one unlit ray per pixel. Presentation passes are opt-in.
-import { LAMP_RADIUS_M, makeShader, resolveLamp, type Lighting, type RenderItem, type Emitter, type Blocked } from "./lighting.ts";
+import { LAMP_RADIUS_M, makeShader, resolveLamps, type Source, type Lighting, type RenderItem, type Emitter, type Blocked } from "./lighting.ts";
 import { multisample, type Sample } from "./sampling.ts";
 
 import {
@@ -67,6 +67,7 @@ export interface RenderMeta {
   size: [number, number];
   opaquePixels: number;
   lampActive?: boolean;
+  activeLamps?: number;
   perspective?: {
     eye: Vec3;
     yaw: number;
@@ -320,18 +321,27 @@ function perspectiveBox(a: AABB, eye: Vec3, basis: ReturnType<typeof perspective
 // The light sees a different set of blockers than the eye. Bin the whole
 // scene on a plane perpendicular to the sun, including off-screen roofs.
 function shadowTest(items: RenderItem[], bounds: AABB, options: RenderOptions,
-    metres: number, lamp?: Vec3): Blocked {
+    metres: number): Blocked {
   const {right:r,up:u} = cameraBasis(options.lighting!.azimuth,options.lighting!.elevation);
   const center = bounds.min.map((v,i) => (v+bounds.max[i])/2) as Vec3;
   const scale = 1020 / Math.hypot(...bounds.max.map((v,i) => v-bounds.min[i]));
   const bins = orthoTiles(items,1024,1024,center,scale,r,u);
-  const nearby: number[] = [];
-  if (lamp) items.forEach(({aabb},i) => {
-    if (lamp.every((v,k) => v>=aabb.min[k]-LAMP_RADIUS_M/metres && v<=aabb.max[k]+LAMP_RADIUS_M/metres)) nearby.push(i);
-  });
-  return ([x,y,z],[dx,dy,dz],limit,source,emits) => {
+  const blockers = new Map<Source,number[]>();
+  function nearby(source: Source) {
+    let list = blockers.get(source);
+    if (!list) {
+      list = [];
+      const radius = LAMP_RADIUS_M*source.reach/metres;
+      for (const [i,{aabb}] of items.entries()) {
+        if (source.center.every((v,k) => v>=aabb.min[k]-radius && v<=aabb.max[k]+radius)) list.push(i);
+      }
+      blockers.set(source,list);
+    }
+    return list;
+  }
+  return ([x,y,z],[dx,dy,dz],limit,source) => {
     const a = x-center[0], b = y-center[1], c = z-center[2];
-    const candidates = source ? nearby : bins(512+scale*(a*r[0]+b*r[1]+c*r[2]),512-scale*(a*u[0]+b*u[1]+c*u[2]));
+    const candidates = source ? nearby(source) : bins(512+scale*(a*r[0]+b*r[1]+c*r[2]),512-scale*(a*u[0]+b*u[1]+c*u[2]));
     for (const i of candidates) {
       const item = items[i];
       const {object,origin,yaw,scale:s,aabb} = item;
@@ -340,7 +350,7 @@ function shadowTest(items: RenderItem[], bounds: AABB, options: RenderOptions,
       const [lx,ly] = worldToLocalPoint((x-origin[0])/s,(y-origin[1])/s,object.w,object.d,yaw);
       const [vx,vy] = worldToLocalVector(dx,dy,yaw);
       if (firstOpaque(object,lx,ly,(z-origin[2])/s,vx/s,vy/s,dz/s,t[0],t[1],origin[2],s,
-          options.clip,limit,item === source ? emits : undefined)) return true;
+          options.clip,limit,item === source?.item ? source.transparent : undefined)) return true;
     }
     return false;
   };
@@ -543,16 +553,16 @@ function rendererForItems(items: RenderItem[], metres: number) {
   if (!bounds) throw new Error("nothing to render");
   let previous: string | undefined;
   let shade: Shader | undefined;
-  let lampActive = false;
+  let activeLamps = 0;
   return (options: RenderOptions): RenderResult => {
     const [w,h] = validateSize(options.size);
     const key = options.lighting ? JSON.stringify([options.lighting,options.clip]) :
       options.quality === "edges" ? "geometry" : undefined;
     if (key !== previous) {
-      const lamp = resolveLamp(items,options.lighting?.lamp,options.clip);
-      const blocked = options.lighting?.shadows ? shadowTest(items,bounds,options,metres,lamp?.center) : undefined;
-      shade = key ? makeShader(items,metres,options.lighting,lamp,blocked) : undefined;
-      lampActive = !!lamp;
+      const lamps = resolveLamps(items,options.lighting,options.clip);
+      const blocked = options.lighting?.shadows ? shadowTest(items,bounds,options,metres) : undefined;
+      shade = key ? makeShader(items,metres,options.lighting,lamps.sources,blocked) : undefined;
+      activeLamps = lamps.count;
       previous = key;
     }
     const render = (sample: Sample) => {
@@ -561,7 +571,10 @@ function rendererForItems(items: RenderItem[], metres: number) {
         : renderOrthoItems(items,bounds,options,sample,shader);
     };
     const result = options.quality ? multisample(w,h,options.quality,render) : render({x:.5,y:.5});
-    if (options.lighting?.lamp) result.meta.lampActive = lampActive;
+    if (options.lighting?.lamp || options.lighting?.lamps) {
+      result.meta.lampActive = activeLamps>0;
+      result.meta.activeLamps = activeLamps;
+    }
     return result;
   };
 }

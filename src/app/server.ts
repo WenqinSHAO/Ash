@@ -199,6 +199,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
   const model = mock ? "mock-apartment" : configuredDeepSeekModel();
   const visionCapable = mock ? true : modelSupportsVision(model);
   const webEnabled = webToolsEnabledFromEnv();
+  const fixturesModule = stripTypeScriptTypes(fs.readFileSync(path.join(HERE, "../core/fixtures.ts"), "utf8"));
   const walkModule = stripTypeScriptTypes(fs.readFileSync(path.join(HERE, "../core/walk.ts"), "utf8"));
   const indexHtml = fs.readFileSync(INDEX_HTML_PATH, "utf8");
   const makeClient = options.makeClient ?? ((): AgentClient => (mock ? new MockDeepSeekClient() : new DeepSeekClient()));
@@ -283,6 +284,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
     const brief = store.loadBrief();
     return {
       views: store.listViews(),
+      sceneLight:store.loadSceneLight(),
       brief: {
         version: brief.version, entries: brief.entries, canUndo: !!brief.previous,
         groups: (world.groups ?? []).map(({ id, label }) => ({ id, label })),
@@ -339,7 +341,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
   }
 
   const viewportRenderer = new ViewportRenderer();
-  async function renderForUI(url: URL) {
+  async function renderForUI(url: URL, postedLighting?: unknown) {
     const view = url.searchParams.get("view") ?? "accepted";
     if (view !== "accepted" && view !== "proposal" && view !== "object") {
       throw new HttpError(400, "view must be accepted, proposal or object");
@@ -385,8 +387,8 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         !(url.searchParams.has("center") && url.searchParams.has("scale"))) {
       throw new HttpError(400, "No placed geometry yet — ask the agent to build and place something first.");
     }
-    let light: unknown;
-    if (url.searchParams.has("lighting")) {
+    let light = postedLighting;
+    if (postedLighting === undefined && url.searchParams.has("lighting")) {
       try { light = JSON.parse(url.searchParams.get("lighting")!); }
       catch { throw new HttpError(400, "Invalid lighting JSON"); }
     }
@@ -394,7 +396,9 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
     const mpu = world.metersPerUnit ?? 1;
     const key = sceneKey(proposalId, item);
     const object = objectId ? world.objects[objectId] : undefined;
-    const renderKey = JSON.stringify([projectDir, key, objectId, variant, object?.hash, object?.density]);
+    // Part boxes may change independently from the geometry snapshot.
+    const parts = Object.values(world.objects).map(o=>o.parts?.map(p=>[p.id,p.boxes]));
+    const renderKey = JSON.stringify([projectDir, key, objectId, variant, object?.hash, object?.density,parts]);
     const projection = url.searchParams.get("projection") ?? "orthographic";
     if (projection !== "orthographic" && projection !== "perspective") {
       throw new HttpError(400, "projection must be orthographic or perspective");
@@ -436,7 +440,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       return {
         png,
         meta: {
-          ...style, lampActive:img.meta.lampActive,
+          ...style, lampActive:img.meta.lampActive, activeLamps:img.meta.activeLamps,
           view,
           proposalId,
           sceneKey: key,
@@ -485,7 +489,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
     const ms = performance.now() - t0;
     const png = img.png;
     const meta = {
-      ...style, lampActive:img.meta.lampActive,
+      ...style, lampActive:img.meta.lampActive, activeLamps:img.meta.activeLamps,
       diff,
       sceneKey: key,
       ...(clipM ? { clipMetres: clipM } : {}),
@@ -908,7 +912,17 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
     const url = new URL(req.url ?? "/", `http://${req.headers.host ?? host}`);
     const method = req.method ?? "GET";
 
-    if (method === "GET" || method === "HEAD") {
+    // Large lighting setups cannot safely travel in a URL or HTTP header.
+    const renderPost = method === "POST" && url.pathname === "/api/render";
+    let postedLighting: unknown;
+    if (renderPost) {
+      const original = store;
+      const body = await readJsonBody(req);
+      if (original !== store) throw new HttpError(409,"Project changed");
+      if (!body.lighting) throw new HttpError(400,"Expected lighting settings");
+      postedLighting = body.lighting;
+    }
+    if (method === "GET" || method === "HEAD" || renderPost) {
       if (url.pathname === "/" || url.pathname === "/index.html") {
         res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
         res.end(indexHtml);
@@ -919,9 +933,15 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         res.end();
         return;
       }
-      if (url.pathname === "/walk.js") {
+      if (url.pathname === "/api/light-preview") {
+        const run = store.getRun(url.searchParams.get("runId") ?? "");
+        if (!run?.lightPreview) throw new HttpError(404,"Lighting preview unavailable");
+        sendJson(res,200,{lighting:run.lightPreview});
+        return;
+      }
+      if (url.pathname === "/walk.js" || url.pathname === "/fixtures.js") {
         res.writeHead(200, { "Content-Type": "text/javascript", "Cache-Control": "no-store" });
-        res.end(walkModule);
+        res.end(url.pathname === "/walk.js" ? walkModule : fixturesModule);
         return;
       }
       if (url.pathname === "/api/checks") {
@@ -968,7 +988,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       if (url.pathname === "/api/render") {
         const capture = url.searchParams.get("capture") === "1";
         const revision = capture ? store.info().currentRevision : undefined;
-        const { png: frame, meta } = await renderForUI(url);
+        const { png: frame, meta } = await renderForUI(url,postedLighting);
         if (capture && url.searchParams.get("sceneKey") !== meta.sceneKey) {
           throw new HttpError(409, "View changed. Capture again.");
         }
@@ -979,7 +999,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
           "Content-Length": String(png.length),
           "Cache-Control": "no-store",
           // An instance ID in a lamp anchor may contain non-ASCII text.
-          "X-Ash-Meta": JSON.stringify(meta).replace(/[^\x20-\x7e]/g, c => "\\u"+c.charCodeAt(0).toString(16).padStart(4,"0")),
+          "X-Ash-Meta": JSON.stringify(renderPost ? {...meta,lighting:undefined} : meta).replace(/[^\x20-\x7e]/g, c => "\\u"+c.charCodeAt(0).toString(16).padStart(4,"0")),
         });
         res.end(png);
         return;
@@ -1092,6 +1112,19 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       });
       const info: ReferenceMeta & { url: string } = { ...meta, url: `/references/${meta.filename}` };
       sendJson(res, 200, { ok: true, reference: info });
+      return;
+    }
+
+    if (url.pathname === "/api/scene-light") {
+      const body = await mutationBody(req);
+      const current = store.loadSceneLight();
+      if (body.projectId !== path.basename(projectDir) || body.snapshotId !== store.snapshotId() ||
+          body.version !== current.version) throw new HttpError(409,"Scene lighting changed. Refresh and retry.");
+      if (typeof body.enabled !== "boolean" || !body.lighting) throw new HttpError(400,"Expected scene lighting");
+      const sceneLight = {version:current.version+1, enabled:body.enabled,
+        lighting:presentation(body.lighting,undefined).lighting};
+      store.saveSceneLight(sceneLight);
+      sendJson(res,200,{sceneLight});
       return;
     }
 
@@ -1249,6 +1282,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         if (next.instanceId || next.objectId) selection = next;
       }
       const { selectionGroups, modelRefs, refIds, viewport } = messageContext(body);
+      const {lighting} = presentation(body.lighting,undefined);
       const runId = newId("run");
       const client = makeClient();
       activeRun = { id: runId, startedAt: new Date().toISOString(), request: text.slice(0, 300), activity: [] };
@@ -1258,7 +1292,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         runId,
         userText: text,
         referenceIds: refIds,
-        viewport,
+        viewport,lighting,
         ...(selection ? { selection } : {}),
         ...(selectionGroups.length ? { selections: selectionGroups } : {}),
         ...(modelRefs.length ? { modelRefs } : {}),

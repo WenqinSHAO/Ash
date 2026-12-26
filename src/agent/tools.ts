@@ -40,6 +40,21 @@ export function buildToolSchemas(webEnabled: boolean, planningOnly = false): Ope
     fn("read_history","Retrieve up to six earlier messages in this chat if a follow-up needs them. Offset counts messages backwards from the start of this turn.", {
       type:"object", additionalProperties:false, properties:{ offset:{type:"integer",minimum:0} },
     }),
+    fn("scene_lighting","List fixtures by model, classify shared emitter regions or adjust a lighting preview. List with includeUnmatched for discovery, objectId for local details. Classify replaces anchors of those models with named parts or inclusive local voxel boxes (one per bulb), or excludes a model. Adjust on/power by all, model or instance IDs. Preview only.", {
+      type:"object",additionalProperties:false,required:["action"],properties:{
+        action:{type:"string",enum:["list","classify","adjust"]},
+        includeUnmatched:{type:"boolean"},offset:{type:"integer",minimum:0},
+        objectId:{type:"string"},instanceIds:{type:"array",items:{type:"string"}},all:{type:"boolean"},
+        on:{type:"boolean"},power:{type:"number",minimum:0,maximum:3},
+        sky:{type:"number",minimum:0,maximum:1.5},sun:{type:"number",minimum:0,maximum:1.5},
+        azimuth:{type:"number",minimum:0,maximum:360},elevation:{type:"number",minimum:5,maximum:90},
+        shadows:{type:"boolean"},haze:{type:"number",minimum:0,maximum:1},
+        rules:{type:"array",maxItems:32,items:{type:"object",additionalProperties:false,required:["objectId"],properties:{
+          objectId:{type:"string"},exclude:{type:"boolean"},parts:{type:"array",items:{type:"string"}},
+          boxes:{type:"array",items:{type:"array",minItems:6,maxItems:6,items:{type:"integer",minimum:0}}},
+        }}},
+      },
+    }),
     fn("validate_scene", "Compare draft to accepted geometry. Find duplicate placements and actual occupied voxel intersections. Advisory findings are introduced, existing or resolved. Use nextOffset to page.", {
       type: "object", additionalProperties: false,
       properties: { ...checks, scope: { type: "string", enum: ["changes", "scene"], description: "Default changes. scene includes unaffected placements." } },

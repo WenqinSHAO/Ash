@@ -1,3 +1,6 @@
+import { sceneLighting } from "./lighting.ts";
+import { daylight } from "../core/fixtures.ts";
+import type { Lighting } from "../core/lighting.ts";
 // Thin in-process agent harness: build context, run the model/tool loop against
 // a turn draft, execute the tools, record everything, return the result.
 
@@ -64,6 +67,7 @@ export interface ActivityEntry {
 }
 
 export interface RunAgentTurnOptions {
+  lighting?: Lighting;
   store: ProjectStore;
   /** Optional pre-allocated run id (used by the app server for live status). */
   runId?: string;
@@ -126,6 +130,7 @@ function buildSystemPrompt(webEnabled: boolean, opts: RunAgentTurnOptions, budge
 HOW WORK WORKS
 - Start from the current scene and request. Use read_history only to resolve a follow-up. Past chat is not a standing instruction.
 ${opts.objectEdit || opts.planStep ? "" : "- When the user explicitly sets a continuing design rule (e.g. always use warm lighting), call remember_instruction with the exact clause and its scope. Mention the saved rule briefly. Never save a one-off experiment or an inferred preference."}
+${opts.objectEdit ? "" : "- For lighting use scene_lighting. List before adjusting. When asked to find light sources, inspect uncertain models once via list(objectId), list_parts or read_object_script. Classify real emitters only. Apply one model rule across all its placements. For lighting alone finish without submit_proposal. The user can preview in chat and save as scene default. Agent renders stay unlit."}
 - The accepted world is frozen for the turn. A revision draft includes the pending After changes. You work in a private draft where run_script builds objects, edit_scene places/moves/removes instances, render_view and inspect_object let you look. Nothing you do affects the accepted world.
 - To get anything into the world you must call \`submit_proposal\` once. It turns the draft diff into named, typed changes (add/replace object, place/move/remove instance) with before/after preview images that the user reviews. The user accepts or rejects each change; acceptance is the only way the world changes.
 - After submit_proposal, do not edit further. Finish the turn with one short, helpful final message (in the user's language) summarising what you did, key dimensions/assumptions, and that the proposal awaits review.
@@ -762,6 +767,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
     }
   };
 
+  let lightPreview: Lighting | undefined;
   const readOnlyAfterPlan = new Set([
     "read_history",
     "read_reference",
@@ -808,7 +814,12 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
         argsObj = parseArgs(rawArgs);
         recordArgs = argsObj;
         if (name === "read_history") result = readHistory(history,proposalsBefore,argsObj);
-        else if (name === "remember_instruction") {
+        else if (name === "scene_lighting") {
+          if (session.submitted) throw Error("Finish the turn after submission");
+          const update = sceneLighting(session.currentWorld(),lightPreview ?? opts.lighting ?? store.loadSceneLight().lighting ?? daylight,argsObj);
+          if (update.preview) lightPreview = update.preview;
+          result = {text:update.text};
+        } else if (name === "remember_instruction") {
           if (stepPlan || session.submitted) throw Error("Save instructions only during a user request before submission.");
           result = rememberInstruction(store,baseWorld,userMessage,argsObj);
         } else if (name === "web_search") result = await runWebSearch(client, argsObj, webEnabled);
@@ -1025,6 +1036,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
 
   const assistantText = answer || (proposal ? "Proposal submitted for review." : "Done.");
   const assistantMessage: ChatMessage = {
+    ...(lightPreview && !error ? {lightPreview:true} : {}),
     id: newId("m"),
     role: "assistant",
     text: assistantText,
@@ -1039,6 +1051,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
   store.appendChatMessage(assistantMessage);
 
   const run: RunRecord = {
+    ...(lightPreview && !error ? {lightPreview} : {}),
     id: runId,
     createdAt,
     finishedAt: new Date().toISOString(),

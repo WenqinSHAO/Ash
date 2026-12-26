@@ -394,7 +394,16 @@
   .seg button { padding:4px 7px; font-size:11px; }
   .seg:empty,#reviewChanges:empty,#planActions:empty,#reviewActions:empty,.plan-actions:empty,.chips:empty { display:none; }
   .viewport-toolbar { gap:6px 10px; padding:8px 10px; }
-  #vpStats { font:10px var(--mono); white-space:normal; overflow-wrap:anywhere; }
+  #vpStats { font:10px/14px var(--mono); flex:0 0 100%; min-width:0; height:14px; overflow:hidden; text-overflow:ellipsis; }
+  #clipVal { min-width:7ch; }
+  #fixtureTools { padding:6px 9px; border-bottom:1px solid var(--line); }
+  #fixtureTools .row { display:flex; gap:5px; align-items:center; }
+  #fixtureTools .row button { flex:1; font-size:11px; }
+  #fixtureTools select,#lampList { width:100%; min-width:0; margin:6px 0; }
+  #fixtureCount { font:10px var(--mono); color:var(--muted); margin:6px 0; }
+  .fixture-switch { margin-top:5px; font-size:11px; }
+  #saveSceneLight,#restoreSceneLight { font-size:11px; }
+  .light-preview { margin-top:6px; }
   .viewport-body {
     container-type:size; background:radial-gradient(#393730 0.8px, transparent 1px) 0 0/14px 14px, var(--bg);
   }
@@ -553,24 +562,36 @@
         <summary>Scene groups</summary>
         <div id="groupList"></div>
       </details>
+      <div id="fixtureTools" hidden>
+        <div class="row"><button id="fixtureFilter">Lights</button><button id="askFixtures" title="Draft a request to check all models for light sources">Ask Ash</button></div>
+        <div id="fixtureBatch" hidden>
+          <select id="fixtureModel" aria-label="Filter fixtures by model"></select>
+          <div class="row"><button id="fixturesOn">All on</button><button id="fixturesOff">All off</button></div>
+          <div id="fixtureCount"></div>
+        </div>
+      </div>
       <div class="tab-body" id="tabBody"></div>
       <div class="tab-body" id="lightTools" hidden>
         <div class="hist-section">Light &amp; atmosphere</div>
         <div class="row"><button id="unlit">Unlit</button><button id="lit">Lit</button></div>
         <p id="lightHelp">Save the look with a camera in Views. Diff always uses authored colours.</p>
+        <div class="row"><button id="saveSceneLight">Save for scene</button><button id="restoreSceneLight">Restore scene</button></div>
+        <p id="ruleInfo" hidden></p>
         <section>
           <div class="row"><button id="daylight">Daylight</button><button id="outdoor">Outdoors</button><button id="dusk">Dusk</button></div>
           <div id="lightSliders"></div>
           <label><input id="shadows" type="checkbox" /> Cast shadows</label>
         </section>
         <section id="lampSection">
-          <div class="hist-section">Warm lamp</div>
+          <div class="hist-section">Warm lights</div>
+          <button id="showFixtures">Manage scene lights</button>
+          <select id="lampList" aria-label="Configured light" hidden></select>
           <div id="lampControls" hidden>
             <div id="lampName"></div>
             <div class="row"><button id="lampSwitch"></button><button id="removeLamp">Remove</button></div>
             <label>Power <output id="lampValue"></output><input type="range" min="0" max="3" step=".05" id="lampPower" /></label>
           </div>
-          <p>Pick a bulb part, a pin or one small placement. The latest selection anchors one light.</p>
+          <p>Pick a bulb part, a pin or one small placement. Add the selection as another source.</p>
           <button id="useLamp">Use selection</button>
         </section>
         <section>
@@ -715,6 +736,7 @@
 <div id="lightbox"><img id="lightboxImg" alt="" /></div>
 
 <script type="module">
+import { daylight, lightTargets, lampsOf, withLamps, switchFixtures, anchorKey } from "/fixtures.js";
 import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   navFloorHeight, bodyCollides as navBodyCollides, findWalkStart as navFindWalkStart,
   moveWalk as navMoveWalk } from "/walk.js";
@@ -753,7 +775,8 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     return out;
   }
 
-  const daylight = {sky:.78,sun:.52,azimuth:310,elevation:40,haze:0,shadows:true};
+  let pendingReveal = "", fixtureFilter = false, fixtureModel = "", currentLamp = "";
+  let savingLight = false, previousLook, lightEpoch = 0;
   let light = {...daylight}, lit = false, smooth = false;
 
   const state = {
@@ -1034,10 +1057,14 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   function applyState(data, advance) {
     const prev = state.data;
     state.data = data;
-    if (prev && prev.project.id !== data.project.id) {
+    if (!prev || prev.project.id !== data.project.id) {
       $("briefDialog").close();
-      light = {...daylight};
-      lit = smooth = false;
+      lightEpoch++;
+      light = structuredClone(data.sceneLight.lighting ?? daylight);
+      lit = data.sceneLight.enabled;
+      smooth = fixtureFilter = false;
+      currentLamp = fixtureModel = pendingReveal = "";
+      previousLook = undefined;
     }
     if (prev?.project.id === data.project.id && prev.brief.version !== data.brief.version &&
         data.brief.entries.some(e => e.source && !prev.brief.entries.some(old => old.id === e.id && old.source === e.source))) {
@@ -1386,6 +1413,64 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   }
   $("sceneGroups").addEventListener("toggle", refreshGroups);
 
+  function sceneFixtures() {
+    const {objects,instances} = state.data.world;
+    return lightTargets({objects:Object.fromEntries(objects.map(o=>[o.id,o])),instances},light);
+  }
+  function showFixtures(enabled) {
+    fixtureFilter = enabled;
+    fixtureModel = pendingReveal = "";
+    state.tab = "instances";
+    renderSidebar();
+    $("tabBody").scrollTop = 0;
+  }
+  $("fixtureFilter").onclick = () => showFixtures(!fixtureFilter);
+  $("showFixtures").onclick = () => showFixtures(true);
+  $("fixtureModel").onchange = e => {
+    fixtureModel = e.target.value;
+    renderSidebar();
+    $("tabBody").scrollTop = 0;
+  };
+  $("askFixtures").onclick = () => {
+    const input = $("chatInput");
+    if (input.value.trim() || state.composerTarget || state.chatTab !== "scene") {
+      return toast("Use an empty Scene message outside review to ask about lights.");
+    }
+    input.value = "Find the light sources in this scene. Review all placed models, including unmatched ones. Classify bulbs and illuminated parts once per model, exclude false matches and preview the fixture list. Keep the existing switches and geometry.";
+    input.dispatchEvent(new Event("input"));
+    input.focus();
+  };
+  function switchBatch(targets,on) {
+    try {
+      light = switchFixtures(light,targets,on);
+      changeLight(on || lit);
+      renderSidebar();
+    } catch (e) { toast(e.message,true); }
+  }
+  function renderFixtures() {
+    const candidates = sceneFixtures();
+    const byId = new Map(candidates.map(f=>[f.instanceId,f]));
+    const active = new Set(lampsOf(light).filter(l=>l.on && l.power).map(l=>l.instanceId));
+    const models = new Map();
+    for (const f of candidates) models.set(f.objectId,(models.get(f.objectId) || 0)+1);
+    if (!models.has(fixtureModel)) fixtureModel = "";
+    if (pendingReveal && (!byId.has(pendingReveal) || fixtureModel && byId.get(pendingReveal).objectId !== fixtureModel)) {
+      fixtureFilter = false;
+    }
+    $("fixtureFilter").textContent = "Lights · "+candidates.length;
+    $("fixtureFilter").classList.toggle("active",fixtureFilter);
+    $("fixtureFilter").setAttribute("aria-pressed",String(fixtureFilter));
+    $("fixtureBatch").hidden = !fixtureFilter;
+    $("fixtureModel").replaceChildren(new Option("All fixtures",""),...[...models].map(([id,count])=>new Option(id+" · "+count,id)));
+    $("fixtureModel").value = fixtureModel;
+    const shown = candidates.filter(f=>!fixtureModel || f.objectId===fixtureModel);
+    $("fixturesOn").disabled = $("fixturesOff").disabled = !shown.length;
+    $("fixturesOn").onclick = () => switchBatch(shown,true);
+    $("fixturesOff").onclick = () => switchBatch(shown,false);
+    $("fixtureCount").textContent = shown.filter(f=>active.has(f.instanceId)).length+" / "+shown.length+" on"+(lit ? "" : " · unlit view");
+    return {byId,active};
+  }
+
   function renderSidebar() {
     const d = state.data;
     if (!d) return;
@@ -1421,11 +1506,15 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       b.classList.toggle("active", tab === state.tab);
     }
     renderViews();
+    $("fixtureTools").hidden = state.tab !== "instances";
     if (state.tab === "instances") {
+      const {byId,active} = renderFixtures();
+      const scroll = body.scrollTop;
+      let reveal;
       body.innerHTML = "";
       const hint = document.createElement("div");
       hint.className = "tab-hint";
-      hint.textContent = "Accepted placements · Click to select multiple";
+      hint.textContent = fixtureFilter ? "Switches affect the filtered placements. Save defaults in Light." : "Accepted placements · Click to select multiple";
       body.appendChild(hint);
       if (d.world.instances.length === 0) {
         const note = document.createElement("div");
@@ -1439,7 +1528,14 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
         if (g.kind === "instances" && g.raw && g.raw.kind === "instances") for (const id of g.raw.instanceIds) selectedInstanceIds.add(id);
       }
       for (const inst of d.world.instances) {
+        const fixture = byId.get(inst.id);
+        if (fixtureFilter && (!fixture || fixtureModel && fixture.objectId !== fixtureModel)) continue;
         const div = document.createElement("div");
+        div.dataset.instance = inst.id;
+        if (pendingReveal === inst.id) {
+          state.openParts.add(inst.id);
+          reveal = div;
+        }
         div.className = "list-item" + (selectedInstanceIds.has(inst.id) ? " selected" : "");
         const c = inst.centreMetres || [0, 0, 0];
         const f = inst.footprintMetres || [0, 0];
@@ -1449,6 +1545,15 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
         div.addEventListener("click", () => {
           void toggleInstanceSelection(inst.id);
         });
+        if (fixture && fixtureFilter) {
+          const toggle = document.createElement("button");
+          const on = active.has(inst.id);
+          toggle.className = "fixture-switch"+(on ? " active" : "");
+          toggle.textContent = (on ? "On" : "Off")+" · "+(fixture.parts.join(", ") ||
+            (fixture.automatic ? (light.rules?.some(r=>r.objectId===inst.objectId) ? "mapped" : "inferred") : "custom"));
+          toggle.onclick = e => { e.stopPropagation(); switchBatch([fixture],!on); };
+          div.append(toggle);
+        }
         const obj = d.world.objects.find((o) => o.id === inst.objectId);
         if (obj) {
           const parts = obj.parts || [];
@@ -1469,6 +1574,17 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
         }
         body.appendChild(div);
       }
+      body.scrollTop = scroll;
+      if (reveal) {
+        // Scroll only the placement list. Keep the viewport, camera and composer fixed.
+        const row = reveal.getBoundingClientRect(), panel = body.getBoundingClientRect();
+        const last = state.selections.at(-1)?.raw;
+        const target = last?.kind==="part" && last.instanceId===pendingReveal &&
+          [...reveal.querySelectorAll(".part-chip")].find(b=>b.dataset.part===last.partId);
+        const rect = target ? target.getBoundingClientRect() : row;
+        if (rect.top < panel.top || rect.bottom > panel.bottom) body.scrollTop += rect.top-panel.top;
+      }
+      pendingReveal = "";
     } else if (state.tab === "objects") {
       body.innerHTML = "";
       const inspected = state.inspectedObjectId ? d.world.objects.find((o) => o.id === state.inspectedObjectId) : null;
@@ -2074,6 +2190,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       row.style.paddingLeft = depth * 12 + "px";
       const chip = document.createElement("button");
       chip.type = "button";
+      chip.dataset.part = part.id;
       chip.className = "part-chip" + (isPartSelected(objectId, part.id, instanceId) ? " selected" : "");
       chip.title = `${part.kind} · ${part.id}${instanceId ? " on " + instanceId : " (all placements)"}`;
       chip.innerHTML = `<span class="pkind">${esc(part.kind)}</span>${esc(part.label || part.id)}`;
@@ -2147,6 +2264,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
         state.selections.length + 1,
       );
       state.selections.push(group);
+      if (instanceId) pendingReveal = instanceId;
       selectionsChanged();
     } catch (err) {
       toast(err.message || String(err), true);
@@ -2155,7 +2273,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
 
   // ------------------------------------------------------------- walk mode
 
-  // Project bookmarks carry only camera parameters. Choosing one keeps the
+  // Project bookmarks carry camera and display settings. Choosing one keeps the
   // current revision, proposal, review item and comment target intact.
   let pairedRef = "";
   let viewBusy = false;
@@ -2199,6 +2317,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   }
   function changeLight(enabled, preview=false) {
     lit = enabled;
+    lightEpoch++;
     renderLight();
     if (vp.mode === "proposal" && state.diff) return;
     clearTimeout(vp.settleTimer);
@@ -2230,15 +2349,68 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   function lampLabel(lamp) {
     return lamp.instanceId + (lamp.partId ? " / "+lamp.partId : lamp.voxel ? " ["+lamp.voxel.join(", ")+"]" : "");
   }
+  function selectedLamp() {
+    const lamps = lampsOf(light);
+    return lamps.find(l=>anchorKey(l)===currentLamp) ?? lamps.at(-1);
+  }
+  $("lampList").onchange = e => { currentLamp = e.target.value; renderLight(); };
   $("useLamp").onclick = () => {
     const anchor = lampAnchor();
     if (!anchor) return;
-    light.lamp = {...anchor,on:true,power:light.lamp?.power ?? 1.6};
-    changeLight(true);
+    currentLamp = anchorKey(anchor);
+    const lamps = lampsOf(light);
+    const existing = lamps.find(l=>anchorKey(l)===currentLamp);
+    try {
+      if (existing) existing.on = true;
+      else light = withLamps(light,[...lamps,{...anchor,on:true,power:1.6}]);
+      changeLight(true);
+    } catch (e) { toast(e.message,true); }
   };
-  $("lampSwitch").onclick = () => { light.lamp.on = !light.lamp.on; changeLight(true); };
-  $("removeLamp").onclick = () => { delete light.lamp; changeLight(lit); };
-  $("lampPower").oninput = e => { light.lamp.power = Number(e.target.value); changeLight(true,true); };
+  $("lampSwitch").onclick = () => { const lamp = selectedLamp(); lamp.on = !lamp.on; changeLight(true); };
+  $("removeLamp").onclick = () => {
+    const lamp = selectedLamp();
+    light = withLamps(light,lampsOf(light).filter(l=>l!==lamp));
+    changeLight(lit);
+  };
+  $("lampPower").oninput = e => { selectedLamp().power = Number(e.target.value); changeLight(true,true); };
+  $("saveSceneLight").onclick = async () => {
+    const {project,revision,sceneLight} = state.data;
+    savingLight = true;
+    renderLight();
+    try {
+      const result = await fetchJson("/api/scene-light",{method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({projectId:project.id,snapshotId:revision.snapshotId,version:sceneLight.version,enabled:lit,lighting:light})});
+      if (project.id!==state.data.project.id) return;
+      state.data.sceneLight = result.sceneLight;
+      toast("Saved lighting for "+project.name);
+    } catch (e) { toast(e.message,true); }
+    finally { savingLight = false; renderLight(); }
+  };
+  $("restoreSceneLight").onclick = () => {
+    const saved = state.data.sceneLight;
+    light = structuredClone(saved.lighting ?? daylight);
+    changeLight(saved.enabled);
+  };
+  async function tryLighting(runId) {
+    const project = state.data.project.id;
+    try {
+      if (previousLook?.runId === runId) {
+        light = previousLook.light;
+        lit = previousLook.lit;
+        previousLook = undefined;
+      } else {
+        const result = await fetchJson("/api/light-preview?runId="+encodeURIComponent(runId));
+        if (project !== state.data.project.id) return;
+        previousLook = {runId,light,lit};
+        light = result.lighting;
+        lit = true;
+      }
+      if (state.diff) compare("after");
+      changeLight(lit);
+      showFixtures(true);
+      renderChat();
+    } catch (e) { toast(e.message,true); }
+  }
   function renderLight() {
     const open = state.tab === "light";
     const diff = vp.mode === "proposal" && state.diff;
@@ -2260,7 +2432,21 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     const target = lampAnchor();
     $("useLamp").disabled = !target;
     $("useLamp").textContent = target ? "Use "+lampLabel(target) : "Select a light source";
-    const lamp = light.lamp;
+    $("saveSceneLight").disabled = savingLight || !!state.data.activeRun;
+    $("ruleInfo").hidden = !light.rules?.length;
+    $("ruleInfo").textContent = (light.rules?.length ?? 0)+" model rules · see Scene → Lights";
+    const lamp = selectedLamp();
+    const lamps = lampsOf(light);
+    const list = $("lampList");
+    list.hidden = lamps.length<2;
+    if (lamp) {
+      const signature = JSON.stringify(lamps.map(l=>[anchorKey(l),l.on]));
+      if (list.dataset.signature !== signature) {
+        list.replaceChildren(...lamps.map(l=>new Option((l.on ? "● " : "○ ")+lampLabel(l),anchorKey(l))));
+        list.dataset.signature = signature;
+      }
+      list.value = anchorKey(lamp);
+    }
     $("lampControls").hidden = !lamp;
     if (lamp) {
       $("lampName").textContent = lampLabel(lamp);
@@ -2891,7 +3077,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     const rec = vp.mode === "object" && vp.objectId ? state.data?.objectEdits?.[vp.objectId] : null;
     return [
       state.cameraMode, state.viewEpoch,
-      vp.mode === "proposal" && state.diff ? "" : JSON.stringify([lit ? light : null,smooth]),
+      vp.mode === "proposal" && state.diff ? "" : lightEpoch,
       vp.mode,
       vp.mode === "proposal" ? vp.proposalId || "" : "",
       vp.mode === "proposal" && state.diff ? "diff" : "",
@@ -2912,7 +3098,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     const q = new URLSearchParams();
     q.set("view", vp.mode);
     if (!(vp.mode === "proposal" && state.diff)) {
-      if (lit) q.set("lighting",JSON.stringify(vp.mode === "object" ? {...light,lamp:undefined} : light));
+      if (lit) q.set("lighting",JSON.stringify(vp.mode === "object" ? {...light,lamp:undefined,lamps:undefined,rules:undefined} : light));
       if (smooth && !fast) q.set("quality","edges");
     }
     if (vp.mode === "proposal" && vp.proposalId) {
@@ -2962,9 +3148,19 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   const comparisonFrames = new Map();
   async function reviewFrame(url, key) {
     if (key && comparisonFrames.has(key)) return comparisonFrames.get(key);
-    const res = await fetch(url, { cache: "no-store" });
+    const request = new URL(url,location.href);
+    const lighting = request.searchParams.get("lighting");
+    const options = {cache:"no-store"};
+    if (lighting && request.href.length > 2000) {
+      request.searchParams.delete("lighting");
+      options.method = "POST";
+      options.headers = {"Content-Type":"application/json"};
+      options.body = JSON.stringify({lighting:JSON.parse(lighting)});
+    }
+    const res = await fetch(request, options);
     if (!res.ok) throw new Error(await res.text().catch(() => "") || "HTTP " + res.status);
     const frame = { meta:JSON.parse(res.headers.get("X-Ash-Meta") || "null"), blob:await res.blob() };
+    if (options.method && !frame.meta.diff) frame.meta.lighting = JSON.parse(lighting);
     if (key && frame.meta?.sceneKey === sceneKey(currentProposalViewId())) {
       if (comparisonFrames.size >= 3) comparisonFrames.delete(comparisonFrames.keys().next().value);
       comparisonFrames.set(key, frame);
@@ -3024,12 +3220,15 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
         }
         updateViewportStats(meta);
         if (meta.lighting) {
-          $("vpStats").textContent += meta.lampActive ? " · lit + lamp" : " · lit";
-          if (meta.lighting.lamp?.on && meta.lighting.lamp.power > 0 && !meta.lampActive && vp.mode !== "object") {
-            $("vpStats").textContent += " · lamp missing or clipped";
+          $("vpStats").textContent += meta.activeLamps>1 ? " · lit + "+meta.activeLamps+" lights" :
+            meta.lampActive ? " · lit + lamp" : " · lit";
+          const missing = lampsOf(meta.lighting).filter(l=>l.on && l.power).length-(meta.activeLamps ?? 0);
+          if (missing > 0 && vp.mode !== "object") {
+            $("vpStats").textContent += " · "+missing+" missing or clipped";
           }
         }
         if (meta.quality) $("vpStats").textContent += " · smooth";
+        $("vpStats").title = $("vpStats").textContent;
       }
       drawOverlay();
     } catch (err) {
@@ -3410,6 +3609,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   function clearSelections() {
     selectionEpoch++;
     if (!state.selections.length) return;
+    pendingReveal = "";
     state.selections = [];
     selectionsChanged();
   }
@@ -3447,6 +3647,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       const group = await resolveSelectionSeed({ kind: "instances", instanceIds: nextIds }, index);
       if (existingIdx >= 0) state.selections[existingIdx] = group;
       else state.selections.push(group);
+      if (!currentIds.includes(id)) pendingReveal = id;
       selectionsChanged();
     } catch (err) {
       toast(err.message || String(err), true);
@@ -4548,6 +4749,13 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       }
 
       if (m.role === "assistant") {
+        if (m.lightPreview && m.runId) {
+          const tryLook = document.createElement("button");
+          tryLook.className = "light-preview";
+          tryLook.textContent = previousLook?.runId === m.runId ? "Undo lighting preview" : "Preview lighting";
+          tryLook.onclick = () => tryLighting(m.runId);
+          div.append(tryLook);
+        }
         const p = m.proposalId ? proposalById(m.proposalId) : recovered.get(m.runId);
         if (p) div.appendChild(renderProposalCard(p));
       }
@@ -4918,7 +5126,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     const modelRefs = state.modelRefs.map((r) => r.objectId);
     const viewport = cameraForSelection();
     const message = {
-      text: finalText, referenceIds, selections, modelRefs,
+      text: finalText, referenceIds, selections, modelRefs, lighting:light,
       ...(target?.type === "proposal" ? scopeParams(target.id) : {}),
       ...(viewport && (vp.mode === "accepted" || (target?.type === "proposal" && target.id === vp.proposalId))
         ? { viewport, sceneKey: vp.meta.sceneKey, view: vp.mode } : {}),

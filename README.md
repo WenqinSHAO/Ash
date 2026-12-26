@@ -111,7 +111,26 @@ can carry forward the previous request, photos and current revision marks.
   without moving the camera. With **Cast shadows** enabled, the shade
   blocks light above the bulb. A pin emits from one voxel. Selecting an
   entire placement makes the whole model glow, so reserve that for small
-  fixtures. Only one lamp is active per view.
+  fixtures. The dropdown lets you adjust or remove individual sources.
+- Selecting an object scrolls **Scene** to its accepted placement and opens
+  its parts. If another tab is open, Scene follows the pick when you return.
+  The camera stays put. The stats strip keeps one line during navigation.
+  Hover to read the complete text at narrow widths.
+- **Scene → Lights** filters to known and likely fixtures. Choose a model
+  and click **All on** or **All off** to affect just the filtered placements.
+  Each row has its own switch. In Saint-Louis try **Dusk**, select
+  `street-lamp` and turn on all 128 placements. An inferred source uses
+  bright regions within a named fixture. Check it visually.
+- **Ask Ash** drafts an editable request to review the fixtures by model.
+  Send it to ask the agent to identify missing bulbs, refine emission
+  regions or exclude false positives. You can also ask in scene chat,
+  “Turn on every street lamp at dusk and set their power to 1.2.”
+  Click **Preview lighting** on the reply to try the result, or **Undo
+  lighting preview** to return to the previous settings.
+- **Light → Save for scene** stores the light setup, model rules and
+  switches in this project's `lighting.json`. **Restore scene** returns to
+  the saved default, which is loaded on project open. Existing projects
+  start unlit. Saving a scene default leaves camera bookmarks independent.
 - **Views → Save current view** remembers the lighting, lamp and edge
   smoothing with the camera. These are display settings. They leave the
   scene, agent images, picks and proposal Diff unchanged. Before and After

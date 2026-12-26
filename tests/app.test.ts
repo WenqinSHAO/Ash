@@ -184,6 +184,12 @@ test("M1 app server: upload a layout plot, run the mock agent, review, accept, r
     const lighting = {sky:.7,sun:.6,azimuth:0,elevation:35,haze:.2,shadows:true,
       lamp:{instanceId:"灯",on:true,power:1}};
     const style = "&"+new URLSearchParams({lighting:JSON.stringify(lighting),quality:"edges"});
+    const many = {...lighting,lamp:undefined,lamps:Array.from({length:128},(_,i)=>({...lighting.lamp,instanceId:"lamp-"+i}))};
+    const bulkShot = await post(view+"&capture=1&sceneKey="+encodeURIComponent(pm.sceneKey),{lighting:many});
+    assert.equal(bulkShot.status,200);
+    assert.ok(bulkShot.headers.get("x-ash-meta")!.length<2000);
+    const bulk = Buffer.from(await bulkShot.arrayBuffer());
+    assert.deepEqual(JSON.parse(bulk.toString("utf8",49,41+bulk.readUInt32BE(33))).lighting.lamps,many.lamps);
     const litBed = await fetch(app.url+view+style);
     const styled = JSON.parse(litBed.headers.get("x-ash-meta")!);
     assert.deepEqual(styled.lighting,lighting);
@@ -1283,11 +1289,20 @@ test("M1 app server: list, create and open projects", async () => {
     assert.equal(list1.root, root);
     assert.deepEqual(list1.projects.map((p: { id: string; current: boolean }) => [p.id, p.current]), [["first", true]]);
 
+    const lighting = {sky:.7,sun:.3,azimuth:210,elevation:40,haze:.2,shadows:true};
+    const snapshotId = app.store.snapshotId();
+    const save = {lighting,version:0,enabled:true,snapshotId,projectId:"first"};
+    assert.equal((await post("/api/scene-light",{...save,lighting:{...lighting,sky:-1}})).status,400);
+    assert.equal((await post("/api/scene-light",{...save,snapshotId:"stale"})).status,409);
+    assert.equal((await post("/api/scene-light",save)).status,200);
+    assert.equal((await post("/api/scene-light",save)).status,409);
+    assert.equal(app.store.snapshotId(),snapshotId);
     const created = await post("/api/projects/new", { name: "Second World" });
     assert.equal(created.status, 200);
     assert.equal(created.body.ok, true);
     assert.deepEqual(created.body.project, { id: "second-world", name: "Second World" });
     const st2 = await getState();
+    assert.deepEqual(st2.sceneLight,{version:0,enabled:false});
     assert.equal((st2.project as Record<string, unknown>).id, "second-world");
     assert.equal((st2.project as Record<string, unknown>).name, "Second World");
     assert.equal((st2.world as { objects: unknown[] }).objects.length, 0);
@@ -1309,6 +1324,7 @@ test("M1 app server: list, create and open projects", async () => {
     assert.equal(opened.status, 200);
     assert.equal((opened.body.project as { id: string }).id, "first");
     const st1 = await getState();
+    assert.deepEqual(st1.sceneLight,{lighting,enabled:true,version:1});
     assert.equal((st1.project as Record<string, unknown>).id, "first");
     assert.equal((st1.project as Record<string, unknown>).name, "first");
 

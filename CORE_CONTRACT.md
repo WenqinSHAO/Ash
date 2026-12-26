@@ -68,12 +68,16 @@ fixture scenes.
 - Default output preserves authored colour, with a transparent background
   unless a backdrop is requested. Picks always use pixel centres. Agent
   renders, thumbnails and visible-pixel Diff use the unlit, single-ray path.
-- Optional `lighting` belongs to a saved view. Sky fill, banded directional
-  sun and one warm point light use axis-aligned world face normals. Sun
+- Optional `lighting` belongs to a project default or saved view. Sky fill,
+  banded directional sun and warm point lights use world face normals. Sun
   angles follow the orbit camera convention. Shadow rays respect the same
   clip as the eye. A lamp follows an instance ID and optionally a part ID
-  or a local voxel. Only the emitter itself is exempt from its own shadow
-  rays. Light and haze use metres in metric worlds. Orbit haze starts at
+  or a local voxel. A single legacy `lamp` and an array of up to 1024
+  distinct `lamps` are alternative encodings. Each region of a multipart
+  source can emit separately. Bulbs exempt their emitting voxels from
+  self-shadowing. Automatic lantern regions also allow a one-cell frame
+  around the source. Elevated sources can reach up to 15 m. These are
+  artistic approximations. Light and haze use metres in metric worlds. Orbit haze starts at
   the front of the projected scene bounds. Perspective uses eye distance.
 - Optional `quality` uses subpixel rays. `edges` refines a diagonal pair
   where colours disagree or depth, face or instance changes. `full` uses
@@ -97,6 +101,24 @@ fixture scenes.
   a stack or inspecting a cut.
 - Output is PNG plus metadata (view, bounds, opaque coverage). Renders for the
   model are size-capped (480×360 by default, up to 640 px per side).
+
+### Scene lighting and agent control
+
+- `scene_lighting` works on a turn-local preview. `list` groups placements by
+  model and pages by 30. `includeUnmatched:true` includes other models.
+  Use `objectId` for local bounds and candidate boxes, then inspect parts or
+  the script for ambiguous cases. `classify` accepts per-model `rules` with
+  named `parts`, inclusive local voxel `boxes` or `exclude:true`. A box rule
+  is tied to the model's content hash. Reclassification replaces that
+  model's anchor definitions. `adjust` accepts environment settings or
+  switches and power for exactly one of `all:true`, `objectId` or
+  `instanceIds`. No geometry proposal is needed for display settings.
+- The result is stored on the run. Chat retrieves it on demand for review.
+  Only explicit saves write scene defaults or bookmarks. Scene saves
+  check the project, snapshot and lighting version. The render endpoint
+  accepts a POST body containing `lighting` for large batches. The full
+  setup remains in PNG metadata and stays out of that response's HTTP
+  metadata header.
 
 ## 3. Object DSL — v0.1 (implemented in M0)
 

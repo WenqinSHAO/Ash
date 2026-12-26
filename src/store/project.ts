@@ -42,6 +42,12 @@ export interface ReferenceMeta {
   createdAt: string;
 }
 
+export interface SceneLight {
+  version: number;
+  enabled: boolean;
+  lighting?: import("../core/lighting.ts").Lighting;
+}
+
 export interface SavedView {
   id: string;
   name: string;
@@ -56,6 +62,7 @@ export interface SavedView {
 }
 
 export interface ChatMessage {
+  lightPreview?: boolean;
   id: string;
   role: "user" | "assistant";
   text: string;
@@ -85,6 +92,7 @@ export interface ChatRecord {
 }
 
 export interface RunRecord {
+  lightPreview?: import("../core/lighting.ts").Lighting;
   id: string;
   createdAt: string;
   finishedAt?: string;
@@ -617,7 +625,15 @@ export class ProjectStore {
     writeJsonAtomic(path.join(this.root, "object-edits.json"), records);
   }
 
-  // Views are camera bookmarks. Restoring one always uses the current world.
+  // Scene lighting is independent of geometry revisions and camera bookmarks.
+  loadSceneLight(): SceneLight {
+    return readJson(path.join(this.root,"lighting.json"),{version:0,enabled:false});
+  }
+
+  saveSceneLight(value: SceneLight): void {
+    writeJsonAtomic(path.join(this.root,"lighting.json"),value);
+  }
+
   listViews(): SavedView[] {
     return readJson(path.join(this.root, "views.json"), []);
   }

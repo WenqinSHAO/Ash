@@ -273,8 +273,72 @@ try {
   await click(".open-view");
   await until("vpStats.innerText.includes('accepted world · fly')");
   assert.deepEqual(await run("vpStats.innerText.split(' · ').slice(3,6)"),walkPose);
+  // Long lists, automatic fixture discovery and a render request too large
+  // for a GET URL. Run against disposable fixtures, never a user's scene.
+  const town = app.store.loadCurrentWorld();
+  const post = runScript('const s=stack({w:2,d:2,h:4});s.box([0,0,0],[1,1,3],"#fef4bd");return s;', {name:"street-lamp",density:20});
+  post.parts = [{id:"bulb",kind:"bulb",source:"script",boxes:[[0,0,2,1,1,3]]}];
+  addObject(town,post);
+  app.store.upsertPartsForObject(post,post.parts);
+  for (let i=0;i<128;i++) placeInstance(town,{id:"post-"+i,objectId:post.id,at:[i*500,0,0]});
+  app.store.addRevision(town,{reason:"fixture discovery"});
+  await send("Page.reload",{ignoreCache:true});
+  await sleep(350);
+  await until("document.getElementById('fixtureFilter')?.textContent.includes('128')");
+  const last = '[data-instance="post-127"]';
+  await click(last);
+  await until("tabBody.scrollTop>0 && tabBody.querySelector('[data-instance=post-127] details').open");
+  assert.ok(await run("tabBody.querySelector('[data-instance=post-127] summary').getBoundingClientRect().bottom<=tabBody.getBoundingClientRect().bottom"));
+  await click("#clearSelections");
+  await click("#fixtureFilter");
+  assert.equal(await run("tabBody.querySelectorAll('[data-instance]').length"),128);
+  await click("#fixturesOn");
+  await until("vpStats.innerText.includes('128 lights')");
+  await click(last+" .fixture-switch");
+  await until("vpStats.innerText.includes('127 lights')");
+  await click("#fixturesOff");
+  await until("fixtureCount.innerText.startsWith('0 / 128')");
+  await click("#fixturesOn");
+  await until("vpStats.innerText.includes('128 lights')");
+  if (process.env.ASH_VIEW_TEST_SHOTS) {
+    const shot = await send("Page.captureScreenshot",{format:"png"});
+    fs.writeFileSync(path.join(process.env.ASH_VIEW_TEST_SHOTS,"fixtures.png"),Buffer.from(shot.data,"base64"));
+  }
+  await click("#lightButton");
+  await click("#saveSceneLight");
+  await waitFor(()=>app.store.loadSceneLight().version===1,"scene lighting saved");
+  assert.equal(app.store.loadSceneLight().lighting.lamps.length,128);
+  await send("Page.reload",{ignoreCache:true});
+  await sleep(350);
+  await until("document.getElementById('vpStats')?.innerText.includes('128 lights')");
+  // Stats reserve one line even when coordinates grow or the light count changes.
+  for (const width of [1440,1024,890]) {
+    await send("Emulation.setDeviceMetricsOverride",{width,height:720,deviceScaleFactor:1,mobile:false});
+    assert.ok(await run(`(() => {
+      const original=vpStats.textContent;
+      const rect=()=>JSON.stringify(vpCanvas.getBoundingClientRect());
+      const a=rect();vpStats.textContent="x";const b=rect();
+      vpStats.textContent=original.repeat(4);const c=rect();vpStats.textContent=original;
+      return a===b && b===c;
+    })()`));
+  }
+  await send("Emulation.clearDeviceMetricsOverride",{});
+  turns.push([
+    ["scene_lighting",{action:"list",includeUnmatched:true}],
+    ["scene_lighting",{action:"classify",rules:[{objectId:"street-lamp",parts:["bulb"]}]}],
+    ["scene_lighting",{action:"adjust",objectId:"street-lamp",on:false,sky:.4}],
+  ]);
+  await click("#askFixtures");
+  await until("chatInput.value.includes('light sources')");
+  await click("#sendBtn");
+  await until("document.querySelector('.light-preview')");
+  await click(".light-preview");
+  await until("fixtureCount.innerText.startsWith('0 / 128') && vpStats.innerText.endsWith(' · lit')");
+  assert.equal(app.store.loadSceneLight().version,1);
+  await click(".light-preview");
+  await until("vpStats.innerText.includes('128 lights')");
   assert.deepEqual(errors,[]);
-  console.log("Studio passed · brief, plan, Walk/Fly, lighting, lamp, smoothing, bookmarks, overlay, PNG, scoped comment, picks, separate outlines, item comparison, accept, reject, step progression");
+  console.log("Studio passed · brief, plan, Walk/Fly, lighting, lamp, fixture batch, agent lighting preview, stable stats, smoothing, bookmarks, overlay, PNG, scoped comment, picks, separate outlines, item comparison, accept, reject, step progression");
 } finally {
   ws?.close();
   chrome.kill();

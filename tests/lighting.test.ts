@@ -1,3 +1,6 @@
+import { sceneLighting } from "../src/agent/lighting.ts";
+import { fixtures, lampsOf, switchFixtures } from "../src/core/fixtures.ts";
+import { brightRegions } from "../src/core/lighting.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { renderComparison } from "../src/app/viewport.ts";
@@ -133,4 +136,72 @@ test("warm viewport matches independent renders across poses, light changes, cut
     {...orbit,lighting:sun},{...orbit,lighting:undefined},{...fly,quality:"full"},orbit,
   ];
   for (const opts of frames) assert.deepEqual(render(opts),renderWorld(w,opts));
+});
+
+test("lamp discovery ignores light switches, finds both lanterns once per shared post and preserves per-placement overrides", () => {
+  const w = room();
+  const post = box(w,"street-lamp",14,3,6);
+  post.voxels.fill(0);
+  for (const x of [2,11]) post.voxels[x+14*(1+3*4)] = rgba(255,230,190);
+  box(w,"light-switch",1,1,1);
+  placeInstance(w,{id:"switch",objectId:"light-switch",at:[1000,0,500]});
+  for (let i=0;i<128;i++) placeInstance(w,{id:"p"+i,objectId:post.id,at:[i*3000,0,0]});
+  const found = fixtures(w);
+  assert.equal(found.length,128);
+  assert.equal(brightRegions(post).length,2);
+  const on = switchFixtures(sky,found,true);
+  assert.equal(lampsOf(on).length,128);
+  const off = switchFixtures(on,[found[0]],false);
+  assert.equal(lampsOf(off).filter(l=>l.on).length,127);
+  assert.equal(renderWorld(w,{...floorView,lighting:off}).meta.activeLamps,127);
+  const view: RenderOptions = {camera:{yaw:0,elevation:0,target:[700,0,450],scale:.04},size:[80,20],lighting:on};
+  const image = renderWorld(w,view);
+  assert.equal(image.meta.activeLamps,128);
+  const glow = (x:number) => red(image.pixels[10*80+x]);
+  assert.ok(glow(22)>200 && glow(58)>200);
+  assert.equal(glow(40),0);
+  assert.deepEqual(validateLighting(JSON.parse(JSON.stringify(on))),validateLighting(on));
+  assert.throws(()=>validateLighting({...on,lamp}));
+  assert.throws(()=>validateLighting({...sky,lamps:[lamp,lamp]}));
+});
+
+test("multiple nearby lights add to floor illumination, independent of distant lights and disabled switches", () => {
+  const w = room();
+  box(w,"lamp",1,1,1);
+  for (const x of [450,-450,15000,30000,45000]) {
+    placeInstance(w,{id:"lamp"+x,objectId:"lamp",at:[x,0,800]});
+  }
+  const sources = w.instances.slice(1).map(i=>({instanceId:i.id,power:.4,on:true}));
+  const single = floor(w,{...sky,lamp:sources[0]});
+  const both = floor(w,{...sky,lamps:sources.slice(0,2)});
+  assert.ok(red(both)>red(single));
+  assert.equal(floor(w,{...sky,lamps:sources}),both);
+  sources[1].on = false;
+  assert.equal(floor(w,{...sky,lamps:sources}),single);
+});
+
+test("agent classifies one model, targets repeated placements and refuses invalid or stale emitter boxes", () => {
+  const w = room();
+  const obj = box(w,"suspended-glass",4,4,4);
+  for (const i of [1,2]) placeInstance(w,{id:"fixture"+i,objectId:obj.id,at:[i*500,0,500]});
+  const list = JSON.parse(sceneLighting(w,sky,{action:"list",includeUnmatched:true}).text);
+  assert.equal(list.rows.find((row:{id:string})=>row.id===obj.id).count,2);
+  assert.equal(fixtures(w).length,0);
+  const classify = (boxes:number[][]) => sceneLighting(w,sky,{action:"classify",rules:[{objectId:obj.id,boxes}]}).preview!;
+  assert.throws(()=>classify([[0,0,0,4,3,3]]));
+  const mapped = classify([[0,0,0,3,3,3]]);
+  assert.equal(fixtures(w,mapped.rules).length,2);
+  const adjustment = {action:"adjust",objectId:obj.id,on:true,sky:.4,power:1.2};
+  const lit = sceneLighting(w,mapped,adjustment).preview!;
+  assert.equal(lit.sky,.4);
+  assert.equal(renderWorld(w,{...floorView,lighting:lit}).meta.activeLamps,2);
+  assert.throws(()=>sceneLighting(w,lit,{...adjustment,all:true}));
+  assert.throws(()=>sceneLighting(w,lit,{action:"adjust",on:false,instanceIds:["fixture1","missing"]}));
+  assert.throws(()=>sceneLighting(w,lit,{action:"adjust",on:false}));
+  const excluded = sceneLighting(w,lit,{action:"classify",rules:[{objectId:obj.id,exclude:true}]}).preview!;
+  assert.equal(lampsOf(excluded).length,0);
+  assert.equal(fixtures(w,excluded.rules).length,0);
+  obj.hash = "changed";
+  assert.equal(renderWorld(w,{...floorView,lighting:lit}).meta.activeLamps,0);
+  assert.equal(fixtures(w,lit.rules).length,0);
 });
