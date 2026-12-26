@@ -3845,6 +3845,8 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       container.appendChild(hint);
     }
 
+    // A recovered proposal can postdate the original, immutable run transcript.
+    const recovered = new Map(d.proposals.filter(p => p.recoveredFromRunId).map(p => [p.recoveredFromRunId, p]));
     for (const m of d.chat) {
       const div = document.createElement("div");
       div.className = "msg " + m.role + (m.error ? " error" : "");
@@ -3922,8 +3924,8 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
         div.appendChild(grid);
       }
 
-      if (m.role === "assistant" && m.proposalId) {
-        const p = proposalById(m.proposalId);
+      if (m.role === "assistant") {
+        const p = m.proposalId ? proposalById(m.proposalId) : recovered.get(m.runId);
         if (p) div.appendChild(renderProposalCard(p, busy));
       }
       container.appendChild(div);
@@ -4016,7 +4018,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     const status = groupStatus(p.changes);
     const head = document.createElement("div");
     head.className = "proposal-head";
-    head.innerHTML = `<strong>Proposal</strong><span class="badge ${esc(status)}">${esc(status)}</span><span class="pid">${esc(p.id)}</span>`;
+    head.innerHTML = `<strong>${p.recoveredFromRunId ? "Recovered proposal" : "Proposal"}</strong><span class="badge ${esc(status)}">${esc(status)}</span><span class="pid">${esc(p.id)}</span>`;
     if (allPending.length > 0) {
       const reviewBtn = document.createElement("button");
       reviewBtn.type = "button";

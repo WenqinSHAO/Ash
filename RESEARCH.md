@@ -387,3 +387,29 @@ HD-2D production:
 - https://automaton-media.com/en/game-development/japanese-no-code-rpg-engine-bakin-makes-developing-hd-2d-style-games-easy-just-start-making-your-game-and-stop-overthinking/
 - https://rpgmakerofficial.com/en/news/4314/ (RPG Maker U2U P2D)
 - https://github.com/PrizrakZamkov/hd2d-kit-replaced-style
+
+## Deferred question — when should a semantic part become a scene group?
+
+A user might ask for a room to feel brighter. During construction the agent
+may discover a window, shutter and curtain that need to move together. The
+request supplies a goal. The implementation supplies evidence about which
+parts and placements are related. Keep those signals distinct.
+
+- Record explicit user names, selections, corrections, reuse and constraints
+  such as a passage that must stay open. An isolated click is weak evidence.
+- Look for structures the agent builds, edits or measures together. Project
+  model-local part boxes through each placement's transform. Compare those
+  bounds with other placements, looking for containment, adjacency and
+  repeated assemblies. Sharing a tool batch alone is weak evidence.
+- Distinguish a fixed region from a collection that follows its members.
+  Decide how a region anchored to a movable model should behave before
+  proposing it. Recheck candidates after moves or model replacement.
+- Keep suggestions temporary until reviewed. Track the supporting evidence
+  and distinguish explicit approval from acceptance of a larger scene edit.
+
+Test user signals, geometry, agent declarations and their combination against
+flat parts. Use earlier edits to suggest groups and later edits to evaluate
+them. Hold out entire scenes and include unsuccessful suggestions. Measure
+target precision and recall, successful proposals, subsequent corrections,
+unnecessary groups, model calls and total tokens including setup. Check that
+a method useful for interiors also works on streets and small assemblies.

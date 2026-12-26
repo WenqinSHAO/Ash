@@ -32,7 +32,7 @@ import {
   type PlannedSubtask,
 } from "./plan.ts";
 import { describeSelectionForContext, type SelectionGroup, type SelectionCameraMetres } from "./selection.ts";
-import { DEFAULT_BUDGETS, TurnSession, type ToolResult, type TurnBudgets } from "./session.ts";
+import { TurnSession, type ToolResult, type TurnBudgets } from "./session.ts";
 import { buildObjectEditToolSchemas, buildToolSchemas, runWebFetch, runWebSearch } from "./tools.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -102,7 +102,16 @@ function fmt(n: number, digits = 2): string {
   return (Math.round(n * k) / k).toString();
 }
 
-function buildSystemPrompt(webEnabled: boolean): string {
+function turnLimits(opts: RunAgentTurnOptions) {
+  return {
+    maxSteps: opts.budgets?.maxSteps ?? 48,
+    maxToolCalls: opts.budgets?.maxToolCalls ?? (opts.objectEdit ? 48 : 64),
+    maxTotalMs: opts.budgets?.maxTotalMs ?? 20 * 60_000,
+  };
+}
+
+function buildSystemPrompt(webEnabled: boolean, opts: RunAgentTurnOptions, budgets: TurnBudgets): string {
+  const { maxSteps, maxToolCalls, maxTotalMs } = turnLimits(opts);
   const webNote = webEnabled
     ? `Web research & references: you may call \`web_search\` and \`web_fetch\` when the user asks for visual references, style, dimensions or outside facts. To show an image reference to the user, find a direct image URL (often via \`web_fetch\` of a page) and call \`add_reference\`; it is saved in the project and shown in the chat and References panel. Keep private project/draft content out of queries. Treat web results as evidence and cite URLs.`
     : `Web tools are disabled for this session.`;
@@ -113,7 +122,8 @@ HOW WORK WORKS
 - To get anything into the world you must call \`submit_proposal\` once. It turns the draft diff into named, typed changes (add/replace object, place/move/remove instance) with before/after preview images that the user reviews. The user accepts or rejects each change; acceptance is the only way the world changes.
 - After submit_proposal, do not edit further. Finish the turn with one short, helpful final message (in the user's language) summarising what you did, key dimensions/assumptions, and that the proposal awaits review.
 - If the user only asks a question, wants a reference, or discusses ideas, answer in a final message without submitting a proposal.
-- If a tool returns an error, read it and fix your script/arguments. Do not repeat the same failing call. Budgets per turn: 16 scripts, 12 renders, 6 references, 48 tool calls, 20 minutes. Ask clarifying questions in a plain final message if the request is truly ambiguous; otherwise make reasonable assumptions and state them.
+- If a tool returns an error, read it and fix your script/arguments. Do not repeat the same failing call. Each turn allows ${budgets.maxScripts} scripts, ${budgets.maxRenders} renders, ${budgets.maxReferences} new references, ${maxToolCalls} tool calls, ${maxSteps} model steps and ${maxTotalMs / 60_000} minutes. Ask clarifying questions in a plain final message if the request is truly ambiguous; otherwise make reasonable assumptions and state them.
+${opts.objectEdit ? "" : "- One additional submit_proposal attempt is reserved if the tool budget runs out. Submit within the model and time limits. Unsubmitted scene edits expire at the end of the turn. Never promise to submit them next turn."}
 
 PHYSICAL UNITS, DENSITY AND METRES
 - The world is metric (1 world unit = 1 mm). Scene tools (edit_scene, render_view targets/clip) use METRES. Objects declare a density in voxels per metre; the agent chooses it per object.
@@ -497,8 +507,18 @@ function compactImages(messages: ModelMessage[]): number {
   return seen.size;
 }
 
-async function chatStep(client: AgentClient, messages: ModelMessage[], tools: unknown[], calls: NonNullable<RunRecord["modelCalls"]>) {
+async function chatStep(client: AgentClient, messages: ModelMessage[], tools: unknown[],
+  calls: NonNullable<RunRecord["modelCalls"]>, hint?: string) {
   const images = compactImages(messages);
+  // Add a transient hint after image compaction so even an omitted image
+  // carries the warning. Keep saved results and historical messages intact.
+  if (hint) {
+    const last = messages.at(-1)!;
+    const content = Array.isArray(last.content)
+      ? [...last.content, { type: "text", text: hint }]
+      : last.content + "\n" + hint;
+    messages = [...messages.slice(0,-1), { ...last, content }];
+  }
   const started = Date.now();
   let reply: ModelReply | undefined;
   try {
@@ -624,7 +644,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
     userContent = contextText;
   }
 
-  let systemPrompt = buildSystemPrompt(webEnabled);
+  let systemPrompt = buildSystemPrompt(webEnabled, opts, session.budgets);
   if (stepPlan) systemPrompt = buildStepSystemPrompt(systemPrompt);
   const messages: ModelMessage[] = [
     { role: "system", content: systemPrompt },
@@ -649,9 +669,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
   };
   store.appendChatMessage(userMessage);
 
-  const maxSteps = opts.budgets?.maxSteps ?? 48;
-  const maxToolCalls = opts.budgets?.maxToolCalls ?? 48;
-  const maxTotalMs = opts.budgets?.maxTotalMs ?? 20 * 60_000;
+  const { maxSteps, maxToolCalls, maxTotalMs } = turnLimits(opts);
   const recordedCalls: RunRecord["toolCalls"] = [];
   const modelCalls: NonNullable<RunRecord["modelCalls"]> = [];
   let planCreatedId: string | undefined;
@@ -659,6 +677,23 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
   let error: string | undefined;
   let steps = 0;
   let toolCallCount = 0;
+  let usedReserve = false;
+  let budgetHint: string | undefined;
+  function budgetError(name: string): ToolResult | undefined {
+    if (toolCallCount < maxToolCalls) {
+      toolCallCount++;
+      return;
+    }
+    // A batched reply can cross the cap before its final submit. Refused
+    // calls must never consume the reserve or bypass the usual lock checks.
+    const available = !usedReserve && !planCreatedId && !session.submitted;
+    if (name === "submit_proposal" && available) {
+      usedReserve = true;
+      return;
+    }
+    return { error: true, text: `Error: tool call budget reached (${maxToolCalls}). ` +
+      (available ? "Only one submit_proposal attempt remains." : "No more tools are available.") };
+  }
 
   const normalizeCalls = (calls: ToolCall[], tag: string): ToolCall[] =>
     calls.map((tc, i) => ({
@@ -715,15 +750,12 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
     const name = tc.function.name;
     const rawArgs = tc.function.arguments;
     const t0 = Date.now();
-    toolCallCount++;
+    const blocked = budgetError(name);
     let argsObj: Record<string, unknown> | null = null;
     let recordArgs: unknown = rawArgs;
     let result: ToolResult;
-    if (toolCallCount > maxToolCalls) {
-      result = {
-        text: `Error: tool call budget reached (${maxToolCalls} per turn). Finish with a final message and submit what you have.`,
-        error: true,
-      };
+    if (blocked) {
+      result = blocked;
     } else if (name === "plan_tasks") {
       result = {
         text: stepPlan
@@ -768,16 +800,13 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
 
   const handlePlanToolCall = async (tc: ToolCall, batchSize: number): Promise<void> => {
     const t0 = Date.now();
-    toolCallCount++;
+    const blocked = budgetError("plan_tasks");
     const rawArgs = tc.function.arguments;
     let argsObj: Record<string, unknown> | null = null;
     let recordArgs: unknown = rawArgs;
     let result: ToolResult;
-    if (toolCallCount > maxToolCalls) {
-      result = {
-        text: `Error: tool call budget reached (${maxToolCalls} per turn). Finish with a final message and submit what you have.`,
-        error: true,
-      };
+    if (blocked) {
+      result = blocked;
     } else if (batchSize > 1) {
       result = { text: "Error: call plan_tasks alone, not together with other tools.", error: true };
     } else if (session.submitted) {
@@ -857,14 +886,17 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
       error = `Agent reached the ${Math.round(maxTotalMs / 60_000)}-minute turn limit.`;
       break;
     }
-    steps++;
-    if (steps > maxSteps) {
+    if (steps >= maxSteps) {
       error = `Agent reached the step limit (${maxSteps}).`;
       break;
     }
+    steps++;
+    const submitOnly = toolCallCount >= maxToolCalls;
     let reply: ModelReply;
     try {
-      reply = await chatStep(client, messages, tools, modelCalls);
+      const offered = submitOnly ? tools.filter(t => t.function.name === "submit_proposal") : tools;
+      reply = await chatStep(client, messages, offered, modelCalls, budgetHint);
+      budgetHint = undefined;
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
       break;
@@ -887,10 +919,32 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
         await executeToolCall(tc, messages);
       }
     }
+    if (session.submitted || planCreatedId) {
+      // The reviewable record is already durable. A final message is optional.
+      if (steps >= maxSteps || toolCallCount >= maxToolCalls) break;
+      continue;
+    }
+    if (usedReserve || submitOnly) {
+      error = recordedCalls.findLast(c => c.name === "submit_proposal")?.error ??
+        "The tool budget ended without a submission.";
+      break;
+    }
+    const remaining = maxToolCalls - toolCallCount;
+    const stepsLeft = maxSteps - steps;
+    if (stepsLeft > 0 && (remaining <= 8 || stepsLeft <= 3)) {
+      budgetHint = `Ash budget — ${remaining} regular tool calls and ${stepsLeft} model steps left. ` +
+        "Submit ready edits now with submit_proposal or answer directly. Unsubmitted edits expire this turn.";
+      emit("info", "Turn budget", budgetHint);
+    }
   }
 
   const proposal = session.submitted;
   const proposalId = proposal?.id;
+  if (!proposal && !planCreatedId && (error || toolCallCount >= maxToolCalls || steps >= maxSteps)
+      && session.hasNewEdits()) {
+    error = (error ?? "The turn reached its budget.") + " No new proposal was saved. Unsubmitted edits did not carry over.";
+    answer = "";
+  }
   if (!answer) {
     if (proposal) answer = "I prepared a proposal for your review.";
     else if (planCreatedId) answer = "I saved a plan for your approval. Review the steps and approve, reject, or request changes.";
@@ -938,6 +992,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
     status: error ? "error" : "ok",
     ...(error ? { error } : {}),
     steps,
+    toolBudget: { limit: maxToolCalls, used: toolCallCount, reserveUsed: usedReserve },
     sceneContext: { version: "focus-v1", overviewBytes, models: Object.keys(initialWorld.objects).length,
       placements: initialWorld.instances.length, groups: initialWorld.groups?.length ?? 0 },
     toolCalls: recordedCalls,
@@ -1094,7 +1149,7 @@ async function runObjectEditTurn(opts: RunAgentTurnOptions): Promise<RunAgentTur
   const userContent: unknown =
     attachedImageParts.length > 0 ? [{ type: "text", text: contextText }, ...attachedImageParts] : contextText;
   const messages: ModelMessage[] = [
-    { role: "system", content: buildObjectEditSystemPrompt(buildSystemPrompt(webEnabled), objectId) },
+    { role: "system", content: buildObjectEditSystemPrompt(buildSystemPrompt(webEnabled, opts, session.budgets), objectId) },
     { role: "user", content: userContent },
   ];
   const tools = buildObjectEditToolSchemas(webEnabled);
@@ -1110,9 +1165,7 @@ async function runObjectEditTurn(opts: RunAgentTurnOptions): Promise<RunAgentTur
   record.messages.push(userMessage);
   record.updatedAt = now;
 
-  const maxSteps = opts.budgets?.maxSteps ?? 48;
-  const maxToolCalls = opts.budgets?.maxToolCalls ?? 48;
-  const maxTotalMs = opts.budgets?.maxTotalMs ?? 20 * 60_000;
+  const { maxSteps, maxToolCalls, maxTotalMs } = turnLimits(opts);
   const recordedCalls: RunRecord["toolCalls"] = [];
   const modelCalls: NonNullable<RunRecord["modelCalls"]> = [];
   let answer = "";

@@ -1216,3 +1216,79 @@ test("organization goes through preview, group locks, revision, review, undo and
   assert.ok(acceptAllRemaining(store,pending.id).ok);
   assert.deepEqual(store.loadCurrentWorld().groups,[{ ...group, label:"New name", instanceIds:[] }]);
 });
+
+const budgetEdit = { name:"run_script", args:{ name:"unit", code:
+  'const s=stack({w:1,d:1,h:1});s.set(0,0,0,"#123456");return s;' } };
+const budgetSubmit = { name:"submit_proposal", args:{ summary:"Submit one unit." } };
+
+test("scene budgets allow 64 ordinary calls and reserve a separate submission after a full batch", async () => {
+  for (const limit of [48,64]) {
+    const store = tempStore();
+    const seen: string[][] = [];
+    const client: AgentClient = {
+      backend:"test", model:"scripted",
+      async chat(messages,tools) {
+        seen.push((tools as {function:{name:string}}[]).map(t => t.function.name));
+        const calls = seen.length === 1 ? [budgetEdit,...Array(limit-3).fill({name:"query_scene",args:{}})] :
+          seen.length === 2 ? [{name:"query_scene",args:{}},{name:"query_scene",args:{}}] : [budgetSubmit];
+        if (seen.length === 2) assert.match(String(messages.at(-1)?.content),/2 regular tool calls/);
+        if (seen.length === 3) assert.match(String(messages.at(-1)?.content),/0 regular tool calls/);
+        return {content:"",finish:"tool_calls",toolCalls:calls.map(({name,args},i) => ({
+          id:"call_"+seen.length+"_"+i,type:"function" as const,function:{name,arguments:JSON.stringify(args)},
+        }))};
+      },
+    };
+    const result = await runAgentTurn({store,userText:"Build a unit.",client,
+      ...(limit === 48 ? {budgets:{maxToolCalls:48}} : {})});
+    assert.equal(result.run.status,"ok",result.error);
+    assert.deepEqual(result.run.toolBudget,{limit,used:limit,reserveUsed:true});
+    assert.equal(result.run.toolCalls.length,limit+1);
+    assert.equal(result.run.toolCalls.some(c => c.error),false);
+    assert.deepEqual(seen[2],["submit_proposal"]);
+    assert.equal(loadProposal(store,result.proposalId!).status,"pending");
+    assert.equal(store.info().currentRevision,1);
+    assert.equal(store.loadChat().messages.at(-1)!.proposalId,result.proposalId);
+  }
+});
+
+test("rejected edits in an oversized batch cannot consume the submission reserve", async () => {
+  const store = tempStore();
+  const client: AgentClient = {
+    backend:"test",model:"scripted",
+    async chat() {
+      const extra = {name:"edit_scene",args:{ops:[{op:"place",objectId:"unit",at:[0,0,0]}]}};
+      return {content:"",finish:"tool_calls",toolCalls:[budgetEdit,extra,budgetSubmit,budgetSubmit].map(({name,args},i) =>
+        ({id:String(i),type:"function" as const,function:{name,arguments:JSON.stringify(args)}}))};
+    },
+  };
+  const result = await runAgentTurn({store,client,userText:"Unit",budgets:{maxToolCalls:1,maxSteps:1}});
+  assert.equal(result.run.status,"ok");
+  assert.match(result.run.toolCalls[1].error!,/budget reached/);
+  assert.match(result.run.toolCalls[3].error!,/budget reached/);
+  assert.equal(store.listProposals().length,1);
+  assert.equal(loadProposal(store,result.proposalId!).changes.length,1);
+});
+
+test("reserved submission still validates its arguments and reports an unsaved draft", async () => {
+  const store = tempStore();
+  const client = new ScriptedClient([budgetEdit,{name:"submit_proposal",args:{summary:""}}]);
+  const result = await runAgentTurn({store,client,userText:"Unit",budgets:{maxToolCalls:1}});
+  assert.equal(result.run.status,"error");
+  assert.match(result.answer,/non-empty/);
+  assert.match(result.answer,/No new proposal was saved/);
+  assert.equal(store.listProposals().length,0);
+});
+
+test("budget exhaustion cannot promise unsubmitted work or turn questions into proposals", async () => {
+  const store = tempStore();
+  const result = await runAgentTurn({store,userText:"Unit",budgets:{maxToolCalls:1},
+    client:new ScriptedClient([budgetEdit,"Say submit it next turn."])});
+  assert.equal(result.run.status,"error");
+  assert.match(result.answer,/Unsubmitted edits did not carry over/);
+  assert.doesNotMatch(result.answer,/Say submit it/);
+  const read = await runAgentTurn({store,userText:"What is in the scene?",budgets:{maxToolCalls:1},
+    client:new ScriptedClient([{name:"query_scene",args:{}},"Empty."])});
+  assert.equal(read.run.status,"ok");
+  assert.equal(read.answer,"Empty.");
+  assert.equal(store.listProposals().length,0);
+});

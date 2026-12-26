@@ -994,9 +994,14 @@ export class TurnSession {
 
   // --- submit_proposal ------------------------------------------------------
 
-  private diffChanges(): Array<Omit<ProposalChange, "id" | "previews" | "status">> {
+  hasNewEdits(): boolean {
+    // A review comment may start with a pending proposal already in the draft.
+    return this.diffChanges(this.initialWorld).length > 0;
+  }
+
+  private diffChanges(from = this.baseWorld): Array<Omit<ProposalChange, "id" | "previews" | "status">> {
     const out: Array<Omit<ProposalChange, "id" | "previews" | "status">> = [];
-    const base = this.baseWorld.objects;
+    const base = from.objects;
     const draft = this.objects;
     const objectIds = [...new Set([...Object.keys(base), ...Object.keys(draft)])].sort();
     const describeObject = (m: ObjectMeta): string =>
@@ -1030,13 +1035,13 @@ export class TurnSession {
         });
       }
     }
-    const baseInst = new Map(this.baseWorld.instances.map((i) => [i.id, i]));
+    const baseInst = new Map(from.instances.map((i) => [i.id, i]));
     const draftInst = new Map(this.instances.map((i) => [i.id, i]));
     const placeText = (inst: Instance): string => {
-      const obj = this.objects[inst.objectId] ?? this.baseWorld.objects[inst.objectId];
+      const obj = this.objects[inst.objectId] ?? from.objects[inst.objectId];
       if (!obj) return "?";
       const { rw, rd } = rotatedDims(obj, inst.yaw);
-      const scale = instanceScale(obj, this.baseWorld);
+      const scale = instanceScale(obj, from);
       const cx = this.toMetres(inst.origin[0] + (rw * scale) / 2);
       const cy = this.toMetres(inst.origin[1] + (rd * scale) / 2);
       const cz = this.toMetres(inst.origin[2]);
@@ -1070,7 +1075,7 @@ export class TurnSession {
         });
       }
     }
-    const original = this.baseWorld.groups ?? [];
+    const original = from.groups ?? [];
     if (JSON.stringify(this.groups) !== JSON.stringify(original)) {
       const updated = this.groups.filter(g => JSON.stringify(original.find(b => b.id === g.id)) !== JSON.stringify(g));
       const removed = original.filter(g => !this.groups.some(d => d.id === g.id));

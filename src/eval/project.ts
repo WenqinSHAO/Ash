@@ -57,6 +57,9 @@ function metric(values: (number | undefined)[]) {
 
 function history(root: string, store: ReturnType<typeof ProjectStore.readOnly>) {
   const dir = join(root,"runs");
+  const proposals = store.listProposals();
+  const byId = new Map(proposals.map(p => [p.id,p]));
+  const recovered = new Map(proposals.filter(p => p.recoveredFromRunId).map(p => [p.recoveredFromRunId,p]));
   const buckets = new Map<string, RunRecord[]>();
   if (existsSync(dir)) for (const file of readdirSync(dir).sort()) {
     if (!file.endsWith(".json")) continue;
@@ -74,8 +77,8 @@ function history(root: string, store: ReturnType<typeof ProjectStore.readOnly>) 
     for (const t of tools) toolCounts.set(t.name,(toolCounts.get(t.name) ?? 0)+1);
     const outcomes = { accepted:0, partial:0, rejected:0, superseded:0, pending:0, missing:0, noProposal:0 };
     for (const r of runs) {
-      if (!r.proposalId) { outcomes.noProposal++; continue; }
-      const p = store.getProposal(r.proposalId);
+      if (!r.proposalId && !recovered.has(r.id)) { outcomes.noProposal++; continue; }
+      const p = r.proposalId ? byId.get(r.proposalId) : recovered.get(r.id);
       if (p?.supersededBy) outcomes.superseded++;
       else if (p?.status === "pending" || p?.status === "accepted" || p?.status === "rejected" || p?.status === "partial") {
         outcomes[p.status]++;
@@ -83,6 +86,12 @@ function history(root: string, store: ReturnType<typeof ProjectStore.readOnly>) 
     }
     return { backend:first.backend, model:first.model, context:first.sceneContext?.version ?? "unversioned",
       runs:runs.length, errors:runs.filter(r => r.status === "error").length, outcomes,
+      budget: {
+        reported:runs.filter(r => r.toolBudget).length,
+        reserveUsed:runs.filter(r => r.toolBudget?.reserveUsed).length,
+        blockedSubmissions:tools.filter(t => t.name === "submit_proposal" && t.error?.includes("tool call budget reached")).length,
+        recovered:runs.filter(r => recovered.has(r.id)).length,
+      },
       overviewBytes:metric(runs.map(r => r.sceneContext?.overviewBytes)),
       toolCounts:Object.fromEntries(toolCounts),
       toolsPerRun:metric(runs.map(r => r.toolCalls.length)), toolErrors:tools.filter(t => t.error).length,

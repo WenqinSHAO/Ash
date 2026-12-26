@@ -216,8 +216,15 @@ A turn that ends without `submit_proposal` leaves the world untouched.
   SSE, tool-call accumulation, images both ways, Search/Fetch web tools); a
   Codex adapter is planned on the same tools and contract.
 - One turn at a time. 5-minute inactivity limit and 20-minute turn limit;
-  budgets per turn/step: 16 scripts, 12 renders, 6 references, 48 tool calls,
-  48 model steps. The model sees user attachments, the two most recent
+  each turn allows 16 scripts, 12 renders, 6 new references and 48 model
+  steps. Scene turns and approved steps have 64 regular tool calls. At
+  exhaustion, only one additional `submit_proposal` attempt is allowed,
+  including within a batch. It requires the usual validation and locks and
+  consumes no extra model steps beyond the limit. The agent gets a warning
+  with eight or fewer regular calls or three or fewer model steps left.
+  Unsubmitted scene edits expire at turn end. A budget stop with unsaved edits
+  is recorded as an error. Object editing retains its 48-call limit and
+  persistent candidate. The model sees user attachments, the two most recent
   distinct renders and up to three recent distinct tool reference images.
   Older tool images remain on disk. Above 40 placements the initial context
   lists model counts and selected placement details. Use `query_scene`

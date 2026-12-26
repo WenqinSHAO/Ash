@@ -29,7 +29,9 @@ test("project evaluation is read-only and distinguishes missing usage from zero"
       usage:{prompt_tokens:100,prompt_cache_hit_tokens:0} },{ ms:9, images:0 }]});
     store.saveRun({...old,id:"other",request:{...old.request,objectEditId:"box"}});
     store.saveRun({...old,id:"new",proposalId:undefined,
+      toolCalls:[{index:49,name:"submit_proposal",arguments:{},ms:0,error:"Error: tool call budget reached"}],
       sceneContext:{ version:"focus-v1", overviewBytes:100, models:1, placements:2, groups:0 }});
+    store.saveProposal({id:"c",status:"pending",recoveredFromRunId:"new"});
     // A normal app open would recreate this directory.
     rmSync(join(dir,"renders"),{recursive:true});
     const inventory = () => readdirSync(dir,{recursive:true,encoding:"utf8"}).map(file =>
@@ -40,6 +42,11 @@ test("project evaluation is read-only and distinguishes missing usage from zero"
     assert.equal(result.simulation?.sameDeltaCounts,true);
     assert.equal(result.simulation?.changes.complete && result.simulation.changes.counts.introduced,1);
     assert.equal(result.history!.length,2);
+    const restored = result.history!.find(h => h.context === "focus-v1")!;
+    assert.equal(restored.outcomes.pending,1);
+    assert.equal(restored.outcomes.noProposal,0);
+    assert.equal(restored.budget.blockedSubmissions,1);
+    assert.equal(restored.budget.recovered,1);
     const legacy = result.history!.find(h => h.context === "unversioned")!;
     assert.equal(legacy.runs,2);
     assert.equal(legacy.outcomes.accepted,1);

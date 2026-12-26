@@ -91,6 +91,7 @@ export interface RunRecord {
   status: "ok" | "error";
   error?: string;
   steps: number;
+  toolBudget?: { limit: number; used: number; reserveUsed: boolean };
   sceneContext?: { version: string; overviewBytes: number; models: number; placements: number; groups: number };
   modelCalls?: Array<{ ms: number; images: number; requestBytes?: number; usage?: Record<string, number> }>;
   toolCalls: Array<{
@@ -261,7 +262,7 @@ export class ProjectStore {
   }
 
   /** Existing project only. Unlike open(), never initialize missing folders. */
-  static readOnly(root: string): Pick<ProjectStore, "info" | "loadWorldAtRevision" | "getRun" | "getProposal"> {
+  static readOnly(root: string): Pick<ProjectStore, "info" | "loadWorldAtRevision" | "getRun" | "getProposal" | "listProposals"> {
     const resolved = path.resolve(root);
     if (!fs.existsSync(path.join(resolved, "project.json"))) throw new Error("No Ash project at " + resolved);
     return new ProjectStore(resolved);
