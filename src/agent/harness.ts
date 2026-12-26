@@ -161,6 +161,7 @@ WORKFLOW
 5. Finish with a short final message.
 
 TOOL NOTES
+- Use measure for instance sizes or bounding-box gaps and probe to find the first occupied surface along a ray. Boxes may contain empty space. Both read the current draft in metres.
 - query_scene: look up exact placements by model or bounding box in metres. Only selected placements are expanded in large scenes.
 - Use patch_script for a unique literal replacement instead of regenerating a long script. For evenly spaced placements use edit_scene place with count and spacing.
 - See the latest two distinct render images and up to three recent tool reference images. Earlier image metadata stays visible. Re-render or read_reference only if needed.
@@ -679,6 +680,8 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
     "read_object_script",
     "inspect_selection",
     "query_scene",
+    "measure",
+    "probe",
     "render_view",
   ]);
 

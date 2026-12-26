@@ -945,7 +945,7 @@ test("M1 object-edit tab: sandboxed candidate, propose_object_edit, tool guards 
   assert.equal(res.run.toolCalls.every((t) => !t.error), true, JSON.stringify(res.run.toolCalls));
   assert.equal(res.run.request.objectEditId, cubeId);
   // object-only tool set and prompt
-  for (const forbidden of ["edit_scene", "submit_proposal", "plan_tasks", "inspect_selection"]) {
+  for (const forbidden of ["edit_scene", "submit_proposal", "plan_tasks", "inspect_selection", "measure", "probe"]) {
     assert.ok(!client.toolNamesSeen[0].includes(forbidden), `object-edit tools exclude ${forbidden}`);
   }
   for (const allowed of ["run_script", "annotate_parts", "inspect_object", "render_view", "propose_object_edit"]) {
@@ -1110,4 +1110,33 @@ test("identical voxels at another density still produce an object candidate", as
   assert.equal(cand.object.hash, cand.baseHash);
   assert.equal(cand.object.density, 40);
   assert.equal(cand.baseObject!.density, 20);
+});
+
+test("agent can measure and probe its pending draft through edits without touching accepted state", async () => {
+  const store = tempStore();
+  const ray = { origin: [0.25, 0.25, 4], direction: [0, 0, -1], maxDistance: 8 };
+  const client = new ScriptedClient([
+    { name: "run_script", args: { name: "block", density: 2,
+      code: 'const s=stack({w:2,d:2,h:2});s.box([0,0,0],[1,1,1],"#ff0000");return s;' } },
+    { name: "edit_scene", args: { ops: [{ op: "place", objectId: "block", id: "p", at: [0,0,0], anchor: "origin" }] } },
+    { name: "measure", args: { a: "p", b: ray.origin } },
+    { name: "probe", args: ray },
+    { name: "edit_scene", args: { ops: [{ op: "move", instanceId: "p", at: [5,0,0], anchor: "origin" }] } },
+    { name: "probe", args: ray },
+    { name: "measure", args: { a: "p" } },
+    { name: "probe", args: { ...ray, direction: [0,0,0] } },
+    { name: "measure", args: { a: [5,0] } },
+    "Done",
+  ]);
+  const result = await runAgentTurn({ store, client, userText: "Check the clearance" });
+  for (const name of ["measure", "probe"]) assert.ok(client.toolNamesSeen[0].includes(name));
+  const calls = result.run.toolCalls;
+  assert.equal(JSON.parse(calls[2].resultText!).distance, 3);
+  assert.equal(JSON.parse(calls[3].resultText!).instanceId, "p");
+  assert.deepEqual(JSON.parse(calls[5].resultText!), { hit: false });
+  assert.deepEqual(JSON.parse(calls[6].resultText!).min, [5,0,0]);
+  assert.match(calls[7].error!, /nonzero/);
+  assert.match(calls[8].error!, /numbers/);
+  assert.equal(store.loadCurrentWorld().instances.length, 0);
+  assert.equal(store.listProposals().length, 0);
 });

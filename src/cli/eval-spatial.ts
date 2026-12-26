@@ -1,6 +1,6 @@
-import { baseline, evaluate } from "../eval/spatial.ts";
+import { baseline, direct, evaluate } from "../eval/spatial.ts";
 
-for (const [name, strategy] of Object.entries({ baseline })) {
+for (const [name, strategy] of Object.entries({ baseline, direct })) {
   const results = await evaluate(strategy);
   const failures = results.filter(r => !r.pass);
   if (failures.length) process.exitCode = 1;

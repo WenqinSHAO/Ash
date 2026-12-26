@@ -111,6 +111,12 @@ export const baseline: Strategy = async (q, ask) => {
   return highest;
 };
 
+export const direct: Strategy = async (q, ask) => {
+  if (q.kind === "gap") return JSON.parse(await ask("measure", { a: q.a, b: q.b })).distance;
+  const result = JSON.parse(await ask("probe", { origin: q.origin, direction: [0,0,-1], maxDistance: 1000 }));
+  return result.hit ? result.position[2] : null;
+};
+
 export async function evaluate(strategy: Strategy) {
   const dir = mkdtempSync(join(tmpdir(), "ash-eval-"));
   try {

@@ -170,6 +170,7 @@ src/core/
   stack.ts          StackBuilder — the DSL's object building blocks
   model.ts          immutable object versions, instances, rotations, world helpers
   camera.ts         orthographic and perspective cameras
+  spatial.ts        metric bounds, point and box distances and voxel probes
   navigate.ts       voxel occupancy and local navigation grids
   walk.ts           shared browser and core collision and movement helpers
   render.ts         raycast voxel renderer (pure, deterministic)
@@ -286,7 +287,8 @@ from the fixture dimensions independently of the tools. Each question starts
 with a fresh draft and no cached results.
 
 The baseline strategy uses `query_scene` and `inspect_object` with scripted
-geometry calculations. Compare correctness first, then tool calls and UTF-8
+geometry calculations. The direct strategy uses `measure` and `probe` on
+the same questions. Compare correctness first, then tool calls and UTF-8
 bytes of tool results. The counts exclude tool schemas, model prompts, tokens
 and inference costs. These fixtures measure tool behaviour on a controlled
 workload. Human acceptance and agent reasoning require separate trials.

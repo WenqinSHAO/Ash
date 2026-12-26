@@ -3,7 +3,8 @@
 // so semantic snapping (snappedParts) can layer on later without losing the
 // exact geometry the user pointed at.
 
-import { instanceAABB, instanceScale, type AABB, type Instance, type ObjectVersion, type World } from "../core/model.ts";
+import { instanceBoundsMetres } from "../core/spatial.ts";
+import { instanceScale, type AABB, type World } from "../core/model.ts";
 import { pickPerspective, pickRegion, type PickCamera, type PerspectivePickCamera, type VoxelPick } from "../core/render.ts";
 import {
   boxesWorldBoundsMetres,
@@ -12,6 +13,8 @@ import {
   snapPartFromPicks,
   type SnappedPartRef,
 } from "../core/semantic.ts";
+
+export { instanceBoundsMetres };
 
 export const SELECTION_COLORS = [
   "#e6c07a",
@@ -201,16 +204,6 @@ export function cameraMetresToWorld(camera: PickCameraMetres, mpu: number): Pick
     scale: camera.scalePxPerM * mpu,
     width: camera.width,
     height: camera.height,
-  };
-}
-
-export function instanceBoundsMetres(object: ObjectVersion, instance: Instance, world: World): AABB {
-  const mpu = world.metersPerUnit ?? 1;
-  const scale = instanceScale(object, world);
-  const aabb = instanceAABB(object, instance, scale);
-  return {
-    min: [aabb.min[0] * mpu, aabb.min[1] * mpu, aabb.min[2] * mpu],
-    max: [aabb.max[0] * mpu, aabb.max[1] * mpu, aabb.max[2] * mpu],
   };
 }
 

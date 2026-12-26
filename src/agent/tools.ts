@@ -20,7 +20,16 @@ function fn(name: string, description: string, parameters: Record<string, unknow
 }
 
 export function buildToolSchemas(webEnabled: boolean): OpenAITool[] {
+  const vector = { type: "array", items: { type: "number" }, minItems: 3, maxItems: 3 };
+  const target = { oneOf: [{ type: "string", minLength: 1 }, vector] };
   const tools: OpenAITool[] = [
+    fn("measure", "Measure a draft instance's axis-aligned bounds and size, or the shortest gap between two instance boxes or points [x,y,z] in metres. A zero gap does not prove a voxel collision.", {
+      type: "object", additionalProperties: false, required: ["a"], properties: { a: target, b: target },
+    }),
+    fn("probe", "Cast a ray in the draft to the first opaque voxel. Origin, maxDistance, returned position and distance use metres. Direction is normalized. For ground use [0,0,-1].", {
+      type: "object", additionalProperties: false, required: ["origin", "direction", "maxDistance"],
+      properties: { origin: vector, direction: vector, maxDistance: { type: "number", exclusiveMinimum: 0 } },
+    }),
     fn("query_scene", "Page through draft placements, optionally filtering by model or an intersecting box in metres. Returns exact bounds and ground centres.", {
       type: "object", additionalProperties: false,
       properties: {

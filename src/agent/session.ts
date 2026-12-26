@@ -2,6 +2,7 @@
 // here, against a frozen base world; only submit_proposal turns the draft diff
 // into reviewable changes. Nothing in this file touches committed state.
 
+import { instanceBoundsMetres, measure, probe } from "../core/spatial.ts";
 import { encodePng } from "../core/png.ts";
 import { toHex } from "../core/color.ts";
 import {
@@ -31,7 +32,6 @@ import {
   describeSelectionForContext,
   findSelection,
   hitsFromPicks,
-  instanceBoundsMetres,
   picksForSelection,
   selectionFocusBoundsMetres,
   type SelectionGroup,
@@ -1307,6 +1307,20 @@ export class TurnSession {
 
   async execute(name: string, args: Record<string, unknown>): Promise<ToolResult> {
     switch (name) {
+      case "measure":
+      case "probe": {
+        try {
+          if (name === "measure") {
+            const target = (v: unknown) => typeof v === "string" ? v : parseNumberTriple(v, "point");
+            return ok(JSON.stringify(measure(this.currentWorld(), target(args.a), args.b === undefined ? undefined : target(args.b))));
+          }
+          if (typeof args.maxDistance !== "number") return err("Provide maxDistance in metres.");
+          return ok(JSON.stringify(probe(this.currentWorld(), parseNumberTriple(args.origin, "origin"),
+            parseNumberTriple(args.direction, "direction"), args.maxDistance)));
+        } catch (e) {
+          return err(e instanceof Error ? e.message : String(e));
+        }
+      }
       case "query_scene": return this.querySceneTool(args);
       case "patch_script": return this.patchScriptTool(args);
       case "run_script":
