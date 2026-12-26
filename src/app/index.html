@@ -1053,6 +1053,18 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
         box.innerHTML = `<div class="title">${esc(row.label)} ${status ? '<span class="badge pending">' + status + '</span>' : ""}</div>
           <div class="sub">${esc(row.id)} · ${row.kind} · ${row.count} placements${row.keepClear ? " · keep clear" : ""}</div>
           <div class="sub">${esc(dims)}</div>${row.purpose ? '<div class="sub">' + esc(row.purpose) + '</div>' : ""}`;
+        const promotion = change?.promotions?.find(p => p.id === row.id);
+        if (promotion) {
+          const why = document.createElement("div");
+          why.className = "sub";
+          const reasons = { part:"annotated part", named:"name in request", selectedPart:"selected part",
+            selectedMember:"selected member", selection:"selected together", row:"regular spacing",
+            built:"built this turn", translated:"moved together" };
+          why.textContent = promotion.evidence.map(e => reasons[e] || e).join(" · ") +
+            (promotion.source ? " · " + promotion.source.instanceId + " / " + promotion.source.partId : "") +
+            (row.kind === "region" ? " · fixed in world space" : " · follows placements");
+          box.appendChild(why);
+        }
         if (row.bounds) {
           const focus = document.createElement("button");
           focus.textContent = "Focus";

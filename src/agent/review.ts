@@ -73,7 +73,8 @@ export function acceptChange(
     changeId,
   });
   change.status = "accepted";
-  change.decision = { at: new Date().toISOString(), ...(opts.note ? { note: opts.note } : {}) };
+  change.decision = { at: new Date().toISOString(), ...(opts.note ? { note: opts.note } : {}),
+    ...(change.promotions ? { scope:"groupChange" } : {}) };
   delete change.conflict;
   save(store, p);
   return { ok: true, revision, proposal: p };
@@ -91,7 +92,8 @@ export function rejectChange(
   if (!change) return { ok: false, error: `change "${changeId}" not found` };
   if (change.status !== "pending") return { ok: false, error: `change "${changeId}" is already ${change.status}` };
   change.status = "rejected";
-  change.decision = { at: new Date().toISOString(), ...(opts.note ? { note: opts.note } : {}) };
+  change.decision = { at: new Date().toISOString(), ...(opts.note ? { note: opts.note } : {}),
+    ...(change.promotions ? { scope:"groupChange" } : {}) };
   save(store, p);
   return { ok: true, proposal: p };
 }
@@ -100,7 +102,7 @@ export function acceptChanges(
   store: ProjectStore,
   proposalId: string,
   changeIds: string[],
-  opts: { note?: string; label?: string } = {},
+  opts: { note?: string; label?: string; all?: boolean } = {},
 ): ReviewResult {
   const p = loadProposal(store, proposalId);
   if (!p) return { ok: false, error: `proposal "${proposalId}" not found` };
@@ -142,7 +144,8 @@ export function acceptChanges(
   const at = new Date().toISOString();
   for (const change of ordered) {
     change.status = "accepted";
-    change.decision = { at, ...(opts.note ? { note: opts.note } : {}) };
+    change.decision = { at, ...(opts.note ? { note: opts.note } : {}),
+      ...(change.promotions ? { scope:opts.all || selected.length > 1 ? "batch" : "groupChange" } : {}) };
     delete change.conflict;
   }
   save(store, p);
@@ -154,14 +157,14 @@ export function acceptAllRemaining(store: ProjectStore, proposalId: string): Rev
   if (!p) return { ok: false, error: `proposal "${proposalId}" not found` };
   const pending = p.changes.filter((c) => c.status === "pending");
   if (pending.length === 0) return { ok: false, error: "no pending changes remain", proposal: p };
-  return acceptChanges(store, proposalId, pending.map((c) => c.id), { label: `Accept all: ${p.summary}` });
+  return acceptChanges(store, proposalId, pending.map((c) => c.id), { label: `Accept all: ${p.summary}`, all:true });
 }
 
 export function rejectChanges(
   store: ProjectStore,
   proposalId: string,
   changeIds: string[],
-  opts: { note?: string } = {},
+  opts: { note?: string; all?: boolean } = {},
 ): ReviewResult {
   const p = loadProposal(store, proposalId);
   if (!p) return { ok: false, error: `proposal "${proposalId}" not found` };
@@ -179,7 +182,8 @@ export function rejectChanges(
   const at = new Date().toISOString();
   for (const change of selected) {
     change.status = "rejected";
-    change.decision = { at, ...(opts.note ? { note: opts.note } : {}) };
+    change.decision = { at, ...(opts.note ? { note: opts.note } : {}),
+      ...(change.promotions ? { scope:opts.all || selected.length > 1 ? "batch" : "groupChange" } : {}) };
   }
   save(store, p);
   return { ok: true, proposal: p };
@@ -190,7 +194,7 @@ export function rejectAllRemaining(store: ProjectStore, proposalId: string): Rev
   if (!p) return { ok: false, error: `proposal "${proposalId}" not found` };
   const pending = p.changes.filter((c) => c.status === "pending");
   if (pending.length === 0) return { ok: false, error: "no pending changes remain", proposal: p };
-  return rejectChanges(store, proposalId, pending.map((c) => c.id));
+  return rejectChanges(store, proposalId, pending.map((c) => c.id), { all:true });
 }
 
 export function pendingChanges(p: ProposalRecord): ProposalChange[] {

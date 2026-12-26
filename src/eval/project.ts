@@ -1,6 +1,9 @@
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { sceneOverview } from "../agent/harness.ts";
+import { suggestGroups } from "../agent/suggestions.ts";
+import { evaluatePastEdits } from "./suggestions.ts";
+import type { ProposalRecord } from "../agent/changes.ts";
 import { resolveSelection } from "../agent/selection.ts";
 import type { World } from "../core/model.ts";
 import { validateScene } from "../core/validation.ts";
@@ -76,16 +79,25 @@ function history(root: string, store: ReturnType<typeof ProjectStore.readOnly>) 
     const toolCounts = new Map<string,number>();
     for (const t of tools) toolCounts.set(t.name,(toolCounts.get(t.name) ?? 0)+1);
     const outcomes = { accepted:0, partial:0, rejected:0, superseded:0, pending:0, missing:0, noProposal:0 };
+    const promotions = { proposed:0, groupAccepted:0, groupRejected:0, batchAccepted:0, batchRejected:0 };
     for (const r of runs) {
       if (!r.proposalId && !recovered.has(r.id)) { outcomes.noProposal++; continue; }
       const p = r.proposalId ? byId.get(r.proposalId) : recovered.get(r.id);
+      if (p && !p.supersededBy) for (const c of (p as unknown as ProposalRecord).changes ?? []) {
+        const count = c.promotions?.length ?? 0;
+        promotions.proposed += count;
+        if (!count || !c.decision?.scope) continue;
+        const direct = c.decision.scope === "groupChange";
+        if (c.status === "accepted") promotions[direct ? "groupAccepted" : "batchAccepted"] += count;
+        if (c.status === "rejected") promotions[direct ? "groupRejected" : "batchRejected"] += count;
+      }
       if (p?.supersededBy) outcomes.superseded++;
       else if (p?.status === "pending" || p?.status === "accepted" || p?.status === "rejected" || p?.status === "partial") {
         outcomes[p.status]++;
       } else outcomes.missing++;
     }
     return { backend:first.backend, model:first.model, context:first.sceneContext?.version ?? "unversioned",
-      runs:runs.length, errors:runs.filter(r => r.status === "error").length, outcomes,
+      runs:runs.length, errors:runs.filter(r => r.status === "error").length, outcomes, promotions,
       budget: {
         reported:runs.filter(r => r.toolBudget).length,
         reserveUsed:runs.filter(r => r.toolBudget?.reserveUsed).length,
@@ -107,6 +119,11 @@ export function evaluateProject(root: string, includeHistory = false) {
   const store = ProjectStore.readOnly(root);
   const revision = store.info().currentRevision;
   const world = store.loadWorldAtRevision(revision);
+  const candidates = suggestGroups(world);
   return { revision, models:Object.keys(world.objects).length, placements:world.instances.length,
-    simulation:simulate(world,revision), ...(includeHistory ? { history:history(root,store) } : {}) };
+    geometricCandidates:{ regions:candidates.filter(c=>c.kind==="region").length,
+      collections:candidates.filter(c=>c.kind==="collection").length },
+    simulation:simulate(world,revision), ...(includeHistory ? {
+      history:history(root,store), pastEdits:evaluatePastEdits(store,revision),
+    } : {}) };
 }

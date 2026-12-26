@@ -42,6 +42,12 @@ export function buildToolSchemas(webEnabled: boolean): OpenAITool[] {
     }),
     fn("organize_scene", "Propose named regions or collections only when useful. Upsert replaces each supplied definition. Region bounds in metres include fully contained placements. Collections follow ids and include child collections. Parent must share the kind. Remove deletes only the named groups.", {
       type: "object", additionalProperties: false, properties: {
+        promote: { type:"array", maxItems:24, description:"Stage candidates as new groups. Regions freeze in world space and nest in containing regions. Collections follow placements.", items:{
+          type:"object", additionalProperties:false, required:["candidateId","id"], properties:{
+            candidateId:{type:"string"}, id:{type:"string",pattern:"^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$"},
+            label:{type:"string",maxLength:100}, purpose:{type:"string",maxLength:300},
+          },
+        } },
         upsert: { type: "array", maxItems: 24, items: {
           type: "object", additionalProperties: false, required: ["id","kind","label"],
           properties: {
@@ -61,6 +67,8 @@ export function buildToolSchemas(webEnabled: boolean): OpenAITool[] {
       properties: {
         objectId: { type: "string" },
         listGroups: { type: "boolean", description: "Page through group definitions and counts instead of placements." },
+        suggestGroups: { type:"boolean", description:"Discover temporary group candidates with evidence. Combine only with offset." },
+        candidateId: { type:"string", description:"Query members of a current suggestion without saving it." },
         groupId: { type: "string", description: "Restrict results to group members, including descendants." },
         bounds: { type: "array", items: { type: "number" }, minItems: 6, maxItems: 6, description: "[x0,y0,z0,x1,y1,z1] metres" },
         offset: { type: "integer", minimum: 0 },

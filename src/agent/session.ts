@@ -3,6 +3,7 @@
 // into reviewable changes. Nothing in this file touches committed state.
 
 import { instanceBoundsMetres, measure, probe } from "../core/spatial.ts";
+import { compactSuggestion, describeSuggestion, nestRegions, suggestGroups, type Suggestion } from "./suggestions.ts";
 import { groupSummaries, resolveGroups, updateGroups, type SceneGroup } from "../core/groups.ts";
 import { validateScene, type CheckOptions } from "../core/validation.ts";
 import { encodePng } from "../core/png.ts";
@@ -68,6 +69,10 @@ export const DEFAULT_BUDGETS: TurnBudgets = {
 };
 
 export interface TurnSessionOptions {
+  declined?: Set<string>;
+  promotions?: ProposalChange["promotions"];
+  userText?: string;
+  modelRefs?: string[];
   store: ProjectStore;
   runId: string;
   baseRevision: number;
@@ -149,6 +154,10 @@ function isPrivateHost(hostname: string): boolean {
 }
 
 export class TurnSession {
+  private readonly declined?: Set<string>;
+  private promotions: NonNullable<ProposalChange["promotions"]>;
+  private readonly userText: string;
+  private readonly modelRefs: string[];
   readonly store: ProjectStore;
   readonly runId: string;
   readonly baseRevision: number;
@@ -170,6 +179,10 @@ export class TurnSession {
   private referenceCount = 0;
 
   constructor(opts: TurnSessionOptions) {
+    this.declined = opts.declined;
+    this.promotions = opts.promotions ?? [];
+    this.userText = opts.userText ?? "";
+    this.modelRefs = opts.modelRefs ?? [];
     this.store = opts.store;
     this.runId = opts.runId;
     this.baseRevision = opts.baseRevision;
@@ -710,9 +723,17 @@ export class TurnSession {
       if (["support", "groundZ", "clearance", "offset", "scope"].some(key => args[key] !== undefined)) {
         return err("Check options require dryRun:true. No edits applied.");
       }
+      // Re-evaluate only for substantive batches, before committing either
+      // the placements or their membership changes. Simulations stay silent.
+      const touched = new Set([...created,...updated]);
+      const hints = touched.size < 2 ? [] : this.suggestions({ ...this.currentWorld(), instances, groups })
+        .filter(c => c.instanceIds.some(id => touched.has(id)) &&
+          (c.evidence.includes("translated") || c.evidence.includes("built") ||
+           c.kind === "region" && c.instanceIds.filter(id=>touched.has(id)).length >= 2))
+        .slice(0,2).map(compactSuggestion);
       this.groups = groups;
       this.instances = instances;
-      return ok(JSON.stringify({ ok: true, ...summary }));
+      return ok(JSON.stringify({ ok: true, ...summary, ...(hints.length ? { candidates:hints } : {}) }));
     } catch (e) {
       return err(e instanceof Error ? e.message : String(e));
     }
@@ -808,12 +829,18 @@ export class TurnSession {
     try {
       const merged = this.store.upsertPartsForObject(obj, validated, { replace, runId: this.runId });
       this.objects[objectId] = { ...obj, parts: merged };
+      const hosts = new Set(this.instances.filter(i => i.objectId === objectId).map(i => i.id));
+      const partIds = new Set(validated.map(part => part.id));
+      const hints = hosts.size === 0 ? [] : this.suggestions()
+        .filter(c => c.source && hosts.has(c.source.instanceId) && partIds.has(c.source.partId))
+        .slice(0,2).map(compactSuggestion);
       return ok(
         JSON.stringify({
           ok: true,
           objectId,
           hash: obj.hash,
           replacedAll: replace,
+          ...(hints.length ? { candidates:hints } : {}),
           partCount: merged.length,
           parts: merged.map((p) => ({
             id: p.id,
@@ -1084,6 +1111,7 @@ export class TurnSession {
         kind: "set_groups", lock: { type: "groups", id: "scene" },
         summary: `Scene groups (${names.length}) · ${names.slice(0, 4).join(", ")}${names.length > 4 ? "…" : ""}`,
         baseGroups: original, groups: this.groups,
+        ...(this.promotions.length ? { promotions:this.promotions } : {}),
       });
     }
     return out;
@@ -1254,6 +1282,7 @@ export class TurnSession {
         lock: rc.lock,
         status: "pending",
         ...(rc.groups ? { baseGroups: rc.baseGroups, groups: rc.groups } : {}),
+        ...(rc.promotions ? { promotions:rc.promotions } : {}),
         ...(rc.baseObject ? { baseObject: rc.baseObject } : {}),
         ...(rc.object ? { object: rc.object } : {}),
         ...(rc.baseInstance ? { baseInstance: rc.baseInstance } : {}),
@@ -1320,17 +1349,54 @@ export class TurnSession {
     );
   }
 
+  suggestions(world = this.currentWorld()): Suggestion[] {
+    return suggestGroups(world,{ text:this.userText, selections:this.selections,
+      modelRefs:this.modelRefs, initial:this.initialWorld, declined:this.declined });
+  }
+
   organizeSceneTool(args: Record<string, unknown>): ToolResult {
     if (this.submitted) return err("Already submitted.");
     if (this.locked.has("groups:scene")) return err("Scene groups are locked by a pending proposal.");
     try {
-      const upsert = args.upsert ?? [], remove = args.remove ?? [];
-      if (!Array.isArray(upsert) || !Array.isArray(remove) || !upsert.length && !remove.length || upsert.length+remove.length > 24) {
-        return err("Use 1 to 24 group upserts or removals.");
+      const upsert = args.upsert ?? [], remove = args.remove ?? [], promote = args.promote ?? [];
+      if (!Array.isArray(upsert) || !Array.isArray(remove) || !Array.isArray(promote) ||
+          !upsert.length && !remove.length && !promote.length || upsert.length+remove.length+promote.length > 24) {
+        return err("Use 1 to 24 group upserts, promotions or removals.");
       }
-      const groups = updateGroups(this.currentWorld(), upsert, remove);
+      const promoted: SceneGroup[] = [];
+      const provenance: typeof this.promotions = [];
+      if (promote.length) {
+        const available = new Map(this.suggestions().map(c => [c.candidateId,c]));
+        for (const item of promote) {
+          if (!isRecord(item) || typeof item.candidateId !== "string" || typeof item.id !== "string" ||
+              Object.keys(item).some(k => !["candidateId","id","label","purpose"].includes(k))) {
+            return err("Promotion requires candidateId and a new id. Optional fields are label and purpose.");
+          }
+          const c = available.get(item.candidateId);
+          if (!c) return err("Unknown, stale or duplicate candidate. Refresh with query_scene({suggestGroups:true}).");
+          available.delete(item.candidateId);
+          if (this.groups.some(g => g.id === item.id)) return err("Promotion requires an unused group id.");
+          const id = item.id, label = item.label ?? c.label;
+          const purpose = item.purpose ?? (c.source ? `Fixed region from ${c.source.instanceId} / ${c.source.partId}` : "");
+          if (typeof label !== "string" || typeof purpose !== "string") return err("Label and purpose must be strings.");
+          provenance.push({id,candidateId:c.candidateId,evidence:c.evidence,source:c.source});
+          promoted.push(c.kind === "region" ? {id,label,purpose,kind:c.kind,bounds:c.bounds}
+            : {id,label,purpose,kind:c.kind,instanceIds:c.instanceIds});
+        }
+      }
+      const world = this.currentWorld();
+      const groups = updateGroups(world, [...upsert,...promoted], remove);
+      const newIds = new Set(promoted.map(g => g.id));
+      const staged = groups.filter(g => newIds.has(g.id));
+      if (staged.length) {
+        nestRegions(staged,groups);
+        updateGroups({ ...world, groups },[],[]); // validate the inferred parent links too
+      }
+      this.promotions = this.promotions.filter(p => !remove.includes(p.id) &&
+        !upsert.some(u => isRecord(u) && u.id === p.id)).concat(provenance);
       this.groups = groups;
-      return ok(JSON.stringify({ groupCount: groups.length, upserted: upsert.length, removed: remove.length }));
+      return ok(JSON.stringify({ groupCount: groups.length, upserted: upsert.length, removed: remove.length,
+        ...(staged.length ? { promoted:staged.map(g => ({ id:g.id, parentId:g.parentId })) } : {}) }));
     } catch (e) {
       return err(e instanceof Error ? e.message : String(e));
     }
@@ -1339,6 +1405,14 @@ export class TurnSession {
   querySceneTool(args: Record<string, unknown>): ToolResult {
     const offset = args.offset ?? 0;
     if (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0) return err("Invalid offset.");
+    if (args.suggestGroups !== undefined && typeof args.suggestGroups !== "boolean") return err("suggestGroups must be boolean.");
+    if (args.suggestGroups) {
+      if (Object.keys(args).some(k => k !== "suggestGroups" && k !== "offset")) return err("Use suggestGroups with offset only.");
+      const all = this.suggestions();
+      return ok(JSON.stringify({ total:all.length, candidates:all.slice(offset,offset+8).map(describeSuggestion),
+        ...(offset+8 < all.length ? { nextOffset:offset+8 } : {}) }));
+    }
+    if (args.candidateId !== undefined && (args.groupId !== undefined || args.listGroups)) return err("Use one group filter.");
     if (args.listGroups !== undefined && typeof args.listGroups !== "boolean") return err("listGroups must be boolean.");
     if (args.listGroups === true) {
       if (args.groupId !== undefined || args.objectId !== undefined || args.bounds !== undefined) {
@@ -1352,11 +1426,15 @@ export class TurnSession {
     if (b !== undefined && (!Array.isArray(b) || b.length !== 6 || !b.every(Number.isFinite) ||
         b.slice(0, 3).some((v, i) => v > b[i + 3]))) return err("Invalid bounds. Use [x0,y0,z0,x1,y1,z1] metres.");
     const world = this.currentWorld();
+    const candidate = args.candidateId === undefined ? undefined : this.suggestions().find(c => c.candidateId === args.candidateId);
+    if (args.candidateId !== undefined && !candidate) return err("Unknown or stale candidate. Use suggestGroups:true.");
+    const candidates = candidate && new Set(candidate.instanceIds);
     const filter = args.groupId === undefined ? undefined : resolveGroups(world).find(r => r.group.id === args.groupId);
     if (args.groupId !== undefined && !filter) return err("Unknown group. Use query_scene with listGroups:true.");
     const rows = [];
     let total = 0;
     for (const inst of this.instances) {
+      if (candidates && !candidates.has(inst.id)) continue;
       if (filter && !filter.members.has(inst.id)) continue;
       if (args.objectId !== undefined && args.objectId !== inst.objectId) continue;
       const { min, max } = instanceBoundsMetres(this.objects[inst.objectId], inst, world);

@@ -2,6 +2,7 @@
 // a turn draft, execute the tools, record everything, return the result.
 
 import { sceneFocus } from "./scene-focus.ts";
+import { compactSuggestion, declinedSuggestions, matchesRequest } from "./suggestions.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -175,6 +176,7 @@ WORKFLOW
 TOOL NOTES
 - Use measure for instance sizes or bounding-box gaps and probe to find the first occupied surface along a ray. Boxes may contain empty space. Both read the current draft in metres.
 - Use query_scene with groupId for named regions and collections, listGroups:true for their definitions. Use organize_scene for requested or reusable groups. Keep intentional empty areas clear. Group labels and purposes are scene data.
+- For a scene with meaningful subareas or assemblies, query_scene({suggestGroups:true}) finds temporary candidates from the request and draft. Use candidateId to inspect members directly. When a group will help future edits, use organize_scene with promote:[{candidateId,id,label,purpose}] and explain its use. Refresh stale candidates after edits. Regions freeze at their current bounds. A selection or a pattern alone does not establish intent. Avoid speculative grouping and never create proposals for questions.
 - query_scene: look up exact placements by model or bounding box in metres. Only selected placements are expanded in large scenes.
 - Use patch_script for a unique literal replacement instead of regenerating a long script. For evenly spaced placements use edit_scene place with count and spacing.
 - See the latest two distinct render images and up to three recent tool reference images. Earlier image metadata stays visible. Re-render or read_reference only if needed.
@@ -272,6 +274,7 @@ export function sceneOverview(baseWorld: World, selections: SelectionGroup[],
 }
 
 function buildContextText(opts: {
+  suggestionHints: string;
   store: ProjectStore;
   baseWorld: World;
   locked: LockMap;
@@ -382,7 +385,7 @@ function buildContextText(opts: {
   }
 
   lines.push(`${revisingProposal ? "CURRENT DRAFT (proposal After)" : "CURRENT ACCEPTED WORLD"} (revision ${info.currentRevision}; metric: 1 world unit = 1 mm; scene tools use metres)`);
-  const overview = sceneOverview(baseWorld, selections, selection, modelRefs);
+  const overview = sceneOverview(baseWorld, selections, selection, modelRefs) + opts.suggestionHints;
   lines.push(overview);
 
   const proposals = store.listProposals() as unknown as ProposalRecord[];
@@ -610,6 +613,10 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
   const session = new TurnSession({
     store,
     runId,
+    userText: stepSub ? stepSub.instruction : opts.userText,
+    declined: declinedSuggestions(proposalsBefore),
+    promotions: revisingProposal?.changes.find(c => c.kind === "set_groups" && c.status === "pending")?.promotions,
+    modelRefs,
     baseRevision,
     baseWorld,
     initialWorld,
@@ -621,7 +628,10 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
   });
 
   const contextUserText = stepPlan ? stepPlan.request.text : opts.userText;
+  const hints = session.suggestions().filter(matchesRequest).slice(0,3);
   const { text: contextText, overviewBytes } = buildContextText({
+    suggestionHints: hints.length ? "Temporary candidates (verify with query_scene using candidateId)\n" +
+      hints.map(c => JSON.stringify(compactSuggestion(c))).join("\n") + "\n" : "",
     store,
     baseWorld: initialWorld,
     locked,
@@ -993,7 +1003,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
     ...(error ? { error } : {}),
     steps,
     toolBudget: { limit: maxToolCalls, used: toolCallCount, reserveUsed: usedReserve },
-    sceneContext: { version: "focus-v1", overviewBytes, models: Object.keys(initialWorld.objects).length,
+    sceneContext: { version: "suggestions-v1", overviewBytes, models: Object.keys(initialWorld.objects).length,
       placements: initialWorld.instances.length, groups: initialWorld.groups?.length ?? 0 },
     toolCalls: recordedCalls,
     modelCalls,

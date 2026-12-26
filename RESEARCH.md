@@ -388,7 +388,14 @@ HD-2D production:
 - https://rpgmakerofficial.com/en/news/4314/ (RPG Maker U2U P2D)
 - https://github.com/PrizrakZamkov/hd2d-kit-replaced-style
 
-## Deferred question — when should a semantic part become a scene group?
+## When should a semantic part become a scene group?
+
+The first implementation ranks temporary candidates from the current request,
+semantic containment, repeated rows and shared motion. It records promotion
+evidence and isolated rejections. See the README for the two benchmarks.
+Open questions include irregular assemblies, following a moving host,
+distinguishing incidental coordinated movement and measuring future reuse
+on held-out projects.
 
 A user might ask for a room to feel brighter. During construction the agent
 may discover a window, shutter and curtain that need to move together. The

@@ -15,7 +15,7 @@ export type SceneGroup = BaseGroup & (
 );
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$/;
-const inside = (a: AABB, b: AABB) => b.min.every((v,i) => v >= a.min[i]-1e-8 && b.max[i] <= a.max[i]+1e-8);
+export const inside = (a: AABB, b: AABB) => b.min.every((v,i) => v >= a.min[i]-1e-8 && b.max[i] <= a.max[i]+1e-8);
 
 function parseGroup(value: unknown): SceneGroup {
   if (!value || typeof value !== "object") throw new Error("Provide a group definition.");

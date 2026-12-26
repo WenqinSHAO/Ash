@@ -338,13 +338,46 @@ volume. Review the proposed group changes before accepting them. Expand
   can stay empty. With `keepClear:true`, even a partial intrusion by occupied
   voxels produces an advisory finding. Empty space in a model is allowed.
 
-These definitions live in world revisions and support undo and redo. Groups
-are authored explicitly. The spatial evaluation supplies eight member ids
+These definitions live in world revisions and support undo and redo.
+The retrieval benchmark supplies eight member ids
 among 400 placements of one model, then moves four outside the original
 area. It compares all placements, an area filter and a collection lookup
 by precision, recall, result bytes and calls. Setup bytes count the group
 definitions and tool reply separately. This tests retrieval given a known
 group, leaving the cost of discovering membership unmeasured.
+
+### Discovering groups during a turn
+
+Try “Which placements are in the living room?” or “Group the row of lights
+I selected so I can move it later.” Ash can inspect a temporary suggestion
+without saving it. When the agent proposes a group, choose **Inspect** in
+review to see the evidence, focus the bounds and check the membership count.
+Only acceptance saves the group.
+
+- A rectangular semantic part can suggest a fixed region when it fully
+  contains at least two placements. Naming or selecting the part can surface
+  an empty region too. The box is transformed by the host placement's yaw,
+  position and scale. The region stays in world space after promotion.
+  Multi-box parts and parts spanning the entire host are excluded.
+- Explicit multi-placement selections, four or more equally spaced copies
+  along one world axis, or placements translated by the same vector can
+  suggest a collection. Automatic library selections are excluded. Equal
+  motion can be coincidental, so inspect the members before accepting.
+- A turn starts with up to three suggestions related to the current request.
+  The agent can discover others on demand. A placement batch or annotation
+  can return up to two relevant suggestions during construction. These use
+  deterministic rules and require no separate model call.
+- Rejecting a single promotion via its group change suppresses that candidate
+  among the last 32 proposals. A new explicit name or selection can bring it
+  back. Rejecting the entire proposal or several group edits together gives
+  no individual feedback. This rule does not train a model.
+
+The suggestions benchmark in `npm run eval:spatial` ranks candidates across
+20 controlled tasks with four rotations and scales. The score compares
+the first candidate's exact membership, precision and recall with known
+targets. It includes ambiguous requests. The prompt score separately counts
+abstentions and bytes of compact suggestions. These fixtures test the
+ranking rules and cannot establish how often people want those groups.
 
 ### What the agent sees
 
@@ -382,6 +415,17 @@ initializes missing project folders or contacts a model.
   Each metric shows its own sample count. Missing measurements stay null.
   Superseded proposals are counted separately from rejections. Object edit
   runs are excluded. The report omits prompts, answers and tool arguments.
+
+The project report counts geometric candidates in the current snapshot.
+With `--history`, it separates decisions on group changes from batch
+decisions. It also checks the last 32 revisions for accepted proposals that
+moved at least two placements, excluding revisions of proposals. For each
+eligible request it ranks candidates against the proposal's original base,
+using only the request and available earlier annotations. It compares the
+first candidate with the ids ultimately moved. The replay excludes later
+annotations and annotations of unknown age. Old annotations replaced under
+the same hash may be unavailable. A useful region may contain many untouched
+placements, so edit coverage is only a proxy for relevance.
 
 New scene runs record the context version, overview size, scene counts and
 tool budget. The history report counts reserved attempts, submissions blocked

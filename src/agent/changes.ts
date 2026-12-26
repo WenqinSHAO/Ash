@@ -32,6 +32,7 @@ export interface ProposalChange {
   lock: ChangeLock;
   baseGroups?: World["groups"];
   groups?: World["groups"];
+  promotions?: { id: string; candidateId: string; evidence: string[]; source?: {instanceId:string; partId:string} }[];
   status: ChangeStatus;
   /** For replace/remove: the object version the proposal was made against. */
   baseObject?: ObjectMeta;
@@ -42,7 +43,7 @@ export interface ProposalChange {
   /** For add/move_instance: the proposed instance. */
   instance?: Instance;
   previews: { before?: string; after?: string };
-  decision?: { at: string; note?: string };
+  decision?: { at: string; note?: string; scope?: "groupChange" | "batch" };
   conflict?: string;
 }
 
