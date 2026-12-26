@@ -1,3 +1,4 @@
+import { sceneOverview } from "../src/agent/harness.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { addObject, createWorld, placeInstance } from "../src/core/model.ts";
@@ -64,4 +65,24 @@ test("keep-clear areas detect partial intrusions, ignore air, and react to regio
   const changed = validateScene(base,draft);
   assert.ok(changed.complete);
   assert.equal(changed.counts.introduced,1);
+});
+
+test("focused context retains explicit references, unplaced models and the catalog for large collections", () => {
+  const w = fixture();
+  for (let i=0; i<41; i++) {
+    const id = "model_" + i;
+    addObject(w,{...w.objects.pair,id});
+    placeInstance(w,{ id:"i"+i, objectId:id, at:[0,0,0] });
+  }
+  addObject(w,{...w.objects.pair,id:"unused"});
+  w.groups = updateGroups(w,[{ ...group, instanceIds:w.instances.map(i => i.id) }],[]);
+  const large = resolveSelection(w,{kind:"group",groupId:"all"},1,1);
+  const target = resolveSelection(w,{kind:"instances",instanceIds:["i40"]},2,1);
+  const text = sceneOverview(w,[large,target],undefined,["model_25"]);
+  assert.match(text,/model_25": 3×1×1/);
+  assert.match(text,/model_40": 3×1×1/);
+  assert.match(text,/model_1 × 1/);
+  assert.match(text,/unplaced models: unused/);
+  assert.doesNotMatch(text,/model_1": 3×1×1/);
+  assert.match(sceneOverview(w,[]),/model_1": 3×1×1/);
 });

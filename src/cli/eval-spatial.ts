@@ -1,3 +1,4 @@
+import { evaluateContext } from "../eval/context.ts";
 import { evaluateGroups } from "../eval/groups.ts";
 import { evaluateValidation, evaluateIncremental } from "../eval/validation.ts";
 import { baseline, direct, evaluate } from "../eval/spatial.ts";
@@ -25,3 +26,9 @@ console.log(JSON.stringify({ retrieval }));
 for (const stage of [retrieval.initial, retrieval.moved]) {
   if (stage.collection.recall !== 1 || stage.collection.precision !== 1) process.exitCode = 1;
 }
+
+const context = evaluateContext();
+console.log(JSON.stringify({ context }));
+const { focused, requests } = context;
+if (focused.bytes >= context.static.bytes || [focused.hierarchy, focused.protectedBounds, focused.positions,
+  focused.parts].some(value => value !== requests)) process.exitCode = 1;

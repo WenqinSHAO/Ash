@@ -1,3 +1,4 @@
+import { evaluateContext } from "../src/eval/context.ts";
 import { evaluateGroups } from "../src/eval/groups.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -27,4 +28,14 @@ test("authored group retrieval preserves relevance after members move beyond the
     assert.equal(result.collection.calls,1);
     assert.ok(result.collection.bytes < result.all.bytes);
   }
+});
+
+test("selection ranking brings the relevant hierarchy and reserved space into the overview", () => {
+  const result = evaluateContext();
+  assert.ok(result.static.hierarchy < result.requests);
+  assert.equal(result.focused.hierarchy, result.requests);
+  assert.equal(result.focused.protectedBounds, result.requests);
+  assert.equal(result.focused.parts, result.static.parts);
+  assert.equal(result.focused.positions, result.requests);
+  assert.ok(result.focused.bytes < result.static.bytes / 2);
 });

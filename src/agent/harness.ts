@@ -1,7 +1,7 @@
 // Thin in-process agent harness: build context, run the model/tool loop against
 // a turn draft, execute the tools, record everything, return the result.
 
-import { groupSummaries } from "../core/groups.ts";
+import { sceneFocus } from "./scene-focus.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -187,6 +187,80 @@ ${dslReference()}
 `;
 }
 
+export function sceneOverview(baseWorld: World, selections: SelectionGroup[],
+  selection?: { instanceId?: string; objectId?: string }, modelRefs: string[] = []): string {
+  const mpu = baseWorld.metersPerUnit ?? 1;
+  const lines: string[] = [];
+  const { groups, total, placements: selected, models, targeted } = sceneFocus(baseWorld, selections, selection, modelRefs);
+  if (total) {
+    lines.push(`SCENE GROUPS (${total}). Page with query_scene({listGroups:true}).`);
+    for (const { group: g, members, rank } of groups) {
+      const protectedSpace = g.kind === "region" && g.keepClear;
+      const bounds = protectedSpace && rank <= 1 ? " " + JSON.stringify(g.bounds) + " m" : "";
+      const purpose = rank < 4 && g.purpose ? " · " + JSON.stringify(g.purpose) : "";
+      lines.push(`  ${g.kind} ${g.id} ${JSON.stringify(g.label)} · ${members.size} placements${g.parentId ? " in " + g.parentId : ""}${protectedSpace ? " · keep clear" : ""}${bounds}${purpose}`);
+    }
+  }
+  const objectIds = Object.keys(baseWorld.objects).sort();
+  const large = baseWorld.instances.length > 40;
+  const counts = new Map<string, number>();
+  if (large) for (const inst of baseWorld.instances) counts.set(inst.objectId, (counts.get(inst.objectId) ?? 0) + 1);
+  if (objectIds.length === 0) {
+    lines.push("- objects: (none yet)");
+  } else {
+    const compact = targeted && objectIds.length > 20 && models.size < objectIds.length;
+    if (compact) {
+      const others = objectIds.filter(id => !models.has(id) && !counts.has(id));
+      lines.push("- Model details limited to focus. Use inspect_object for dimensions and list_parts for parts.");
+      if (others.length) lines.push((large ? "- Other unplaced models: " : "- Other models: ") + others.join(", "));
+    }
+    if (!compact || models.size) lines.push(compact ? "- Focused objects:" : "- objects:");
+    for (const id of objectIds) {
+      if (compact && !models.has(id)) continue;
+      const o = baseWorld.objects[id];
+      lines.push(
+        `  - "${id}": ${o.w}×${o.d}×${o.h} voxels @ ${o.density} vox/m = ${fmt(o.w / o.density)}×${fmt(o.d / o.density)}×${fmt(o.h / o.density)} m, ` +
+          `${o.stats.voxels} voxels, ${o.stats.colors} colours, seed ${o.seed}`,
+      );
+      if (o.parts && o.parts.length > 0) {
+        const shown = o.parts.slice(0, 40).map((p) => `${p.id}[${p.kind}${p.label ? ` "${p.label}"` : ""}]`).join(", ");
+        lines.push(`    semantic parts (${o.parts.length}): ${shown}${o.parts.length > 40 ? ` … +${o.parts.length - 40} more` : ""}`);
+      }
+    }
+  }
+  if (baseWorld.instances.length === 0) {
+    lines.push("- instances: (none yet — place objects with edit_scene)");
+  } else {
+    if (large) {
+      lines.push(`- ${baseWorld.instances.length} instances by model: ${Array.from(counts, ([id, count]) => id + " × " + count).join(", ")}`);
+      lines.push("  Showing selected placements only. Call query_scene with objectId or bounds and page with offset for exact ids and positions.");
+    } else lines.push("- instances:");
+    let expanded = 0;
+    for (const inst of baseWorld.instances) {
+      if (large && !selected.has(inst.id)) continue;
+      if (large && expanded++ >= 40) {
+        lines.push("  Placement details capped at 40. Use query_scene for remaining positions.");
+        break;
+      }
+      const obj = baseWorld.objects[inst.objectId];
+      if (!obj) {
+        lines.push(`  - "${inst.id}": missing object "${inst.objectId}"`);
+        continue;
+      }
+      const { rw, rd } = rotatedDims(obj, inst.yaw);
+      const scale = instanceScale(obj, baseWorld);
+      const cx = (inst.origin[0] + (rw * scale) / 2) * mpu;
+      const cy = (inst.origin[1] + (rd * scale) / 2) * mpu;
+      const cz = inst.origin[2] * mpu;
+      lines.push(
+        `  - "${inst.id}": object "${inst.objectId}" at ground-centre (${fmt(cx)}, ${fmt(cy)}, ${fmt(cz)}) m, yaw ${inst.yaw}, ` +
+          `footprint ${fmt((rw * scale) * mpu)}×${fmt((rd * scale) * mpu)} m, height ${fmt(obj.h / obj.density)} m`,
+      );
+    }
+  }
+  return lines.join("\n") + "\n";
+}
+
 function buildContextText(opts: {
   store: ProjectStore;
   baseWorld: World;
@@ -203,7 +277,6 @@ function buildContextText(opts: {
 }): string {
   const { store, baseWorld, locked, attachedReferenceIds, selection, selections = [], modelRefs = [], revisingProposal, planStep, revisingPlan } = opts;
   const info = store.info();
-  const mpu = baseWorld.metersPerUnit ?? 1;
   const lines: string[] = [];
   lines.push("USER REQUEST");
   lines.push(opts.userText.trim());
@@ -299,66 +372,7 @@ function buildContextText(opts: {
   }
 
   lines.push(`${revisingProposal ? "CURRENT DRAFT (proposal After)" : "CURRENT ACCEPTED WORLD"} (revision ${info.currentRevision}; metric: 1 world unit = 1 mm; scene tools use metres)`);
-  const groups = groupSummaries(baseWorld);
-  if (groups.length) {
-    lines.push(`SCENE GROUPS (${groups.length}). Page with query_scene({listGroups:true}).`);
-    for (const g of groups.slice(0, 20)) {
-      lines.push(`  ${g.kind} ${g.id} ${JSON.stringify(g.label)} · ${g.count} placements${g.parentId ? " in " + g.parentId : ""}${g.keepClear ? " · keep clear" : ""}`);
-    }
-  }
-  const objectIds = Object.keys(baseWorld.objects).sort();
-  if (objectIds.length === 0) {
-    lines.push("- objects: (none yet)");
-  } else {
-    lines.push("- objects:");
-    for (const id of objectIds) {
-      const o = baseWorld.objects[id];
-      lines.push(
-        `  - "${id}": ${o.w}×${o.d}×${o.h} voxels @ ${o.density} vox/m = ${fmt(o.w / o.density)}×${fmt(o.d / o.density)}×${fmt(o.h / o.density)} m, ` +
-          `${o.stats.voxels} voxels, ${o.stats.colors} colours, seed ${o.seed}`,
-      );
-      if (o.parts && o.parts.length > 0) {
-        const shown = o.parts.slice(0, 40).map((p) => `${p.id}[${p.kind}${p.label ? ` "${p.label}"` : ""}]`).join(", ");
-        lines.push(`    semantic parts (${o.parts.length}): ${shown}${o.parts.length > 40 ? ` … +${o.parts.length - 40} more` : ""}`);
-      }
-    }
-  }
-  if (baseWorld.instances.length === 0) {
-    lines.push("- instances: (none yet — place objects with edit_scene)");
-  } else {
-    const large = baseWorld.instances.length > 40;
-    const selected = new Set(selections.flatMap(g => g.raw.kind === "instances" ? g.raw.instanceIds : g.hits?.map(h => h.instanceId) ?? []));
-    if (selection?.instanceId) selected.add(selection.instanceId);
-    if (large) {
-      const counts = new Map<string, number>();
-      for (const inst of baseWorld.instances) counts.set(inst.objectId, (counts.get(inst.objectId) ?? 0) + 1);
-      lines.push(`- ${baseWorld.instances.length} instances by model: ${Array.from(counts, ([id, count]) => id + " × " + count).join(", ")}`);
-      lines.push("  Showing selected placements only. Call query_scene with objectId or bounds and page with offset for exact ids and positions.");
-    } else lines.push("- instances:");
-    let expanded = 0;
-    for (const inst of baseWorld.instances) {
-      if (large && !selected.has(inst.id)) continue;
-      if (large && expanded++ >= 40) {
-        lines.push("  Placement details capped at 40. Use query_scene for remaining positions.");
-        break;
-      }
-      const obj = baseWorld.objects[inst.objectId];
-      if (!obj) {
-        lines.push(`  - "${inst.id}": missing object "${inst.objectId}"`);
-        continue;
-      }
-      const { rw, rd } = rotatedDims(obj, inst.yaw);
-      const scale = instanceScale(obj, baseWorld);
-      const cx = (inst.origin[0] + (rw * scale) / 2) * mpu;
-      const cy = (inst.origin[1] + (rd * scale) / 2) * mpu;
-      const cz = inst.origin[2] * mpu;
-      lines.push(
-        `  - "${inst.id}": object "${inst.objectId}" at ground-centre (${fmt(cx)}, ${fmt(cy)}, ${fmt(cz)}) m, yaw ${inst.yaw}, ` +
-          `footprint ${fmt((rw * scale) * mpu)}×${fmt((rd * scale) * mpu)} m, height ${fmt(obj.h / obj.density)} m`,
-      );
-    }
-  }
-  lines.push("");
+  lines.push(sceneOverview(baseWorld, selections, selection, modelRefs));
 
   const proposals = store.listProposals() as unknown as ProposalRecord[];
   const pendingProposals = proposals.filter((p) => p.status === "pending" && p.id !== revisingProposal?.id);

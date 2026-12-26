@@ -345,3 +345,18 @@ area. It compares all placements, an area filter and a collection lookup
 by precision, recall, result bytes and calls. Setup bytes count the group
 definitions and tool reply separately. This tests retrieval given a known
 group, leaving the cost of discovering membership unmeasured.
+
+### What the agent sees
+
+The scene overview ranks up to 20 groups per request. A selected group,
+intersecting protected regions, ancestors and children take priority. Small
+groups expand to placement details for up to eight members. Larger groups
+remain available through `query_scene`. With more than 20 models, targeted
+turns retain a catalog of ids and expand relevant models and explicit
+references. Unfocused turns keep the full model overview.
+
+The context benchmark moves the selection through 32 work areas in a world
+with 96 models. It compares the previous static overview with the focused
+one. It counts UTF-8 bytes and checks whether each overview includes the
+chosen hierarchy, protected bounds, member positions and semantic part ids.
+It excludes unchanged prompt sections, tool schemas and follow-up calls.
