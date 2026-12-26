@@ -271,3 +271,22 @@ Drop a `.js` file in `scripts/`, add it to `SAMPLES` in `src/cli/m0.ts` (or run
 it directly with `runScript` + `renderObject`), and follow `DSL_REFERENCE.md`.
 Scripts must be plain JavaScript (no TypeScript syntax) because they are
 executed inside the sandboxed realm.
+
+## Spatial evaluation
+
+Run `npm run eval:spatial` for JSON summaries or add `-- --details` for each
+question, expected answer and result. The offline runner uses synthetic worlds
+and a temporary project. It needs no model credentials or existing scenes.
+
+Each of six layouts varies the same geometric motif in scale, rotation, offset,
+separation and surrounding instance count. Three questions ask for the shortest
+Euclidean gap between placement bounding boxes. Three ask for the highest opaque
+surface below a point, including a hole and a miss. Answers are calculated
+from the fixture dimensions independently of the tools. Each question starts
+with a fresh draft and no cached results.
+
+The baseline strategy uses `query_scene` and `inspect_object` with scripted
+geometry calculations. Compare correctness first, then tool calls and UTF-8
+bytes of tool results. The counts exclude tool schemas, model prompts, tokens
+and inference costs. These fixtures measure tool behaviour on a controlled
+workload. Human acceptance and agent reasoning require separate trials.
