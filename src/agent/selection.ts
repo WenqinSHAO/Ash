@@ -3,6 +3,7 @@
 // so semantic snapping (snappedParts) can layer on later without losing the
 // exact geometry the user pointed at.
 
+import { groupSummaries } from "../core/groups.ts";
 import { instanceBoundsMetres } from "../core/spatial.ts";
 import { instanceScale, type AABB, type World } from "../core/model.ts";
 import { pickPerspective, pickRegion, type PickCamera, type PerspectivePickCamera, type VoxelPick } from "../core/render.ts";
@@ -52,6 +53,7 @@ export interface PerspectivePickCameraMetres {
 export type SelectionCameraMetres = PickCameraMetres | PerspectivePickCameraMetres;
 
 export type SelectionSeed =
+  | { kind: "group"; groupId: string; label?: string }
   | { kind: "instances"; instanceIds: string[]; label?: string }
   | { kind: "object"; objectIds: string[]; label?: string }
   | { kind: "part"; objectId: string; partId: string; instanceId?: string; label?: string }
@@ -311,6 +313,17 @@ export function resolveSelection(world: World, seedInput: unknown, index: number
     createdAt: new Date().toISOString(),
   };
 
+  if (kind === "group") {
+    const row = groupSummaries(world).find(r => r.id === seedInput.groupId);
+    if (!row) throw new Error("Scene group missing from this view.");
+    return {
+      ...base, kind, label: labelInput ?? row.label,
+      raw: { kind, groupId: row.id, ...(labelInput ? { label: labelInput } : {}) },
+      summary: `${row.kind} · ${row.id} · ${row.count} placements${row.keepClear ? " · keep clear" : ""}`,
+      boundsMetres: row.bounds,
+    };
+  }
+
   if (kind === "instances") {
     const instanceIds = stringList(seedInput.instanceIds, "instances selection");
     const boxes: AABB[] = [];
@@ -488,7 +501,7 @@ export function resolveSelection(world: World, seedInput: unknown, index: number
     return withSnap(group, world, picks);
   }
 
-  throw new Error('selection kind must be "instances", "object", "part", "pin" or "area"');
+  throw new Error('selection kind must be "group", "instances", "object", "part", "pin" or "area"');
 }
 
 /** Recompute the exact visible voxels a pin/area selection refers to against a world. */
@@ -521,6 +534,7 @@ export function describeSelectionForContext(group: SelectionGroup): string {
   if (group.view === "proposal") {
     parts.push(`selected in the proposed After view${group.proposalId ? ` of proposal ${group.proposalId}` : ""} (geometry as it would be after accepting that proposal)`);
   }
+  if (group.raw.kind === "group") parts.push(`${group.summary} · query_scene groupId="${group.raw.groupId}"`);
   if (group.boundsMetres) parts.push(`bounds: ${boundsText(group.boundsMetres)}`);
   if (group.kind === "instances" && group.raw.kind === "instances") {
     parts.push(`instances: ${group.raw.instanceIds.map((id) => `"${id}"`).join(", ")}`);

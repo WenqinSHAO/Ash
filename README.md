@@ -316,3 +316,26 @@ placements. Results include introduced, existing and resolved counts, plus
 The spatial evaluation also compares occupied intersections and bounding
 boxes against exhaustive voxel pairs, and reports candidate pair counts for
 a single edit in a thousand-placement line. Pair counts exclude index building.
+
+### Organizing a scene
+
+Ask the agent to group selected placements, name an area or reserve an empty
+volume. Review the proposed group changes before accepting them. Expand
+**Scene groups** to focus a group or attach it to the next request.
+
+- A **collection** follows placement ids through moves. Its members include
+  those of its child collections, counted once. Removing a member from the
+  scene also proposes updating its collection. Accept the membership change
+  before the deletion, or accept both together.
+- A **region** uses a fixed box in metres. Membership requires the entire
+  placement box to fit. A child region must fit inside its parent. A region
+  can stay empty. With `keepClear:true`, even a partial intrusion by occupied
+  voxels produces an advisory finding. Empty space in a model is allowed.
+
+These definitions live in world revisions and support undo and redo. Groups
+are authored explicitly. The spatial evaluation supplies eight member ids
+among 400 placements of one model, then moves four outside the original
+area. It compares all placements, an area filter and a collection lookup
+by precision, recall, result bytes and calls. Setup bytes count the group
+definitions and tool reply separately. This tests retrieval given a known
+group, leaving the cost of discovering membership unmeasured.

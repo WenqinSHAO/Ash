@@ -74,6 +74,10 @@
   .tabs { display: flex; border-bottom: 1px solid var(--line); }
   .tabs button { flex: 1; border: 0; border-radius: 0; background: transparent; padding: 9px 4px; color: var(--muted); border-bottom: 2px solid transparent; }
   .tabs button.active { color: var(--text); border-bottom-color: var(--accent); background: var(--panel-2); }
+  #sceneGroups { border-bottom: 1px solid var(--line); padding: 8px; overflow: auto; max-height: 45%; }
+  #sceneGroups summary { cursor: pointer; color: var(--accent); font-weight: 600; }
+  #sceneGroups .list-item { cursor: default; overflow-wrap: anywhere; }
+  #sceneGroups button { font-size: 11px; padding: 3px 8px; margin: 6px 6px 0 0; }
   .tab-body { flex: 1; overflow: auto; padding: 8px; }
   .list-item { padding: 7px 8px; border: 1px solid transparent; border-radius: 6px; cursor: pointer; margin-bottom: 4px; }
   .list-item:hover { background: var(--panel-2); }
@@ -416,6 +420,10 @@
         <button type="button" data-tab="references">References</button>
         <button type="button" data-tab="history">History</button>
       </div>
+      <details id="sceneGroups" hidden>
+        <summary>Scene groups</summary>
+        <div id="groupList"></div>
+      </details>
       <div class="tab-body" id="tabBody"></div>
     </aside>
 
@@ -1013,6 +1021,64 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     }
   }
 
+  let groupRequest = 0;
+  async function refreshGroups() {
+    const section = $("sceneGroups");
+    const id = currentProposalViewId();
+    const change = id && proposalById(id)?.changes.find(c => c.kind === "set_groups" && c.status === "pending");
+    section.hidden = state.chatTab !== "scene" || vp.mode === "object" || !(change || state.data?.world.groupCount);
+    const request = ++groupRequest;
+    if (section.hidden || !section.open) return;
+    const list = $("groupList");
+    list.textContent = "Loading groups…";
+    try {
+      const result = await fetchJson("/api/groups" + (id ? "?proposalId=" + encodeURIComponent(id) : ""));
+      if (request !== groupRequest) return;
+      if (result.sceneKey !== sceneKey(currentProposalViewId())) throw new Error("Scene changed. Refresh groups.");
+      list.innerHTML = "";
+      const original = new Map((change?.baseGroups || []).map(g => [g.id,g]));
+      const updates = new Map((change?.groups || []).map(g => [g.id,g]));
+      for (const row of result.groups) {
+        const box = document.createElement("div");
+        box.className = "list-item";
+        box.style.marginLeft = Math.min(row.depth, 6) * 10 + "px";
+        const status = !change ? "" : !original.has(row.id) ? "Added" :
+          JSON.stringify(original.get(row.id)) !== JSON.stringify(updates.get(row.id)) ? "Changed" : "";
+        const dims = row.bounds ? row.bounds.max.map((v,i) => fmtM(v-row.bounds.min[i])).join(" × ") + " m" : "";
+        box.innerHTML = `<div class="title">${esc(row.label)} ${status ? '<span class="badge pending">' + status + '</span>' : ""}</div>
+          <div class="sub">${esc(row.id)} · ${row.kind} · ${row.count} placements${row.keepClear ? " · keep clear" : ""}</div>
+          <div class="sub">${esc(dims)}</div>${row.purpose ? '<div class="sub">' + esc(row.purpose) + '</div>' : ""}`;
+        if (row.bounds) {
+          const focus = document.createElement("button");
+          focus.textContent = "Focus";
+          focus.onclick = () => {
+            if (state.cameraMode === "walk") exitWalkMode();
+            frameBounds(row.bounds);
+          };
+          box.appendChild(focus);
+        }
+        const select = document.createElement("button");
+        select.textContent = "Select";
+        select.onclick = () => {
+          const i = state.selections.findIndex(g => g.raw.kind === "group" && g.raw.groupId === row.id && g.sceneKey === result.sceneKey);
+          if (i < 0) void addSelectionSeed({ kind: "group", groupId: row.id });
+          else removeSelection(i);
+        };
+        box.appendChild(select);
+        list.appendChild(box);
+      }
+      for (const [key, g] of original) if (!updates.has(key)) {
+        const removed = document.createElement("div");
+        removed.className = "list-item";
+        removed.textContent = "Removed · " + g.label;
+        list.appendChild(removed);
+      }
+    } catch (e) {
+      if (request === groupRequest) list.textContent = e.message;
+    }
+  }
+  $("sceneGroups").addEventListener("toggle", refreshGroups);
+
   function renderSidebar() {
     const d = state.data;
     if (!d) return;
@@ -1527,6 +1593,16 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
         `<span class="rc-kind">${esc(changeKindLabel(c.kind)) + (extra ? " + " + extra + " placed" : "")}</span>` +
         `<span class="rc-sum">${esc(g.batch ? g.model + " × " + g.changes.length : c.summary)}</span>` +
         `<span class="badge ${esc(status)}">${esc(status)}</span>`;
+      if (c.kind === "set_groups" && ids.length) {
+        const inspect = document.createElement("button");
+        inspect.textContent = "Inspect";
+        inspect.onclick = () => {
+          if (!afterActive) selectReviewProposal(proposal, true);
+          $("sceneGroups").open = true;
+          void refreshGroups();
+        };
+        span.appendChild(inspect);
+      }
       if (c.object && c.previews?.after) {
         const inspect = document.createElement("button");
         inspect.textContent = "Inspect";
@@ -2027,6 +2103,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   }
 
   function renderViewModeButtons() {
+    void refreshGroups();
     const container = $("viewModes");
     container.innerHTML = "";
     if (state.cameraMode === "walk") return;
@@ -2485,11 +2562,11 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
         ctx.strokeRect(minX, minY, Math.max(1, maxX - minX), Math.max(1, maxY - minY));
         labelPos = [minX, minY - 4];
       }
-    } else if ((g.kind === "instances" || g.kind === "object") && state.data) {
+    } else if ((g.kind === "instances" || g.kind === "object" || g.kind === "group") && state.data) {
       const wanted = g.kind === "instances" && g.raw && g.raw.kind === "instances" ? new Set(g.raw.instanceIds) : null;
       const objIds = g.kind === "object" && g.raw && g.raw.kind === "object" ? new Set(g.raw.objectIds) : null;
       let matched = false;
-      if (g.view !== "proposal") {
+      if (g.kind !== "group" && g.view !== "proposal") {
         for (const inst of state.data.world.instances || []) {
           const match = wanted ? wanted.has(inst.id) : objIds && objIds.has(inst.objectId);
           if (!match || !inst.originMetres || !inst.footprintMetres) continue;
@@ -3129,6 +3206,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
 
   function changeKindLabel(kind) {
     return {
+      set_groups: "groups",
       add_object: "new object",
       replace_object: "replace object",
       remove_object: "remove object",

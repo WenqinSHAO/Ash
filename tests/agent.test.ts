@@ -1170,3 +1170,46 @@ test("simulate placement batches, check the draft and repair a collision before 
   assert.ok(result.proposalId);
   assert.equal(store.loadCurrentWorld().instances.length, 0);
 });
+
+test("organization goes through preview, group locks, revision, review, undo and removal", async () => {
+  const store = tempStore();
+  const group = { id:"set", kind:"collection", label:"My set", instanceIds:["cube#1"] };
+  const proposal = await runAgentTurn({ store, userText:"Make and group", client:new ScriptedClient([
+    { name:"run_script", args:{ name:"cube", code:'const s=stack({w:1,d:1,h:1});s.box([0,0,0],[0,0,0],"#aa0000");return s;' } },
+    { name:"edit_scene", args:{ ops:[{ op:"place", objectId:"cube", at:[0,0,0] }] } },
+    { name:"organize_scene", args:{ upsert:[group] } },
+    { name:"query_scene", args:{ groupId:"set" } },
+    { name:"submit_proposal", args:{ summary:"New set" } }, "Ready",
+  ]) });
+  assert.equal(JSON.parse(proposal.run.toolCalls[3].resultText!).total,1);
+  const p = loadProposal(store, proposal.proposalId!);
+  assert.equal(store.loadCurrentWorld().groups,undefined);
+  const after = buildPreviewWorld(store.loadCurrentWorld(),p,m => store.loadObjectVersion(m),true);
+  assert.deepEqual(after.groups,[group]);
+  const change = p.changes.find(c => c.kind === "set_groups")!;
+  assert.equal(acceptChange(store,p.id,change.id).ok,false);
+  const attempt = await runAgentTurn({ store, userText:"Regroup", client:new ScriptedClient([
+    { name:"organize_scene", args:{ remove:["set"] } }, "Locked",
+  ]) });
+  assert.match(attempt.run.toolCalls[0].error!,/locked/);
+  const edit = new ScriptedClient([
+    { name:"organize_scene", args:{ upsert:[{ ...group, label:"New name" }] } },
+    { name:"submit_proposal", args:{ summary:"Rename" } }, "Ready",
+  ]);
+  const revised = await runAgentTurn({store, userText:"Rename", revisingProposalId:p.id, client:edit});
+  assert.match(firstUserText(edit.seen[0]),/My set/);
+  assert.ok(acceptAllRemaining(store,revised.proposalId!).ok);
+  assert.equal(store.loadCurrentWorld().groups![0].label,"New name");
+  store.undo();
+  assert.equal(store.loadCurrentWorld().groups,undefined);
+  store.redo();
+  const removal = await runAgentTurn({store, userText:"Remove the cube", client:new ScriptedClient([
+    { name:"edit_scene", args:{ ops:[{ op:"remove", instanceId:"cube#1" }] } },
+    { name:"submit_proposal", args:{ summary:"Remove it" } },"Ready",
+  ])});
+  const pending = loadProposal(store,removal.proposalId!);
+  const deleted = buildPreviewWorld(store.loadCurrentWorld(),pending,m => store.loadObjectVersion(m),true);
+  assert.equal(deleted.instances.length,0);
+  assert.ok(acceptAllRemaining(store,pending.id).ok);
+  assert.deepEqual(store.loadCurrentWorld().groups,[{ ...group, label:"New name", instanceIds:[] }]);
+});

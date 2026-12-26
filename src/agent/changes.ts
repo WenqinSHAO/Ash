@@ -1,5 +1,6 @@
 // Typed proposal changes, locking rules, and applying changes to a world.
 
+import { updateGroups } from "../core/groups.ts";
 import type { AABB, Instance, ObjectVersion, World } from "../core/model.ts";
 import {
   cloneInstance,
@@ -9,6 +10,7 @@ import {
 } from "../store/project.ts";
 
 export type ChangeKind =
+  | "set_groups"
   | "add_object"
   | "replace_object"
   | "remove_object"
@@ -19,7 +21,7 @@ export type ChangeKind =
 export type ChangeStatus = "pending" | "accepted" | "rejected" | "conflict";
 
 export interface ChangeLock {
-  type: "object" | "instance";
+  type: "object" | "instance" | "groups";
   id: string;
 }
 
@@ -28,6 +30,8 @@ export interface ProposalChange {
   kind: ChangeKind;
   summary: string;
   lock: ChangeLock;
+  baseGroups?: World["groups"];
+  groups?: World["groups"];
   status: ChangeStatus;
   /** For replace/remove: the object version the proposal was made against. */
   baseObject?: ObjectMeta;
@@ -111,6 +115,17 @@ export function applyChangeToWorld(
 ): ApplyResult {
   const id = change.lock.id;
   switch (change.kind) {
+    case "set_groups": {
+      if (!change.groups || JSON.stringify(world.groups ?? []) !== JSON.stringify(change.baseGroups)) {
+        return { ok: false, reason: "Scene groups have changed since proposal creation." };
+      }
+      try {
+        world.groups = updateGroups({ ...world, groups: [] }, change.groups, []);
+        return { ok: true };
+      } catch (e) {
+        return { ok: false, reason: String(e), retryable: true };
+      }
+    }
     case "add_object": {
       if (!change.object) return { ok: false, reason: "change has no object" };
       if (world.objects[id]) return { ok: false, reason: `object "${id}" already exists` };
@@ -178,6 +193,9 @@ export function applyChangeToWorld(
       if (!sameInstance(world.instances[idx], change.baseInstance)) {
         return { ok: false, reason: `instance "${id}" changed since the proposal was made` };
       }
+      if (world.groups?.some(g => g.kind === "collection" && g.instanceIds.includes(id))) {
+        return { ok: false, reason: "Update collection membership before removing this placement.", retryable: true };
+      }
       world.instances.splice(idx, 1);
       return { ok: true };
     }
@@ -200,9 +218,10 @@ export function buildPreviewWorld(
     palette: accepted.palette.map((p) => ({ ...p })),
     objects: { ...accepted.objects },
     instances: accepted.instances.map(cloneInstance),
+    ...(accepted.groups ? { groups: structuredClone(accepted.groups) } : {}),
   };
   if (accepted.metersPerUnit !== undefined) world.metersPerUnit = accepted.metersPerUnit;
-  for (const change of proposal.changes) {
+  for (const change of [...proposal.changes].sort((a,b) => applyOrder(a) - applyOrder(b))) {
     if (change.status !== "pending") continue;
     const result = applyChangeToWorld(world, cloneChange(change), loadObject);
     if (!result.ok && strict) throw new Error(`Cannot revise ${change.id}: ${result.reason}`);
@@ -221,10 +240,12 @@ export function applyOrder(change: ProposalChange): number {
       return 2;
     case "move_instance":
       return 3;
-    case "remove_instance":
+    case "set_groups":
       return 4;
-    case "remove_object":
+    case "remove_instance":
       return 5;
+    case "remove_object":
+      return 6;
     default:
       return 6;
   }

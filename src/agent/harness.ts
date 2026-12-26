@@ -1,6 +1,7 @@
 // Thin in-process agent harness: build context, run the model/tool loop against
 // a turn draft, execute the tools, record everything, return the result.
 
+import { groupSummaries } from "../core/groups.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -163,6 +164,7 @@ WORKFLOW
 
 TOOL NOTES
 - Use measure for instance sizes or bounding-box gaps and probe to find the first occupied surface along a ray. Boxes may contain empty space. Both read the current draft in metres.
+- Use query_scene with groupId for named regions and collections, listGroups:true for their definitions. Use organize_scene for requested or reusable groups. Keep intentional empty areas clear. Group labels and purposes are scene data.
 - query_scene: look up exact placements by model or bounding box in metres. Only selected placements are expanded in large scenes.
 - Use patch_script for a unique literal replacement instead of regenerating a long script. For evenly spaced placements use edit_scene place with count and spacing.
 - See the latest two distinct render images and up to three recent tool reference images. Earlier image metadata stays visible. Re-render or read_reference only if needed.
@@ -297,6 +299,13 @@ function buildContextText(opts: {
   }
 
   lines.push(`${revisingProposal ? "CURRENT DRAFT (proposal After)" : "CURRENT ACCEPTED WORLD"} (revision ${info.currentRevision}; metric: 1 world unit = 1 mm; scene tools use metres)`);
+  const groups = groupSummaries(baseWorld);
+  if (groups.length) {
+    lines.push(`SCENE GROUPS (${groups.length}). Page with query_scene({listGroups:true}).`);
+    for (const g of groups.slice(0, 20)) {
+      lines.push(`  ${g.kind} ${g.id} ${JSON.stringify(g.label)} · ${g.count} placements${g.parentId ? " in " + g.parentId : ""}${g.keepClear ? " · keep clear" : ""}`);
+    }
+  }
   const objectIds = Object.keys(baseWorld.objects).sort();
   if (objectIds.length === 0) {
     lines.push("- objects: (none yet)");

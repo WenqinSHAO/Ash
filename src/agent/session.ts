@@ -3,6 +3,7 @@
 // into reviewable changes. Nothing in this file touches committed state.
 
 import { instanceBoundsMetres, measure, probe } from "../core/spatial.ts";
+import { groupSummaries, resolveGroups, updateGroups, type SceneGroup } from "../core/groups.ts";
 import { validateScene, type CheckOptions } from "../core/validation.ts";
 import { encodePng } from "../core/png.ts";
 import { toHex } from "../core/color.ts";
@@ -161,6 +162,7 @@ export class TurnSession {
 
   objects: Record<string, ObjectVersion>;
   instances: Instance[];
+  groups: SceneGroup[];
   submitted: ProposalRecord | null = null;
   addedReferenceIds: string[] = [];
   renderCount = 0;
@@ -180,6 +182,7 @@ export class TurnSession {
     this.initialWorld = opts.initialWorld ?? opts.baseWorld;
     this.objects = { ...this.initialWorld.objects };
     this.instances = this.initialWorld.instances.map(cloneInstance);
+    this.groups = structuredClone(this.initialWorld.groups ?? []);
   }
 
   // --- units ----------------------------------------------------------------
@@ -201,6 +204,7 @@ export class TurnSession {
       palette: this.baseWorld.palette,
       objects: this.objects,
       instances: this.instances,
+      ...(this.groups.length ? { groups: this.groups } : {}),
     };
     if (this.baseWorld.metersPerUnit !== undefined) world.metersPerUnit = this.baseWorld.metersPerUnit;
     return world;
@@ -692,7 +696,12 @@ export class TurnSession {
           throw new Error(`ops[${i}]: unknown op "${String(kind)}" (use place, move or remove)`);
         }
       }
-      const summary = { created, updated, removed, instanceCount: instances.length };
+      const groups = removed.length ? this.groups.map(g => g.kind === "collection" ?
+        { ...g, instanceIds: g.instanceIds.filter(id => usedIds.has(id)) } : g) : this.groups;
+      const membershipChanged = groups !== this.groups && JSON.stringify(groups) !== JSON.stringify(this.groups);
+      if (membershipChanged && this.locked.has("groups:scene")) return err("Collection membership is locked by another proposal.");
+      const summary = { created, updated, removed, instanceCount: instances.length,
+        ...(membershipChanged ? { collectionMembershipChanged: true } : {}) };
       if (args.dryRun) {
         const current = this.currentWorld();
         const checks = validateScene(current, { ...current, instances }, checkOptions(args));
@@ -701,6 +710,7 @@ export class TurnSession {
       if (["support", "groundZ", "clearance", "offset", "scope"].some(key => args[key] !== undefined)) {
         return err("Check options require dryRun:true. No edits applied.");
       }
+      this.groups = groups;
       this.instances = instances;
       return ok(JSON.stringify({ ok: true, ...summary }));
     } catch (e) {
@@ -1060,6 +1070,17 @@ export class TurnSession {
         });
       }
     }
+    const original = this.baseWorld.groups ?? [];
+    if (JSON.stringify(this.groups) !== JSON.stringify(original)) {
+      const updated = this.groups.filter(g => JSON.stringify(original.find(b => b.id === g.id)) !== JSON.stringify(g));
+      const removed = original.filter(g => !this.groups.some(d => d.id === g.id));
+      const names = [...updated.map(g => g.label), ...removed.map(g => "remove " + g.label)];
+      out.push({
+        kind: "set_groups", lock: { type: "groups", id: "scene" },
+        summary: `Scene groups (${names.length}) · ${names.slice(0, 4).join(", ")}${names.length > 4 ? "…" : ""}`,
+        baseGroups: original, groups: this.groups,
+      });
+    }
     return out;
   }
 
@@ -1096,7 +1117,13 @@ export class TurnSession {
     const fullBox = (obj: ObjectVersion): [number, number, number, number, number, number] => [0, 0, 0, obj.w - 1, obj.d - 1, obj.h - 1];
     const localOnly: Array<{ origin: [number, number, number]; yaw: Yaw }> = [{ origin: [0, 0, 0], yaw: 0 }];
     for (const rc of rawChanges) {
-      if (rc.kind === "replace_object") {
+      if (rc.kind === "set_groups") {
+        for (const [view, other] of [[this.currentWorld(), rc.baseGroups], [this.baseWorld, rc.groups]] as const) {
+          for (const row of resolveGroups(view)) {
+            if (JSON.stringify(row.group) !== JSON.stringify(other?.find(g => g.id === row.group.id))) add(row.bounds);
+          }
+        }
+      } else if (rc.kind === "replace_object") {
         const baseObj = this.baseWorld.objects[rc.lock.id];
         const draftObj = this.objects[rc.lock.id];
         if (!baseObj || !draftObj) continue;
@@ -1209,7 +1236,7 @@ export class TurnSession {
               previews.after = this.store.savePreview(proposalId, `${changeId}-after.png`, previewObject(afterObj));
             }
           }
-        } else {
+        } else if (rc.lock.type === "instance") {
           Object.assign(previews, worldPreviews);
         }
       } catch {
@@ -1221,6 +1248,7 @@ export class TurnSession {
         summary: rc.summary,
         lock: rc.lock,
         status: "pending",
+        ...(rc.groups ? { baseGroups: rc.baseGroups, groups: rc.groups } : {}),
         ...(rc.baseObject ? { baseObject: rc.baseObject } : {}),
         ...(rc.object ? { object: rc.object } : {}),
         ...(rc.baseInstance ? { baseInstance: rc.baseInstance } : {}),
@@ -1287,22 +1315,51 @@ export class TurnSession {
     );
   }
 
+  organizeSceneTool(args: Record<string, unknown>): ToolResult {
+    if (this.submitted) return err("Already submitted.");
+    if (this.locked.has("groups:scene")) return err("Scene groups are locked by a pending proposal.");
+    try {
+      const upsert = args.upsert ?? [], remove = args.remove ?? [];
+      if (!Array.isArray(upsert) || !Array.isArray(remove) || !upsert.length && !remove.length || upsert.length+remove.length > 24) {
+        return err("Use 1 to 24 group upserts or removals.");
+      }
+      const groups = updateGroups(this.currentWorld(), upsert, remove);
+      this.groups = groups;
+      return ok(JSON.stringify({ groupCount: groups.length, upserted: upsert.length, removed: remove.length }));
+    } catch (e) {
+      return err(e instanceof Error ? e.message : String(e));
+    }
+  }
+
   querySceneTool(args: Record<string, unknown>): ToolResult {
     const offset = args.offset ?? 0;
     if (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0) return err("Invalid offset.");
+    if (args.listGroups !== undefined && typeof args.listGroups !== "boolean") return err("listGroups must be boolean.");
+    if (args.listGroups === true) {
+      if (args.groupId !== undefined || args.objectId !== undefined || args.bounds !== undefined) {
+        return err("Use listGroups with offset only. Use filters separately for placements.");
+      }
+      const all = groupSummaries(this.currentWorld());
+      return ok(JSON.stringify({ total: all.length, groups: all.slice(offset,offset+20),
+        ...(offset + 20 < all.length ? { nextOffset: offset+20 } : {}) }));
+    }
     const b = args.bounds;
     if (b !== undefined && (!Array.isArray(b) || b.length !== 6 || !b.every(Number.isFinite) ||
         b.slice(0, 3).some((v, i) => v > b[i + 3]))) return err("Invalid bounds. Use [x0,y0,z0,x1,y1,z1] metres.");
     const world = this.currentWorld();
+    const filter = args.groupId === undefined ? undefined : resolveGroups(world).find(r => r.group.id === args.groupId);
+    if (args.groupId !== undefined && !filter) return err("Unknown group. Use query_scene with listGroups:true.");
     const rows = [];
     let total = 0;
     for (const inst of this.instances) {
+      if (filter && !filter.members.has(inst.id)) continue;
       if (args.objectId !== undefined && args.objectId !== inst.objectId) continue;
       const { min, max } = instanceBoundsMetres(this.objects[inst.objectId], inst, world);
       if (b && min.some((v, i) => v > b[i + 3] || max[i] < b[i])) continue;
       if (total++ < offset || rows.length >= 40) continue;
       const at = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, min[2]];
-      rows.push({ id: inst.id, objectId: inst.objectId, yaw: inst.yaw, at, min, max });
+      const inherited = filter?.group.kind === "collection" && !filter.group.instanceIds.includes(inst.id);
+      rows.push({ id: inst.id, objectId: inst.objectId, yaw: inst.yaw, at, min, max, ...(inherited ? { inherited } : {}) });
     }
     const next = offset + rows.length;
     return ok(JSON.stringify({ total, rows, ...(next < total ? { nextOffset: next } : {}) }));
@@ -1322,6 +1379,7 @@ export class TurnSession {
 
   async execute(name: string, args: Record<string, unknown>): Promise<ToolResult> {
     switch (name) {
+      case "organize_scene": return this.organizeSceneTool(args);
       case "validate_scene":
         try {
           return ok(JSON.stringify(validateScene(this.baseWorld, this.currentWorld(), checkOptions(args))));

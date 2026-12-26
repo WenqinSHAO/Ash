@@ -70,6 +70,11 @@ test("whole scene classifies untouched issues as existing and pages findings", (
   assert.equal(scene.issues.length, 20);
   assert.equal(checked(w, w, { scope: "scene", offset: scene.nextOffset }).issues.length, 8);
   assert.equal(checked(w, w).issues.length, 0);
+  const draft = structuredClone(w);
+  placeInstance(draft, { id: "latest", objectId: "piece", at: [100,25,500] });
+  const page = checked(w, draft, { scope: "scene" });
+  assert.equal(page.counts.introduced, 8);
+  assert.ok(page.issues.slice(0,8).every(issue => issue.status === "introduced"));
 });
 
 test("incomplete scans never report a clean result", () => {

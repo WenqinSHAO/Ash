@@ -35,6 +35,7 @@ function cloneWorld(world: World): World {
     palette: world.palette.map((x) => ({ ...x })),
     objects: { ...world.objects },
     instances: world.instances.map(cloneInstance),
+    ...(world.groups ? { groups: structuredClone(world.groups) } : {}),
   };
   if (world.metersPerUnit !== undefined) copy.metersPerUnit = world.metersPerUnit;
   return copy;

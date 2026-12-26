@@ -40,10 +40,28 @@ export function buildToolSchemas(webEnabled: boolean): OpenAITool[] {
       type: "object", additionalProperties: false, required: ["origin", "direction", "maxDistance"],
       properties: { origin: vector, direction: vector, maxDistance: { type: "number", exclusiveMinimum: 0 } },
     }),
+    fn("organize_scene", "Propose named regions or collections only when useful. Upsert replaces each supplied definition. Region bounds in metres include fully contained placements. Collections follow ids and include child collections. Parent must share the kind. Remove deletes only the named groups.", {
+      type: "object", additionalProperties: false, properties: {
+        upsert: { type: "array", maxItems: 24, items: {
+          type: "object", additionalProperties: false, required: ["id","kind","label"],
+          properties: {
+            id: { type: "string", pattern: "^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$" },
+            kind: { type: "string", enum: ["region","collection"] }, label: { type: "string", maxLength: 100 },
+            purpose: { type: "string", maxLength: 300 }, parentId: { type: "string" },
+            bounds: { type: "object", required: ["min","max"], properties: { min: vector, max: vector } },
+            keepClear: { type: "boolean", description: "Region only. Flag occupied volume entering this area." },
+            instanceIds: { type: "array", items: { type: "string" }, description: "Collection only. Direct placement ids." },
+          },
+        } },
+        remove: { type: "array", items: { type: "string" }, maxItems: 24 },
+      },
+    }),
     fn("query_scene", "Page through draft placements, optionally filtering by model or an intersecting box in metres. Returns exact bounds and ground centres.", {
       type: "object", additionalProperties: false,
       properties: {
         objectId: { type: "string" },
+        listGroups: { type: "boolean", description: "Page through group definitions and counts instead of placements." },
+        groupId: { type: "string", description: "Restrict results to group members, including descendants." },
         bounds: { type: "array", items: { type: "number" }, minItems: 6, maxItems: 6, description: "[x0,y0,z0,x1,y1,z1] metres" },
         offset: { type: "integer", minimum: 0 },
       },

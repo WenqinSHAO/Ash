@@ -12,6 +12,7 @@ import type { PlanRecord } from "../agent/plan.ts";
 export type ObjectMeta = Omit<ObjectVersion, "voxels" | "parts">;
 
 export interface WorldSnapshot {
+  groups?: World["groups"];
   metersPerUnit?: number;
   palette: PaletteEntry[];
   objects: Record<string, ObjectMeta>;
@@ -162,6 +163,7 @@ export function worldSnapshot(world: World): WorldSnapshot {
   const objects: Record<string, ObjectMeta> = {};
   for (const [id, obj] of Object.entries(world.objects)) objects[id] = objectMeta(obj);
   const snap: WorldSnapshot = {
+    ...(world.groups?.length ? { groups: structuredClone(world.groups) } : {}),
     palette: world.palette.map((p) => ({ ...p })),
     objects,
     instances: world.instances.map(cloneInstance),
@@ -427,6 +429,7 @@ export class ProjectStore {
       palette: (snapshot.palette ?? []).map((p) => ({ ...p })),
       objects,
       instances: (snapshot.instances ?? []).map(cloneInstance),
+      ...(snapshot.groups?.length ? { groups: structuredClone(snapshot.groups) } : {}),
     };
     if (snapshot.metersPerUnit !== undefined) world.metersPerUnit = snapshot.metersPerUnit;
     return world;

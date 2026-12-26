@@ -49,6 +49,7 @@ export interface Instance {
 }
 
 export interface World {
+  groups?: import("./groups.ts").SceneGroup[];
   palette: PaletteEntry[];
   objects: Record<string, ObjectVersion>;
   instances: Instance[];

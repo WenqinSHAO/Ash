@@ -1,3 +1,4 @@
+import { evaluateGroups } from "../src/eval/groups.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { baseline, direct, evaluate } from "../src/eval/spatial.ts";
@@ -14,4 +15,16 @@ test("direct spatial queries match the reference answers in one call each", asyn
   const rows = await evaluate(direct);
   assert.equal(rows.length, 36);
   assert.deepEqual(rows.filter(r => !r.pass || r.calls !== 1), []);
+});
+
+test("authored group retrieval preserves relevance after members move beyond the original box", async () => {
+  const { initial, moved } = await evaluateGroups();
+  assert.equal(initial.area.recall, 1);
+  assert.equal(moved.area.recall, 0.5);
+  for (const result of [initial,moved]) {
+    assert.equal(result.collection.precision,1);
+    assert.equal(result.collection.recall,1);
+    assert.equal(result.collection.calls,1);
+    assert.ok(result.collection.bytes < result.all.bytes);
+  }
 });

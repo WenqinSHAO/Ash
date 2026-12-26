@@ -12,7 +12,8 @@ export interface CheckOptions {
   offset?: number;
 }
 export interface Finding {
-  kind: "duplicate" | "intersection" | "unsupported" | "box_clearance";
+  kind: "duplicate" | "intersection" | "unsupported" | "box_clearance" | "keep_clear";
+  regionId?: string;
   ids: string[];
   point?: Vec3;
   gap?: number;
@@ -67,7 +68,7 @@ class Index implements AABB {
     this.children = [new Index(items.slice(0,mid)), new Index(items.slice(mid))];
   }
 
-  search(box: Body, pad: number, found: (other: Body) => void) {
+  search(box: AABB, pad: number, found: (other: Body) => void) {
     if (!near(box, this, pad)) return;
     if (this.leaf) {
       for (const item of this.leaf) if (item !== box && near(item, box, pad)) found(item);
@@ -192,6 +193,45 @@ function inspect(items: Map<string, Body>, index: Index, changed: Set<string>, s
   return result;
 }
 
+// A placement may intrude into a region without being contained by it.
+// Test individual occupied cells clipped to the protected volume.
+function intrusion(a: Body, bounds: AABB, work: Work): Vec3 | undefined {
+  const scale = a.obj.density;
+  const min = a.min.map((v,i) => Math.max(v, bounds.min[i]));
+  const max = a.max.map((v,i) => Math.min(v, bounds.max[i]));
+  if (min.some((v,i) => v >= max[i]-EPS)) return;
+  const start = min.map((v,i) => Math.floor((v-a.min[i]+EPS)*scale));
+  const stop = max.map((v,i) => Math.ceil((v-a.min[i]-EPS)*scale));
+  const stride = a.obj.w * a.obj.d;
+  for (let y = start[1]; y < stop[1]; y++) for (let x = start[0]; x < stop[0]; x++) {
+    const c = column(a, x, y);
+    for (let z = start[2]; z < stop[2]; z++) {
+      if (++work.cells > 16_000_000) throw new BudgetExceeded("Voxel comparison budget reached");
+      if (a.obj.voxels[c + stride*z]) return [x,y,z].map((n,i) =>
+        (Math.max(min[i], a.min[i] + n/scale) + Math.min(max[i], a.min[i] + (n+1)/scale))/2) as Vec3;
+    }
+  }
+}
+
+function protectedAreas(world: World) {
+  const areas = new Map<string,AABB>();
+  for (const g of world.groups ?? []) if (g.kind === "region" && g.keepClear) areas.set(g.id,g.bounds);
+  return areas;
+}
+
+function checkAreas(areas: Map<string,AABB>, index: Index, changed: Set<string>, changedAreas: Set<string>,
+  work: Work, result: Map<string,Finding>) {
+  for (const [regionId, box] of areas) {
+    index.search(box, 0, body => {
+      if (!changed.has(body.inst.id) && !changedAreas.has(regionId)) return;
+      countPair(work);
+      const point = intrusion(body,box,work);
+      if (point) result.set(JSON.stringify(["keep_clear",regionId,body.inst.id]),
+        { kind: "keep_clear", ids: [body.inst.id], regionId, point });
+    });
+  }
+}
+
 export function validateScene(base: World, draft: World, opts: CheckOptions = {}) {
   const before = bodies(base), after = bodies(draft);
   const all = new Set([...before.keys(), ...after.keys()]);
@@ -216,19 +256,28 @@ export function validateScene(base: World, draft: World, opts: CheckOptions = {}
     const old = inspect(before,left,changed,supportIds,opts,work);
     const scene = opts.scope === "scene";
     const current = inspect(after, right, scene ? all : changed, scene && opts.support ? all : supportIds, opts, work);
-    const issues = [];
+    const was = protectedAreas(base), now = protectedAreas(draft);
+    const changedAreas = new Set([...was.keys(), ...now.keys()].filter(id =>
+      JSON.stringify(was.get(id)) !== JSON.stringify(now.get(id))));
+    checkAreas(was, left, changed, changedAreas, work, old);
+    checkAreas(now, right, scene ? all : changed, changedAreas, work, current);
+    type Issue = Finding & { status: "introduced" | "existing" | "resolved" };
+    const introduced: Issue[] = [], existing: Issue[] = [], resolved: Issue[] = [];
     const counts = { introduced: 0, existing: 0, resolved: 0 };
     for (const [key, finding] of current) {
       // Pairs outside the edited area have identical geometry in both snapshots.
       const affected = finding.kind === "unsupported" ? supportIds : changed;
-      const status = old.has(key) || !finding.ids.some(id => affected.has(id)) ? "existing" : "introduced";
+      const relevant = finding.ids.some(id => affected.has(id)) || (finding.regionId && changedAreas.has(finding.regionId));
+      const status = old.has(key) || !relevant ? "existing" : "introduced";
       counts[status]++;
-      issues.push({ status, ...finding });
+      (status === "introduced" ? introduced : existing).push({ status, ...finding });
     }
     for (const [key, finding] of old) if (!current.has(key)) {
       counts.resolved++;
-      issues.push({ status: "resolved", ...finding });
+      resolved.push({ status: "resolved", ...finding });
     }
+    // Keep new problems on page one even when an existing scene has many overlaps.
+    const issues = [...introduced, ...existing, ...resolved];
     const offset = opts.offset ?? 0;
     const page = issues.slice(offset, offset+20);
     const next = offset + page.length;

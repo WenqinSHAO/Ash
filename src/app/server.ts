@@ -30,6 +30,7 @@ import { pickWithSelectionCamera, resolveSelection, validateSelectionCameraMetre
 import type { CameraSpec, Vec3 } from "../core/camera.ts";
 import { instanceScale, rotatedDims, type ObjectVersion, type World } from "../core/model.ts";
 import { ViewportRenderer } from "./viewport.ts";
+import { groupSummaries } from "../core/groups.ts";
 import { buildNavGrid } from "../core/navigate.ts";
 import { partContainsVoxel, partVolume } from "../core/semantic.ts";
 import { ProjectStore, newId, objectMeta, sameObjectMeta, sniffImageMime, type ReferenceMeta } from "../store/project.ts";
@@ -269,7 +270,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         maxRevision: info.maxRevision,
       },
       revision: { snapshotId: store.snapshotId(), current: info.currentRevision, max: info.maxRevision, revisions: store.listRevisions() },
-      world: { metersPerUnit: mpu, objects, instances, maxHeightM },
+      world: { metersPerUnit: mpu, objects, instances, maxHeightM, groupCount: world.groups?.length ?? 0 },
       proposals,
       plans,
       objectEdits,
@@ -863,6 +864,13 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       if (url.pathname === "/walk.js") {
         res.writeHead(200, { "Content-Type": "text/javascript", "Cache-Control": "no-store" });
         res.end(walkModule);
+        return;
+      }
+      if (url.pathname === "/api/groups") {
+        const id = url.searchParams.get("proposalId") || undefined;
+        const key = sceneKey(id);
+        const snapshot = id ? previewWorldFor(id) : store.loadCurrentWorld();
+        sendJson(res, 200, { sceneKey: key, groups: groupSummaries(snapshot) });
         return;
       }
       if (url.pathname === "/api/activity") {

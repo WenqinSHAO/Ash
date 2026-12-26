@@ -1,3 +1,4 @@
+import { evaluateGroups } from "../eval/groups.ts";
 import { evaluateValidation, evaluateIncremental } from "../eval/validation.ts";
 import { baseline, direct, evaluate } from "../eval/spatial.ts";
 
@@ -18,3 +19,9 @@ const incremental = evaluateIncremental();
 console.log(JSON.stringify({ validation, incremental }));
 if (validation.occupied.falsePositives || validation.occupied.falseNegatives ||
     !incremental.sameFindings || incremental.introduced !== 1) process.exitCode = 1;
+
+const retrieval = await evaluateGroups();
+console.log(JSON.stringify({ retrieval }));
+for (const stage of [retrieval.initial, retrieval.moved]) {
+  if (stage.collection.recall !== 1 || stage.collection.precision !== 1) process.exitCode = 1;
+}
