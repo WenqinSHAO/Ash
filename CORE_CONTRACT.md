@@ -264,9 +264,9 @@ A turn that ends without `submit_proposal` leaves the world untouched.
 
 ## 7. Scale, density, LOD, refinement and cameras
 
-Settled 25 December 2026. Core support for physical scale and per-instance
-scaling is implemented; perspective rendering, LOD selection and refinement
-operations are planned and reserved here.
+Core support for physical scale, mixed density and perspective rendering
+is implemented. Automatic LOD selection and dedicated refinement operations
+remain proposals.
 
 ### Physical units and density
 
@@ -319,9 +319,11 @@ operations are planned and reserved here.
   density ladder (e.g. 10 / 20 / 40 / 80 vox/m). LOD is chosen per render from
   the projected voxel size: finest variant whose projected voxel is at least
   ~2 output pixels, else the coarsest. Projection is `scale × worldUnitsPerVoxel`
-  for an orthographic camera and `focalPx / (depth × voxelSize)` for a
-  perspective camera. This keeps on-screen pixel sizes in a narrow band
-  (roughly 2–4 px) and avoids low-res pixels beside high-res ones ("mixels").
+  for an orthographic camera. For a face parallel to the image plane in
+  perspective, use `focalPx × voxelSizeMetres / depthMetres`, where
+  `focalPx = imageHeightPx / (2 × tan(verticalFov / 2))`. With enough tiers
+  this aims for roughly 2–4 px per projected voxel and reduces distracting
+  jumps in apparent pixel size ("mixels").
 - The selected LOD is deterministic, reported in render metadata, and can be
   forced for a review. The interactive viewer may apply hysteresis so tiers do
   not flip while zooming. LOD selection is not required for M1: one native
@@ -336,9 +338,8 @@ operations are planned and reserved here.
   and review renders; perspective serves walkthrough and agent interior views
   ("look from the doorway").
 - Physical units make navigation well-defined: eye height (~1.65 m), step
-  height, door widths and voxel collision. Walkthrough controls, collision and
-  saved viewpoints come later. Perspective keeps nearest-neighbour crispness;
-  LOD by distance keeps distant voxels from aliasing below ~2 px.
+  height, door widths and voxel collision. Walk and Fly controls are available.
+  Walk uses a local occupancy grid. Saved viewpoints remain proposed.
 - Backdrops: under orthographic projection distance does not shrink anything,
   so an outdoors view in a diorama is a coarse set piece placed behind the
   window opening (walls occlude it normally). Under perspective, a real

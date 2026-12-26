@@ -2,7 +2,53 @@
 
 Revisit after each round of real scene editing. Compare apartment interiors, Saint-Louis and small synthetic fixtures. Record time, correctness and cost together. Promote a follow-up when the evidence warrants it.
 
-## Current cycle · Review and studio
+## Proposed next cycle · Review from where you stand
+
+**First test.** Stand in the kitchen doorway, align a view to a reference photo, then inspect one proposed cabinet from that exact position. Hold B for Before, release for After, stop for Diff, comment on the cabinet, and return after a revision. The camera, review item and picks should stay in agreement. Repeat from above a Saint-Louis street in Fly. The order below is a proposal for discussion.
+
+| Order | Work | Why now or what would move it up |
+|---|---|---|
+| 1 | Item review in Walk and Fly, then saved views and PNG | Closes a gap in everyday editing. Gives the user and agent repeatable angles for every later visual test. |
+| 2 | Optional daylight, local light and atmosphere, paired with a test for shimmer | Biggest visual experiment. Use the same cameras to distinguish mood, silhouette readability and motion stability. |
+| 3 | Floor-aware minimap and relocation | Do this sooner if finding a room or returning to it takes longer than judging the edit. Start with position and heading. |
+| 4 | Turntables, camera paths and offline export | Start with one object and two saved scene views. Move up if sharing a scene becomes the main workflow. |
+| As needed | Higher-density parts, materials, switchable objects | Implement the smallest example that an actual edit needs. Glass affects picking and collision. A switchable lamp is much smaller in scope. |
+| Later | More styles, motion blur, floating ash, richer spatial inference | Compare with real edit and viewing tasks before building a plugin API, a state machine or an automatic hierarchy. |
+
+### 1 · Keep the camera independent of the review target
+
+- Today `src/app/index.html` hides the review controls and requests the accepted world in Walk and Fly. Selecting a review row exits Walk. The perspective path in `src/app/server.ts` can render a proposal but omits the Before world for Diff. Collision uses the accepted snapshot. This needs coordinated changes to interaction, rendering and picking.
+- Keep the existing review row and composer. Carry the item, camera and snapshot through render requests, selection resolution, comments and cache keys. While moving, show one inexpensive view. Compute Diff at rest. Suppress stale frames, labels and picks. A pixel diff shows visible change, including occlusion. Keep the operation list for hidden changes.
+- Initially walk on accepted geometry and inspect After as a preview. Freeze movement while comparing if necessary. Never teleport on a Before/After toggle. If a changed wall encloses the eye, flag it and offer Fly or a return to the last safe view. A later preview walkthrough would need a collision grid keyed to that same draft.
+- Save a named camera bookmark with position and orientation or orbit target and scale, projection, field of view, aspect and cutaway. Keep it independent of the active proposal. Optionally pair it with a photo after manual alignment. A pin identifies a point, a camera also records where the viewer was looking. Let the agent reuse the view through the existing camera rendering path. Save a clean PNG without UI overlays and record the rendered revision and settings.
+- Verify zero camera drift across toggles, no stale selections, no changes outside the reviewed scope, correct handling of empty Before/After, and no extra model calls for navigation. Time the path from opening an item to a decision. Record median and p95 input-to-frame time while moving, time to settle, and review cache hits. Compare to the same route on main before implementation.
+
+### 2 · Keep authored colour, test a lit view
+
+- The current renderer traces a ray to the first opaque voxel. Keep this unlit result available for inspection, picking, deterministic comparisons and old projects. Prototype optional depth, hit face normal and instance ID alongside colour inside the render worker. Derive the normal from the face crossed, respecting rotations and clipping. Borrow the idea of a [geometry buffer](https://dev.epicgames.com/documentation/unreal-engine/post-process-materials-in-unreal-engine) without committing to a new engine.
+- First compare unlit with sky fill plus a directional sun, using a few brightness bands to preserve the palette. Add gentle distance haze outdoors, called **aerial perspective**. Use camera depth in metres in perspective and a stable scene-relative depth range in orbit. Leave haze off indoors by default. Simple face shading cannot tell whether a roof blocks the sun. Test a visibility ray on settled frames before calling it sunlight indoors.
+- Next test one warm point light with distance falloff alongside daylight. **Emission** makes a bulb look bright. A **point light** lights its surroundings. Start with one emitter attached to a lamp part and a per-placement on/off flag. Avoid making every glowing voxel a light. Compare light leakage through a wall with and without an occlusion check. See [Godot's light types](https://docs.godotengine.org/en/4.5/tutorials/3d/lights_and_shadows.html).
+- Distinguish authored blockiness, jagged edges in a still and flicker in motion (**temporal aliasing**). At 70° vertical field of view, a front-facing 2.5 cm cell at 3 m spans about 0.89 pixels at 150 px height and 2.14 at 360 px. Detail can vanish while moving. Compare a fixed slow pan with a higher moving resolution and with selective extra samples on depth or normal edges. Try supersampling offline. Compare thin-feature retention, flicker, frame time and memory before adding [temporal filtering](https://docs.godotengine.org/en/latest/tutorials/3d/3d_antialiasing.html). Motion blur is a separate artistic effect.
+- Use the kitchen, a distant street, and a single prop with thin legs. Save paired frames and a short identical camera path. Judge shape, intended colour, groundedness, depth and stability separately. Ensure fixed settings reproduce the same pixels. Keep overlays and change masks independent of styling. Review lighting-only changes in a separate lit comparison with a locked exposure.
+
+### 3 · Navigation and physical behaviour
+
+- A small floor slice can show walls, the current camera cone, saved views and the active change. Use a coarse extent or tiles for the overview. The rolling Walk grid covers only the immediate neighbourhood. Render the selected floor band so a roof or upper floor cannot obscure the room. Distinguish unknown space from empty space.
+- Drag a destination ghost, validate on release, preserve heading and show where it will land. Walk needs support, headroom and the requested level. Fly can retain altitude. Reject invalid destinations and offer return. Test stacked floors, narrow doors, grid boundaries and far-away streets. Measure time to reacquire the same target and failed jumps.
+- Treat opacity, light emission, selection and collision as separate properties. Glass can block walking while allowing sight. Water may be selectable and traversable. A cloud may ignore both picking and body collision. Start with pass-through exceptions for movement and intentional overlaps in validation. Alpha blending needs front-to-back compositing across instances, a rule for picking through panes, and a decision about thickness. A sheet of glass and a volume of water need different treatment.
+- **Progressive refinement** adds real detail. **Level of detail (LOD)** chooses among versions at render time. At apartment revision 56, 78 of 93 models use 40 vox/m and 14 use 80. Only 14 scripts mention `DENSITY`. Doubling all three axes would exceed the per-object dimension limits for 12 models there and 49 of 54 at Saint-Louis revision 10. Split out a fine handle or regenerate one model with fixed metre dimensions, anchors and part IDs. Doubling each axis costs eight times the dense cells. Review shared placements before accepting.
+
+### 4 · From a saved camera to a film
+
+- Begin with an object turntable, fixed framing and a seamless loop. Keyframe pauses and zooms with easing. For scenes, join two or three named views with a timed camera path. A dolly moves the camera, zoom changes the field of view. Walk paths require collision checks along the route. Flyovers can use free camera curves.
+- Let the agent translate natural language into a small editable shot list with duration, target, movement and easing. Preview cheaply. Lock the revision, render settings, sampling seed and time per frame. Render resumable [numbered images](https://docs.blender.org/manual/en/latest/render/output/animation.html) offline, then encode GIF or video. Measure seconds per frame, path collisions, repeatability and loop seams. No model call per frame.
+- Try a high-contrast ink treatment first using depth and face edges. A brick aesthetic with studs needs geometry or procedural surface detail. Painterly strokes need to stay attached to the scene across frames. Realism needs light transport and materials. Compare these as distinct experiments before designing a common interface. Add slow, seeded ash particles later with depth occlusion and no impact on review or picking.
+
+### Parallel observation, without adding agent work
+
+Continue measuring the brief, planning and spatial suggestions on real edits. Promote a missed proposal, wrong review target, lost instruction or context-cost regression ahead of visual polish when it repeats. Keep the review and context baselines below. Revisit automatic group promotion only when repeated edits supply evidence of reuse.
+
+## Completed cycle · Review and studio
 
 1. Make one design decision intelligible at a time. Show the real changes to models and placements, preserve camera position across Before / After, isolate a change in context and visualize differences. Keep shared-model effects explicit. Use one scope for the chat row, viewport, decisions and revision comments. Group dependencies, preserve instance identity and avoid guessing at ambiguous replacements.
 2. Keep the viewport for inspection, chat for explanations and the composer for actions. Make plan progress read-only, expandable and bounded. Give selection individual outlines in the rendered snapshot. Keep the pixel aesthetic in the chrome, thumbnails and controls while retaining readable text.
@@ -32,4 +78,4 @@ Defer rolling summaries, inferred preference suggestions and tool history rewrit
 ## Revisit later
 
 - Review remaining spatial organization questions in [RESEARCH.md](RESEARCH.md#deferred-pending-a-project-wide-review) against actual editing behaviour.
-- Reassess rendering and navigation with the next user observations and existing performance benchmarks.
+- Reorder the proposed cycle after timing a kitchen review and a street flyover.
