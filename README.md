@@ -295,6 +295,12 @@ workload. Human acceptance and agent reasoning require separate trials.
 
 ### Checking a draft
 
+In proposal review, **Check changes** compares all remaining pending changes
+with the accepted scene. It checks occupied overlaps, duplicate placements
+and keep-clear regions on demand. **Focus** opens After for current findings
+or Before for resolved ones. Recheck after a partial decision. Checks are
+advisory and require no agent call.
+
 Use `edit_scene({ops, dryRun:true})` to simulate a batch with the same locks,
 rounding, rotation and ids as a real edit. It returns checks against the current
 draft without saving the simulation. Use `validate_scene({})` to compare the

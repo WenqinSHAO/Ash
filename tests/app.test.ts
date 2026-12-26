@@ -1248,3 +1248,40 @@ test("M1 app server: list, create and open projects", async () => {
     await app.close();
   }
 });
+
+test("review checks follow partial decisions and leave the accepted scene untouched", async () => {
+  const client = new ScriptedClient([
+    { name:"run_script", args:{ name:"unit", code:'const s=stack({w:1,d:1,h:1});s.box([0,0,0],[0,0,0],"#123456");return s;' } },
+    { name:"edit_scene", args:{ ops:["a","b"].map(id => ({ op:"place", id, objectId:"unit", at:[0,0,0] })) } },
+    { name:"organize_scene", args:{ upsert:[{ kind:"region", label:"Open", id:"open", keepClear:true,
+      bounds:{ min:[-1,-1,-1], max:[1,1,1] } }] } },
+    { name:"submit_proposal", args:{ summary:"Two identical units inside a protected space" } },
+    "Done.",
+  ]);
+  const app = await startAppServer({ projectDir:tempDir(), port:0, mock:true, makeClient:() => client });
+  const post = (url:string, body = {}) => fetch(app.url + url, {
+    method:"POST", headers:{ "Content-Type":"application/json" }, body:JSON.stringify(body),
+  });
+  const state = async () => (await fetch(app.url + "/api/state")).json();
+  try {
+    await post("/api/chat",{ text:"Place duplicate units and propose a region." });
+    const p = await waitFor(async () => {
+      const s = await state();
+      return !s.activeRun && s.proposals.length ? s.proposals[0] : null;
+    });
+    const url = app.url + "/api/checks?proposalId=" + p.id;
+    assert.equal((await fetch(url + "&offset=-1")).status,400);
+    const first = await (await fetch(url)).json();
+    assert.equal(first.counts.introduced,3);
+    assert.ok(first.issues[0].bounds);
+    assert.equal(first.issues[1].regionId,"open");
+    assert.equal((await state()).world.instances.length,0);
+    const group = p.changes.find((c:{kind:string}) => c.kind === "set_groups");
+    await post("/api/proposals/" + p.id + "/reject-changes",{ changeIds:[group.id] });
+    const second = await (await fetch(url)).json();
+    assert.notEqual(first.sceneKey,second.sceneKey);
+    assert.equal(second.counts.introduced,1);
+    await post("/api/proposals/" + p.id + "/reject-all");
+    assert.equal((await fetch(url)).status,409);
+  } finally { await app.close(); }
+});

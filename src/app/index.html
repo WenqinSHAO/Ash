@@ -111,6 +111,9 @@
     padding: 7px 12px; display: flex; flex-direction: column; gap: 6px;
   }
   .review-panel[hidden] { display: none; }
+  #checkResults { font-size: 12px; }
+  #checkResults[hidden] { display: none; }
+  #checkResults select { flex: 1; min-width: 150px; max-width: 100%; }
   .review-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .review-title { font-weight: 600; white-space: nowrap; }
   .review-pid { color: var(--muted); font-weight: 400; font-size: 11px; }
@@ -463,10 +466,12 @@
           </div>
           <span class="review-summary" id="reviewSummary"></span>
           <span class="review-spacer"></span>
+          <button id="reviewCheck" type="button" title="Check pending changes for overlaps, duplicate placements and intrusions into protected areas">Check changes</button>
           <button class="accept" id="reviewAcceptAll" type="button">Accept all</button>
           <button class="reject" id="reviewRejectAll" type="button">Reject all</button>
         </div>
         <div class="review-changes" id="reviewChanges"></div>
+        <div class="review-row" id="checkResults" aria-live="polite" hidden></div>
         <div class="review-row comment-row">
           <span class="plan-hint">Select objects/parts in the After view if useful, then comment on this proposal in the chat box below.</span>
           <button id="reviewCommentBtn" type="button">Comment in chat…</button>
@@ -1483,11 +1488,71 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     }
   }
 
+  let checkRequest = 0;
+  const checkResults = $("checkResults");
+  $("reviewCheck").onclick = () => checkProposal(0);
+  async function checkProposal(offset) {
+    const p = activeReviewProposal();
+    if (!p) return;
+    const key = sceneKey(p.id);
+    const request = ++checkRequest;
+    checkResults.dataset.key = key;
+    checkResults.hidden = false;
+    checkResults.textContent = "Checking pending changes…";
+    try {
+      const report = await fetchJson("/api/checks?" + new URLSearchParams({ proposalId: p.id, offset }));
+      if (request !== checkRequest) return;
+      if (report.sceneKey !== key) throw new Error("Scene changed. Refresh and check again.");
+      if (!report.complete) {
+        checkResults.textContent = "Check incomplete. " + report.reason;
+        return;
+      }
+      const { introduced, existing, resolved } = report.counts;
+      checkResults.textContent = report.issues.length
+        ? `Advisory · ${introduced} new · ${existing} existing · ${resolved} resolved`
+        : "No overlaps, duplicates or keep-clear intrusions found in the changes.";
+      if (!report.issues.length) return;
+      const select = document.createElement("select");
+      select.setAttribute("aria-label", "Findings for pending changes");
+      for (const [i, issue] of report.issues.entries()) {
+        const label = issue.kind === "keep_clear" ? "keep clear " + issue.regionId : issue.kind;
+        select.add(new Option(`${offset+i+1}. ${issue.status} · ${label} · ${issue.ids.join(" / ")}`, String(i)));
+      }
+      checkResults.append(select);
+      function button(label, fn) {
+        const b = document.createElement("button");
+        b.textContent = label;
+        b.onclick = fn;
+        checkResults.append(b);
+      }
+      button("Focus", () => {
+        const issue = report.issues[select.selectedIndex];
+        const toggle = $(issue.status === "resolved" ? "reviewBefore" : "reviewAfter");
+        if (toggle.disabled || key !== sceneKey(p.id)) return;
+        toggle.click();
+        frameBounds(issue.bounds || {
+          min: issue.point.map(v => v - 0.5), max: issue.point.map(v => v + 0.5),
+        });
+      });
+      if (offset > 0) button("Previous", () => checkProposal(offset - 20));
+      if (report.nextOffset) button("Next", () => checkProposal(report.nextOffset));
+    } catch (e) {
+      if (request === checkRequest) checkResults.textContent = "Check unavailable. " + e.message;
+    }
+  }
+
   function renderReviewPanel() {
     const panel = $("reviewPanel");
     const centerCol = panel.parentElement;
     const editId = activeObjectEditId();
     const editCand = activeObjectEditCandidate();
+    const pending = !editId && activeReviewProposal();
+    $("reviewCheck").hidden = !pending || pending.status !== "pending";
+    if ($("reviewCheck").hidden || checkResults.dataset.key !== sceneKey(pending.id)) {
+      checkRequest++;
+      checkResults.hidden = true;
+      checkResults.replaceChildren();
+    }
     if (editId && editCand) {
       panel.hidden = false;
       if (centerCol) centerCol.classList.add("reviewing");

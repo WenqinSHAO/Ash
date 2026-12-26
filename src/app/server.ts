@@ -31,6 +31,8 @@ import type { CameraSpec, Vec3 } from "../core/camera.ts";
 import { instanceScale, rotatedDims, type ObjectVersion, type World } from "../core/model.ts";
 import { ViewportRenderer } from "./viewport.ts";
 import { groupSummaries } from "../core/groups.ts";
+import { instanceBoundsMetres } from "../core/spatial.ts";
+import { validateScene } from "../core/validation.ts";
 import { buildNavGrid } from "../core/navigate.ts";
 import { partContainsVoxel, partVolume } from "../core/semantic.ts";
 import { ProjectStore, newId, objectMeta, sameObjectMeta, sniffImageMime, type ReferenceMeta } from "../store/project.ts";
@@ -864,6 +866,30 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       if (url.pathname === "/walk.js") {
         res.writeHead(200, { "Content-Type": "text/javascript", "Cache-Control": "no-store" });
         res.end(walkModule);
+        return;
+      }
+      if (url.pathname === "/api/checks") {
+        const id = url.searchParams.get("proposalId");
+        const offset = intParam(url, "offset", 0);
+        if (!id || offset < 0 || !Number.isSafeInteger(offset)) throw new HttpError(400, "Expected proposalId and nonnegative offset");
+        const key = sceneKey(id);
+        const proposal = store.getProposal(id) as ProposalRecord;
+        if (proposal.status !== "pending") throw new HttpError(409, "Proposal is no longer pending.");
+        const base = store.loadCurrentWorld();
+        let draft: World;
+        try {
+          draft = buildPreviewWorld(base, proposal, meta => store.loadObjectVersion(meta), true);
+        } catch (e) {
+          throw new HttpError(409, e instanceof Error ? e.message : "Cannot apply all pending changes.");
+        }
+        const report = validateScene(base, draft, { offset });
+        const issues = report.complete ? report.issues.map(issue => {
+          if (issue.kind !== "duplicate") return issue;
+          const world = issue.status === "resolved" ? base : draft;
+          const inst = world.instances.find(i => i.id === issue.ids[0])!;
+          return { ...issue, bounds: instanceBoundsMetres(world.objects[inst.objectId], inst, world) };
+        }) : undefined;
+        sendJson(res, 200, { sceneKey: key, ...report, issues });
         return;
       }
       if (url.pathname === "/api/groups") {
