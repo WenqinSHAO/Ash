@@ -9,6 +9,7 @@ import {
   ProjectStore,
   newId,
   objectMeta,
+  sameObjectMeta,
   type ChatMessage,
   type ObjectEditRecord,
   type ReferenceMeta,
@@ -16,6 +17,7 @@ import {
 } from "../store/project.ts";
 import {
   pendingLockMap,
+  buildPreviewWorld,
   type LockMap,
   type ProposalRecord,
 } from "./changes.ts";
@@ -28,7 +30,7 @@ import {
   type PlanRecord,
   type PlannedSubtask,
 } from "./plan.ts";
-import { describeSelectionForContext, type SelectionGroup } from "./selection.ts";
+import { describeSelectionForContext, type SelectionGroup, type SelectionCameraMetres } from "./selection.ts";
 import { DEFAULT_BUDGETS, TurnSession, type ToolResult, type TurnBudgets } from "./session.ts";
 import { buildObjectEditToolSchemas, buildToolSchemas, runWebFetch, runWebSearch } from "./tools.ts";
 
@@ -62,6 +64,7 @@ export interface RunAgentTurnOptions {
   userText: string;
   referenceIds?: string[];
   selection?: { instanceId?: string; objectId?: string };
+  viewport?: SelectionCameraMetres;
   /** Selection groups resolved against the accepted world at send time. */
   selections?: SelectionGroup[];
   /** Library model references (objectIds) selected in the Objects inspector for placing/editing via Scene chat. */
@@ -105,7 +108,7 @@ function buildSystemPrompt(webEnabled: boolean): string {
   return `You are the general-purpose building agent inside Ash, a local tool for building sprite-stacked voxel worlds. You help the user design and revise anything they want — a single prop, furniture, a room, a building, a terrain, a whole scene — by writing small deterministic JavaScript scripts against a voxel DSL, looking at rendered images, and proposing changes for the user to accept. There is no preset project type or fixed workflow beyond what the user asks for.
 
 HOW WORK WORKS
-- Each turn starts from a frozen accepted world. You work in a private draft: run_script builds objects, edit_scene places/moves/removes instances, render_view and inspect_object let you look. Nothing you do affects the accepted world.
+- The accepted world is frozen for the turn. A revision draft includes the pending After changes. You work in a private draft where run_script builds objects, edit_scene places/moves/removes instances, render_view and inspect_object let you look. Nothing you do affects the accepted world.
 - To get anything into the world you must call \`submit_proposal\` once. It turns the draft diff into named, typed changes (add/replace object, place/move/remove instance) with before/after preview images that the user reviews. The user accepts or rejects each change; acceptance is the only way the world changes.
 - After submit_proposal, do not edit further. Finish the turn with one short, helpful final message (in the user's language) summarising what you did, key dimensions/assumptions, and that the proposal awaits review.
 - If the user only asks a question, wants a reference, or discusses ideas, answer in a final message without submitting a proposal.
@@ -142,12 +145,12 @@ PLAN MODE & SUBTASKS (adaptive; use only when the task benefits; user-validated,
 SELECTIONS (USER HINTS)
 - A message may include numbered selection groups (ids like sel-1, labels the user sees like "area 1", "pin 2", "instances 3"): a pin point on a voxel, an area rectangle resolved to visible voxels, selected instances, or selected objects. They are context hints for what the user means, not hard permissions.
 - Treat the hinted groups as the intended target. When an edit depends on their exact geometry (e.g. "move the door in area 1 to area 2"), call inspect_selection with the selection id or label to get exact world bounds, per-instance local voxel bounds and visible voxels (and ASCII slices with layer/region). State assumptions if a change must extend beyond the selection.
-- To modify an existing generated object precisely, call read_object_script(objectId), edit the script minimally, and resubmit it with run_script(objectId). render_view accepts a 'selection' id/label to frame the camera on that selection for close-up checks. Pin/area selections may also arrive with a snapped semantic part (see SEMANTIC PARTS); treat it as the named referent.
+- To modify an existing generated object precisely, read the current script with read_object_script(objectId). Prefer patch_script for a single precise edit. Use run_script for larger rewrites. render_view accepts a 'selection' id/label to frame the camera on that selection for close-up checks. Pin/area selections may also arrive with a snapped semantic part (see SEMANTIC PARTS); treat it as the named referent.
 
 SCENE MARKS, MODEL REFERENCES & BATCH BY WORDS
 - Selection groups (instances, part, pin, area) are scene marks on the accepted world (or the proposal After view). A pin/area marks where something is/should be; words express the rest (facing direction, against a wall, clearance, count, grouping).
 - When the user selects a model in the Objects library and chats in the Scene tab (model reference attached), treat it as the definition to place or refer to — e.g. "place the selected model at pin 2, back against the wall, facing the sofa" → propose edit_scene placement(s) anchored at/relative to the pin/area and other world geometry; "two more of these near area 1" → multiple placements. The model may have zero placements yet.
-- Batch means words + a representative selection: "select/move all chairs like this", "all placements of the selected model" → resolve every matching instance from the world summary/instances (same objectId or the described kind) and propose the changes together (one edit_scene batch or a grouped proposal). No special UI multi-select is needed.
+- Batch means words + a representative selection: "select/move all chairs like this", "all placements of the selected model" → use query_scene to resolve every matching instance across pages (same objectId or the described kind) and propose the changes together (one edit_scene batch or a grouped proposal). No special UI multi-select is needed.
 - Instance parts (part selections with an instance id) refer to one placement; model parts in the Objects library refer to the model definition (all placements). When a scene change would affect multiple placements, say so in the proposal summary.
 
 WORKFLOW
@@ -158,6 +161,9 @@ WORKFLOW
 5. Finish with a short final message.
 
 TOOL NOTES
+- query_scene: look up exact placements by model or bounding box in metres. Only selected placements are expanded in large scenes.
+- Use patch_script for a unique literal replacement instead of regenerating a long script. For evenly spaced placements use edit_scene place with count and spacing.
+- See the latest two distinct render images and up to three recent tool reference images. Earlier image metadata stays visible. Re-render or read_reference only if needed.
 - run_script: \`code\` is a JS function body ending with \`return s;\`; use \`name\` for new objects, \`objectId\` to replace an existing one; pass \`density\` when not using the default 20; \`seed\` for deterministic randomness.
 - render_view: returns a PNG image you can see. \`of:"draft"\` (default) or \`"base"\` renders the world; \`of:"object", objectId\` renders an object alone. Use view presets (iso/front/right/top/...) or yaw/elevation. For world renders \`target\` and \`clip\` are in metres; for object renders they are local voxels/layers. Prefer 480×360 for speed; 640×360 for detail.
 - inspect_object: exact ASCII slice of a layer + stats; useful for debugging thin features or checking colours.
@@ -184,6 +190,7 @@ function buildContextText(opts: {
   userText: string;
   attachedReferenceIds: string[];
   selection?: { instanceId?: string; objectId?: string };
+  viewport?: SelectionCameraMetres;
   selections?: SelectionGroup[];
   modelRefs?: string[];
   revisingProposal?: ProposalRecord | null;
@@ -197,6 +204,11 @@ function buildContextText(opts: {
   lines.push("USER REQUEST");
   lines.push(opts.userText.trim());
   lines.push("");
+
+  if (opts.viewport) {
+    lines.push("USER VIEWPORT (metres). Use render_view({camera:'user'}) to inspect this framing in the draft or base.");
+    lines.push(JSON.stringify(opts.viewport));
+  }
 
   if (planStep) {
     const { plan, index } = planStep;
@@ -233,13 +245,13 @@ function buildContextText(opts: {
     lines.push(`REVIEW COMMENT ON PENDING PROPOSAL ${revisingProposal.id}`);
     lines.push(
       "The user reviewed this pending proposal in the viewport (Before = accepted world, After = proposed world) and wrote the comment above as the request. " +
-        "Revise the proposal to address the comment: start from the accepted world, inspect/render/read scripts and parts as needed, and submit a NEW complete proposal. " +
+        "The draft already contains all pending changes in the After view. Preserve unrelated work. Edit only what is needed and resubmit the complete diff against the accepted base. Use render_view of base to see Before. " +
         "The old pending proposal and its locks are released for this turn and it is superseded automatically when you submit. " +
         "If the comment is only a question or says it is fine, answer without submitting.",
     );
     lines.push(`Proposal summary: ${clipText(revisingProposal.summary, 800)}`);
-    lines.push("Current changes (to be replaced by your new proposal):");
-    for (const c of revisingProposal.changes ?? []) {
+    lines.push(`Current changes (first 20 of ${revisingProposal.changes.length}, pending ones already applied in your draft):`);
+    for (const c of revisingProposal.changes.slice(0, 20)) {
       lines.push(`- ${c.id} [${c.kind}] ${c.summary} (${c.status})`);
     }
     lines.push("");
@@ -272,7 +284,7 @@ function buildContextText(opts: {
       }
       const placements = baseWorld.instances.filter((inst) => inst.objectId === id);
       lines.push(
-        `- model "${id}" (${o.name || id}): ${fmt(o.w / o.density)}×${fmt(o.d / o.density)}×${fmt(o.h / o.density)} m, density ${o.density} vox/m, ${placements.length} placement${placements.length === 1 ? "" : "s"}${placements.length ? ` (${placements.map((p) => p.id).join(", ")})` : ""}`,
+        `- model "${id}" (${o.name || id}): ${fmt(o.w / o.density)}×${fmt(o.d / o.density)}×${fmt(o.h / o.density)} m, density ${o.density} vox/m, ${placements.length} placement${placements.length === 1 ? "" : "s"}${placements.length > 40 ? " (use query_scene to page through ids)" : placements.length ? ` (${placements.map((p) => p.id).join(", ")})` : ""}`,
       );
     }
     lines.push("- Use these as the model definition(s) the user refers to: for 'place the selected model at pin 2 / in area 1' create instances with edit_scene anchored around the marked pin/area and the words' orientation/clearance; for 'all of these' or 'all its kind', resolve all placements of the referenced model(s) above.");
@@ -282,7 +294,7 @@ function buildContextText(opts: {
     lines.push("");
   }
 
-  lines.push(`CURRENT ACCEPTED WORLD (revision ${info.currentRevision}; metric: 1 world unit = 1 mm; scene tools use metres)`);
+  lines.push(`${revisingProposal ? "CURRENT DRAFT (proposal After)" : "CURRENT ACCEPTED WORLD"} (revision ${info.currentRevision}; metric: 1 world unit = 1 mm; scene tools use metres)`);
   const objectIds = Object.keys(baseWorld.objects).sort();
   if (objectIds.length === 0) {
     lines.push("- objects: (none yet)");
@@ -303,8 +315,22 @@ function buildContextText(opts: {
   if (baseWorld.instances.length === 0) {
     lines.push("- instances: (none yet — place objects with edit_scene)");
   } else {
-    lines.push("- instances:");
+    const large = baseWorld.instances.length > 40;
+    const selected = new Set(selections.flatMap(g => g.raw.kind === "instances" ? g.raw.instanceIds : g.hits?.map(h => h.instanceId) ?? []));
+    if (selection?.instanceId) selected.add(selection.instanceId);
+    if (large) {
+      const counts = new Map<string, number>();
+      for (const inst of baseWorld.instances) counts.set(inst.objectId, (counts.get(inst.objectId) ?? 0) + 1);
+      lines.push(`- ${baseWorld.instances.length} instances by model: ${Array.from(counts, ([id, count]) => id + " × " + count).join(", ")}`);
+      lines.push("  Showing selected placements only. Call query_scene with objectId or bounds and page with offset for exact ids and positions.");
+    } else lines.push("- instances:");
+    let expanded = 0;
     for (const inst of baseWorld.instances) {
+      if (large && !selected.has(inst.id)) continue;
+      if (large && expanded++ >= 40) {
+        lines.push("  Placement details capped at 40. Use query_scene for remaining positions.");
+        break;
+      }
       const obj = baseWorld.objects[inst.objectId];
       if (!obj) {
         lines.push(`  - "${inst.id}": missing object "${inst.objectId}"`);
@@ -324,7 +350,7 @@ function buildContextText(opts: {
   lines.push("");
 
   const proposals = store.listProposals() as unknown as ProposalRecord[];
-  const pendingProposals = proposals.filter((p) => p.status === "pending");
+  const pendingProposals = proposals.filter((p) => p.status === "pending" && p.id !== revisingProposal?.id);
   lines.push("PENDING PROPOSALS & LOCKS (locked targets cannot be changed or reused for new instances this turn)");
   if (pendingProposals.length === 0 && locked.size === 0) {
     lines.push("- none");
@@ -332,7 +358,7 @@ function buildContextText(opts: {
     for (const p of pendingProposals) {
       const pendingChanges = (p.changes ?? []).filter((c) => c.status === "pending");
       lines.push(`- proposal "${p.id}": ${clipText(p.summary, 200)}`);
-      for (const c of pendingChanges) {
+      for (const c of pendingChanges.slice(0, 12)) {
         lines.push(`  - ${c.id} [${c.kind}] ${c.summary}`);
       }
     }
@@ -417,6 +443,46 @@ function savedRenderPath(text: string): string | null {
   return null;
 }
 
+// Keep tool-call/result pairs intact while bounding the visual working set.
+// Metadata and saved files remain available even after images are evicted.
+function compactImages(messages: ModelMessage[]): number {
+  const seen = new Set<string>();
+  for (const m of messages) {
+    if (m.role !== "user" || !Array.isArray(m.content)) continue;
+    for (const part of m.content) if (part.type === "image_url") seen.add(part.image_url.url);
+  }
+  let renders = 0, refs = 0;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m.role !== "tool" || !Array.isArray(m.content)) continue;
+    const url = m.content.find(p => p.type === "image_url")?.image_url.url;
+    if (!url) continue;
+    const text = String(m.content[0].text);
+    const isRender = savedRenderPath(text) !== null;
+    const duplicate = seen.has(url);
+    if (duplicate || (isRender ? renders >= 2 : refs >= 3)) {
+      m.content = text + (duplicate ? "\n[Identical image already in context]" : "\n[Earlier image omitted]");
+    } else {
+      seen.add(url);
+      if (isRender) renders++;
+      else refs++;
+    }
+  }
+  return seen.size;
+}
+
+async function chatStep(client: AgentClient, messages: ModelMessage[], tools: unknown[], calls: NonNullable<RunRecord["modelCalls"]>) {
+  const images = compactImages(messages);
+  const started = Date.now();
+  let reply: ModelReply | undefined;
+  try {
+    reply = await client.chat(messages, tools);
+    return reply;
+  } finally {
+    calls.push({ ms: Date.now() - started, images, requestBytes: reply?.requestBytes, usage: reply?.usage });
+  }
+}
+
 export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentTurnResult> {
   if (opts.objectEdit) return runObjectEditTurn(opts);
   const { store, client } = opts;
@@ -462,8 +528,12 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
     const raw = store.getProposal(revisingProposalId) as unknown as ProposalRecord | null;
     if (!raw) throw new Error(`proposal "${revisingProposalId}" not found`);
     if (!Array.isArray(raw.changes)) raw.changes = [];
+    if (raw.status !== "pending") throw new Error("Only pending proposals can be revised.");
     revisingProposal = raw;
   }
+  const initialWorld = revisingProposal
+    ? buildPreviewWorld(baseWorld, revisingProposal, (m) => store.loadObjectVersion(m), true)
+    : baseWorld;
   const locked = pendingLockMap(proposalsBefore.filter((p) => p.id !== revisingProposalId));
 
   const attachedIds: string[] = [];
@@ -476,24 +546,28 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
     attachedMetas.push(meta);
   };
   if (stepPlan && stepSub) {
-    for (const id of stepPlan.request.referenceIds ?? []) addRef(id);
+
     const mentionText = `${stepSub.title} ${stepSub.instruction} ${stepSub.doneWhen ?? ""}`;
     for (const m of mentionText.matchAll(/ref-[A-Za-z0-9_-]+/g)) addRef(m[0]);
+    if (!attachedIds.length) for (const id of stepPlan.request.referenceIds ?? []) addRef(id);
   } else {
-    for (const id of opts.referenceIds ?? []) addRef(id);
+    for (const id of [...(revisingPlan?.request.referenceIds ?? []), ...(opts.referenceIds ?? [])]) addRef(id);
   }
   const selection =
     !stepPlan && opts.selection && (opts.selection.instanceId || opts.selection.objectId)
       ? opts.selection
       : undefined;
-  const selections = stepPlan ? (stepPlan.request.selections ?? []) : (opts.selections ?? []);
-  const modelRefs = stepPlan ? [] : (opts.modelRefs ?? []).filter((id) => baseWorld.objects[id]);
+  const priorRequest = (stepPlan ?? revisingPlan)?.request;
+  const selections = opts.selections ?? priorRequest?.selections ?? [];
+  const modelRefs = (opts.modelRefs ?? priorRequest?.modelRefs ?? []).filter(id => initialWorld.objects[id]);
 
   const session = new TurnSession({
     store,
     runId,
     baseRevision,
     baseWorld,
+    initialWorld,
+    viewport: opts.viewport,
     locked,
     selections,
     ...(revisingProposalId ? { revisingProposalId } : {}),
@@ -503,9 +577,10 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
   const contextUserText = stepPlan ? stepPlan.request.text : opts.userText;
   const contextText = buildContextText({
     store,
-    baseWorld,
+    baseWorld: initialWorld,
     locked,
     userText: contextUserText,
+    viewport: opts.viewport,
     attachedReferenceIds: attachedIds,
     ...(selection ? { selection } : {}),
     selections,
@@ -552,6 +627,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
   const maxToolCalls = opts.budgets?.maxToolCalls ?? 48;
   const maxTotalMs = opts.budgets?.maxTotalMs ?? 20 * 60_000;
   const recordedCalls: RunRecord["toolCalls"] = [];
+  const modelCalls: NonNullable<RunRecord["modelCalls"]> = [];
   let planCreatedId: string | undefined;
   let answer = "";
   let error: string | undefined;
@@ -602,6 +678,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
     "list_parts",
     "read_object_script",
     "inspect_selection",
+    "query_scene",
     "render_view",
   ]);
 
@@ -693,7 +770,8 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
           subtasks: parsed.subtasks,
           steps: parsed.subtasks.map(() => ({ status: "pending" as const })),
           request: {
-            text: contextUserText,
+            text: revisingPlan ? revisingPlan.request.text + "\nPlan revision: " + opts.userText : contextUserText,
+            ...(modelRefs.length ? { modelRefs } : {}),
             referenceIds: attachedIds,
             ...(selections.length ? { selections } : {}),
           },
@@ -757,7 +835,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
     }
     let reply: ModelReply;
     try {
-      reply = await client.chat(messages, tools);
+      reply = await chatStep(client, messages, tools, modelCalls);
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
       break;
@@ -818,6 +896,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
     backend: client.backend,
     request: {
       text: opts.userText,
+      ...(opts.viewport ? { viewport: opts.viewport } : {}),
       referenceIds: attachedIds,
       ...(selection ? { selection } : {}),
       ...(!stepPlan && selections.length ? { selections } : {}),
@@ -831,6 +910,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
     ...(error ? { error } : {}),
     steps,
     toolCalls: recordedCalls,
+    modelCalls,
     ...(planCreatedId || stepPlan ? { planId: planCreatedId ?? stepPlan!.id } : {}),
     ...(proposalId ? { proposalId } : {}),
     answer,
@@ -902,7 +982,7 @@ function buildObjectEditContextText(opts: {
   else for (const m of record.messages.slice(-8)) lines.push(`- ${m.role}: ${clipText(m.text.replace(/\s+/g, " ").trim(), 900)}`);
   lines.push("");
   lines.push(
-    `RULES FOR THIS TAB: Edit ONLY model "${objectId}" inside this sandbox. World objects/instances cannot be changed here (edit_scene, plan_tasks, inspect_selection, submit_proposal are unavailable). Use run_script({ objectId: "${objectId}", code: ... }) to produce the candidate version; the candidate persists across turns in this tab. Do not create a second object with run_script — to offer saving a variant as a new object, return suggestedName/suggestedId via propose_object_edit. Inspect/render with inspect_object, list_parts, annotate_parts, read_object_script, render_view({of:"object", objectId:"${objectId}"}). When the candidate is ready, call propose_object_edit({summary, suggestedName, suggestedId}) and then finish with a short message for the user.`,
+    `RULES FOR THIS TAB: Edit ONLY model "${objectId}" inside this sandbox. World objects/instances cannot be changed here (edit_scene, plan_tasks, inspect_selection, submit_proposal are unavailable). Use patch_script for a unique literal edit or run_script({ objectId: "${objectId}", code: ... }) to produce the candidate version; the candidate persists across turns in this tab. Do not create a second object with run_script — to offer saving a variant as a new object, return suggestedName/suggestedId via propose_object_edit. Inspect/render with inspect_object, list_parts, annotate_parts, read_object_script, render_view({of:"object", objectId:"${objectId}"}). When the candidate is ready, call propose_object_edit({summary, suggestedName, suggestedId}) and then finish with a short message for the user.`,
   );
   return lines.join("\n");
 }
@@ -913,7 +993,7 @@ function buildObjectEditSystemPrompt(baseSystemPrompt: string, objectId: string)
 === OBJECT EDIT TAB MODE (SANDBOXED MODEL EDIT: "${objectId}") ===
 - You are in a sandboxed Object-edit tab for the library model "${objectId}". Only this model can be changed here; the scene/world is out of scope and world-editing tools (edit_scene, plan_tasks, inspect_selection, submit_proposal, inspect_object on other objects) are unavailable.
 - The candidate starts from the existing candidate in this tab if there is one, otherwise from the accepted model version, and persists across turns until the user saves or discards it.
-- Edit the candidate with run_script({ objectId: "${objectId}", code: ... }) (minimal edits to the current script are preferred; keep id "${objectId}"). Use inspect_object, list_parts, annotate_parts, read_object_script and render_view({ of: "object", objectId: "${objectId}" }) to check it; annotate semantic parts for the new version.
+- Edit the candidate with patch_script for small edits or run_script({ objectId: "${objectId}", code: ... }) (minimal edits to the current script are preferred; keep id "${objectId}"). Use inspect_object, list_parts, annotate_parts, read_object_script and render_view({ of: "object", objectId: "${objectId}" }) to check it; annotate semantic parts for the new version.
 - When the candidate is ready, call propose_object_edit({ summary, suggestedName, suggestedId }) with a concise description and a human-friendly name/id suggestion for saving as a NEW object, then finish this turn with a short message. The user reviews Before/After and chooses: update the current model & all its placements, save as a new object using the suggested name, or discard. If the user only asks a question, answer without editing.`;
 }
 
@@ -1003,6 +1083,7 @@ async function runObjectEditTurn(opts: RunAgentTurnOptions): Promise<RunAgentTur
   const maxToolCalls = opts.budgets?.maxToolCalls ?? 48;
   const maxTotalMs = opts.budgets?.maxTotalMs ?? 20 * 60_000;
   const recordedCalls: RunRecord["toolCalls"] = [];
+  const modelCalls: NonNullable<RunRecord["modelCalls"]> = [];
   let answer = "";
   let error: string | undefined;
   let steps = 0;
@@ -1079,7 +1160,7 @@ async function runObjectEditTurn(opts: RunAgentTurnOptions): Promise<RunAgentTur
     }
     let reply: ModelReply;
     try {
-      reply = await client.chat(messages, tools);
+      reply = await chatStep(client, messages, tools, modelCalls);
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
       break;
@@ -1124,7 +1205,7 @@ async function runObjectEditTurn(opts: RunAgentTurnOptions): Promise<RunAgentTur
               }),
             };
           } else {
-            if ((name === "run_script" || name === "read_object_script" || name === "inspect_object" || name === "annotate_parts") && argsObj.objectId !== objectId) {
+            if ((name === "run_script" || name === "patch_script" || name === "read_object_script" || name === "inspect_object" || name === "annotate_parts") && argsObj.objectId !== objectId) {
               throw new Error(
                 name === "run_script"
                   ? `In the Object-edit tab only model "${objectId}" can be edited: use run_script({ objectId: "${objectId}", code }).`
@@ -1150,13 +1231,14 @@ async function runObjectEditTurn(opts: RunAgentTurnOptions): Promise<RunAgentTur
   }
 
   const candidateObj = session.objects[objectId] ?? startObj;
-  const differsFromAccepted = candidateObj.hash !== acceptedObj.hash;
+  const differsFromAccepted = !sameObjectMeta(candidateObj, acceptedObj);
   const at = new Date().toISOString();
   if (differsFromAccepted) {
     store.saveObjectBlob(candidateObj);
     record.candidate = {
       object: objectMeta(candidateObj),
-      baseHash: acceptedObj.hash,
+      baseHash: record.candidate?.baseHash ?? acceptedObj.hash,
+      baseObject: record.candidate ? record.candidate.baseObject : objectMeta(acceptedObj),
       summary: editProposal?.summary ?? record.candidate?.summary ?? (answer || "Edited model candidate."),
       ...(editProposal?.suggestedName ?? record.candidate?.suggestedName
         ? { suggestedName: editProposal?.suggestedName ?? record.candidate?.suggestedName }
@@ -1200,6 +1282,7 @@ async function runObjectEditTurn(opts: RunAgentTurnOptions): Promise<RunAgentTur
     ...(error ? { error } : {}),
     steps,
     toolCalls: recordedCalls,
+    modelCalls,
     answer,
   };
   store.saveRun(run);

@@ -21,6 +21,18 @@ function fn(name: string, description: string, parameters: Record<string, unknow
 
 export function buildToolSchemas(webEnabled: boolean): OpenAITool[] {
   const tools: OpenAITool[] = [
+    fn("query_scene", "Page through draft placements, optionally filtering by model or an intersecting box in metres. Returns exact bounds and ground centres.", {
+      type: "object", additionalProperties: false,
+      properties: {
+        objectId: { type: "string" },
+        bounds: { type: "array", items: { type: "number" }, minItems: 6, maxItems: 6, description: "[x0,y0,z0,x1,y1,z1] metres" },
+        offset: { type: "integer", minimum: 0 },
+      },
+    }),
+    fn("patch_script", "Make one precise edit to the current draft script. Match one unique literal substring, replace it, then rebuild with the same seed and density.", {
+      type: "object", additionalProperties: false, required: ["objectId", "find", "replace"],
+      properties: { objectId: { type: "string" }, find: { type: "string", minLength: 1 }, replace: { type: "string" } },
+    }),
     fn(
       "run_script",
       "Create a new object, or replace an existing object, by running a JavaScript script in the deterministic sandbox. " +
@@ -52,6 +64,7 @@ export function buildToolSchemas(webEnabled: boolean): OpenAITool[] {
         type: "object",
         additionalProperties: false,
         properties: {
+          camera: { type: "string", enum: ["user"], description: "Use the supplied viewport framing, including Walk/Fly perspective, for draft or base. Omit view, target and selection." },
           of: { type: "string", enum: ["draft", "base", "object"] },
           objectId: { type: "string" },
           view: { type: "string", enum: ["iso", "front", "back", "left", "right", "top"] },
@@ -135,7 +148,7 @@ export function buildToolSchemas(webEnabled: boolean): OpenAITool[] {
     ),
     fn(
       "inspect_selection",
-      "Inspect a selection group attached to this message (by id like \"sel-1\" or label like \"area 1\"): returns its exact world bounds, per-instance local voxel bounds and visible voxel counts against the accepted base world. " +
+      "Inspect a selection group attached to this message (by id like \"sel-1\" or label like \"area 1\"): returns its exact world bounds, per-instance local voxel bounds and visible voxel counts against the original selection view. " +
         "Pass `layer` (and optional `instanceId` / `region` [x0,y0,x1,y1]) to print an ASCII map of the selected voxels on one layer of one instance (pin/area selections only).",
       {
         type: "object",
@@ -179,6 +192,8 @@ export function buildToolSchemas(webEnabled: boolean): OpenAITool[] {
               properties: {
                 op: { type: "string", enum: ["place", "move", "remove"] },
                 objectId: { type: "string" },
+                count: { type: "integer", minimum: 1, maximum: 60, description: "place only. Repeat along spacing, omit id. Max 60 expanded ops." },
+                spacing: { type: "array", items: { type: "number" }, minItems: 3, maxItems: 3, description: "Displacement [dx,dy,dz] per copy in metres." },
                 instanceId: { type: "string" },
                 id: { type: "string" },
                 at: { type: "array", items: { type: "number" }, minItems: 3, maxItems: 3 },
@@ -300,6 +315,7 @@ export function buildToolSchemas(webEnabled: boolean): OpenAITool[] {
 }
 
 const OBJECT_EDIT_TOOL_NAMES = new Set([
+  "patch_script",
   "run_script",
   "render_view",
   "inspect_object",

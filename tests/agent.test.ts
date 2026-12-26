@@ -1016,3 +1016,98 @@ test("M1 scene model references: selected library model is included in context f
   const chat = store.loadChat();
   assert.deepEqual(chat.messages[chat.messages.length - 2].modelRefs, ["cube"]);
 });
+
+test("repeat placements, paged queries, shared archives and editing an After pin without losing other changes", async () => {
+  const store = tempStore();
+  const first = await runAgentTurn({ store, userText: "Make a row", client: new ScriptedClient([
+    { name: "run_script", args: { name: "post", code: 'const s=stack({w:2,d:2,h:2});s.box([0,0,0],[1,1,1],"#ff0000");return s;' } },
+    { name: "edit_scene", args: { ops: [{ op: "place", objectId: "post", at: [0,0,0], count: 61, spacing: [1,0,0] }] } },
+    { name: "edit_scene", args: { ops: [{ op: "place", objectId: "post", at: [0,0,0], count: 45, spacing: [1,0,0] }] } },
+    { name: "query_scene", args: { objectId: "post", offset: 40 } },
+    { name: "query_scene", args: { bounds: [1.5,-1,0,2.5,1,1] } },
+    { name: "submit_proposal", args: { summary: "Row of posts" } }, "Ready",
+  ]) });
+  assert.match(first.run.toolCalls[1].error!, /60/);
+  assert.equal(JSON.parse(first.run.toolCalls[3].resultText!).rows.length, 5);
+  assert.equal(JSON.parse(first.run.toolCalls[4].resultText!).rows[0].id, "post#3");
+  const pending = loadProposal(store, first.proposalId!);
+  assert.equal(pending.changes.length, 46);
+  assert.equal(new Set(pending.changes.slice(1).map(c => c.previews.after)).size, 1);
+  const after = buildPreviewWorld(store.loadCurrentWorld(), pending, m => store.loadObjectVersion(m));
+  const camera = { yaw: 0, elevation: 90, centerMetres: [0,0,0.05], scalePxPerM: 500, width: 100, height: 100 };
+  const pin = resolveSelection(after, { kind: "pin", camera, pixel: [49,49] }, 1, 1);
+  const client = new ScriptedClient([
+    { name: "inspect_selection", args: { selection: "sel-1", layer: 1 } },
+    { name: "read_object_script", args: { objectId: "post" } },
+    { name: "patch_script", args: { objectId: "post", find: "0", replace: "1" } },
+    { name: "patch_script", args: { objectId: "post", find: "#ff0000", replace: "#00ff00" } },
+    { name: "edit_scene", args: { ops: [{op:"move", instanceId:"post#1", at:[0,1,0]}] } },
+    { name: "submit_proposal", args: { summary: "Adjusted row" } }, "Ready",
+  ]);
+  const revised = await runAgentTurn({ store, userText: "Adjust it", client, revisingProposalId: pending.id,
+    selections: [{ ...pin, view: "proposal", proposalId: pending.id }] });
+  assert.equal(revised.run.toolCalls[0].error, undefined);
+  assert.match(revised.run.toolCalls[0].resultText!, /post#1/);
+  assert.match(revised.run.toolCalls[1].resultText!, /#ff0000/);
+  assert.match(revised.run.toolCalls[2].error!, /exactly once/);
+  assert.equal(revised.run.toolCalls[3].error, undefined);
+  assert.equal(store.loadCurrentWorld().instances.length, 0);
+  assert.ok(acceptAllRemaining(store, revised.proposalId!).ok);
+  const accepted = store.loadCurrentWorld();
+  assert.equal(accepted.instances.length, 45);
+  assert.equal(accepted.instances.find(i => i.id === "post#1")!.origin[1], 950);
+  assert.match(accepted.objects.post.script, /#00ff00/);
+
+  const move = new ScriptedClient([
+    { name: "edit_scene", args: { ops: ["post#2", "post#3"].map((instanceId, i) =>
+      ({ op: "move", instanceId, at: [i+1, 1, 0] })) } },
+    { name: "submit_proposal", args: { summary: "Move two posts" } }, "Ready",
+  ]);
+  const selected = resolveSelection(accepted, { kind: "instances", instanceIds: accepted.instances.map(i => i.id) }, 1, store.info().currentRevision);
+  const next = await runAgentTurn({ store, userText: "Continue the row", client: move, selections: [selected], modelRefs: ["post"] });
+  assert.match(String(move.seen[0][1].content), /Placement details capped/);
+  assert.match(String(move.seen[0][1].content), /query_scene/);
+  assert.equal((String(move.seen[0][1].content).match(/": object "post" at ground-centre/g) ?? []).length, 40);
+  assert.ok(move.toolNamesSeen[0].includes("query_scene"));
+  const moves = loadProposal(store, next.proposalId!).changes;
+  assert.equal(moves.length, 2);
+  assert.ok(moves[0].previews.before && moves[0].previews.after);
+  assert.deepEqual(moves[0].previews, moves[1].previews);
+  assert.notEqual(moves[0].previews.before, moves[0].previews.after);
+});
+
+test("agent sees the user's perspective, keeps two renders and records every inspection", async () => {
+  const store = tempStore();
+  const demo = await runAgentTurn({ store, userText: "bedroom", client: new MockDeepSeekClient() });
+  assert.ok(acceptAllRemaining(store, demo.proposalId!).ok);
+  const client = new ScriptedClient([
+    { name: "render_view", args: { view: "iso" } },
+    { name: "render_view", args: { view: "top" } },
+    { name: "render_view", args: { camera: "user" } }, "Inspected",
+  ]);
+  const result = await runAgentTurn({ store, client, userText: "Look from here",
+    viewport: { projection: "perspective", eyeMetres: [2,2,1.65], yaw: 0, pitch: -40, fov: 70, width: 200, height: 150 } });
+  assert.equal(JSON.parse(result.run.toolCalls[2].resultText!).projection, "perspective");
+  assert.deepEqual(result.run.modelCalls?.map(c => c.images), [0,1,2,2]);
+  assert.equal(result.run.toolCalls.filter(t => t.renders?.length).length, 3);
+  assert.equal(client.seen.at(-1)?.filter(m => m.role === "tool").length, 3);
+  assert.match(JSON.stringify(client.seen[0]), /USER VIEWPORT/);
+});
+
+test("identical voxels at another density still produce an object candidate", async () => {
+  const store = tempStore();
+  const code = 'const s=stack({w:2,d:2,h:2});s.box([0,0,0],[1,1,1],"#ff0000");return s;';
+  const first = await runAgentTurn({ store, userText: "box", client: new ScriptedClient([
+    { name: "run_script", args: { name: "box", code, density: 20 } },
+    { name: "submit_proposal", args: { summary: "Box" } }, "Ready",
+  ]) });
+  assert.ok(acceptAllRemaining(store, first.proposalId!).ok);
+  await runAgentTurn({ store, objectEdit: { objectId: "box" }, userText: "resize", client: new ScriptedClient([
+    { name: "run_script", args: { objectId: "box", code, density: 40 } },
+    { name: "propose_object_edit", args: { summary: "Resize" } }, "Ready",
+  ]) });
+  const cand = store.getObjectEdit("box")!.candidate!;
+  assert.equal(cand.object.hash, cand.baseHash);
+  assert.equal(cand.object.density, 40);
+  assert.equal(cand.baseObject!.density, 20);
+});

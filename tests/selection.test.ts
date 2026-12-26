@@ -301,3 +301,24 @@ test("semantic parts are instance-scoped when selected on one placement", () => 
     /not a placement of object "room"/,
   );
 });
+
+test("visible geometry stays selected through clipping and selection replay", () => {
+  const { world, camera } = metricWorld();
+  const clipped = { ...camera, clipMetres: [0, 0.1] };
+  const pin = resolveSelection(world, { kind: "pin", camera: clipped, pixel: [49, 49] }, 1, 1);
+  assert.equal(pin.pin?.instanceId, "room");
+  assert.equal(picksForSelection(world, pin)[0].instanceId, "room");
+  const area = resolveSelection(world, { kind: "area", camera: clipped, rect: [46, 46, 53, 53] }, 2, 1);
+  assert.deepEqual(area.hits?.map(h => h.instanceId), ["room"]);
+  assert.ok(picksForSelection(world, area).every(p => p.instanceId === "room"));
+  assert.throws(() => resolveSelection(world, { kind: "area", camera: clipped, rect: [46, 46, 53, 53], zRange: [0.1, 1] }, 1, 1), /No opaque/);
+});
+
+test("kilometre-scale auto-fit preserves the same extent across resolutions", () => {
+  const { world } = metricWorld();
+  placeInstance(world, { id: "far", objectId: "room", at: [1200000, 0, 0] });
+  const a = renderWorld(world, { size: [400, 300], exactFit: true, camera: "top" });
+  const b = renderWorld(world, { size: [800, 600], exactFit: true, camera: "top" });
+  assert.equal(a.meta.scale * 2, b.meta.scale);
+  assert.ok(a.meta.scale * 1200000 <= 360);
+});

@@ -37,6 +37,7 @@ export interface PlanRequestInfo {
   text: string;
   referenceIds: string[];
   selections?: SelectionGroup[];
+  modelRefs?: string[];
 }
 
 export interface PlanRecord {

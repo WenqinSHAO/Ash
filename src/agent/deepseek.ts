@@ -11,6 +11,8 @@ export interface ModelReply {
   content: string;
   toolCalls: ToolCall[];
   finish: string | null;
+  requestBytes?: number;
+  usage?: Record<string, number>;
 }
 
 export type ModelMessage = Record<string, unknown>;
@@ -157,6 +159,7 @@ export class DeepSeekClient implements AgentClient {
 
     try {
       let res: Response;
+      const body = JSON.stringify({ model: this.model, messages, tools, stream: true });
       try {
         res = await fetch(this.base + "/chat/completions", {
           method: "POST",
@@ -165,7 +168,7 @@ export class DeepSeekClient implements AgentClient {
             "Content-Type": "application/json",
             Accept: "application/json, text/event-stream",
           },
-          body: JSON.stringify({ model: this.model, messages, tools, stream: true }),
+          body,
           signal: controller.signal,
         });
       } catch (e) {
@@ -190,6 +193,7 @@ export class DeepSeekClient implements AgentClient {
       const content: string[] = [];
       const toolCalls = new Map<number, ToolCall>();
       let finish: string | null = null;
+      let usage: Record<string, number> | undefined;
       let buffer = "";
       let done = false;
 
@@ -206,6 +210,9 @@ export class DeepSeekClient implements AgentClient {
           chunk = JSON.parse(data) as Record<string, unknown>;
         } catch {
           return;
+        }
+        if (chunk.usage && typeof chunk.usage === "object") {
+          usage = Object.fromEntries(Object.entries(chunk.usage).filter(([, value]) => typeof value === "number"));
         }
         const choices = Array.isArray(chunk.choices) ? (chunk.choices as Array<Record<string, unknown>>) : [];
         if (choices.length === 0) return;
@@ -263,6 +270,8 @@ export class DeepSeekClient implements AgentClient {
       }
       return {
         content: content.join(""),
+        requestBytes: Buffer.byteLength(body),
+        ...(usage ? { usage } : {}),
         toolCalls: [...toolCalls.keys()].sort((a, b) => a - b).map((k) => toolCalls.get(k)!),
         finish,
       };

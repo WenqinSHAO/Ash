@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { DEFAULT_DENSITY, type Instance, type ObjectVersion, type PaletteEntry, type World } from "../core/model.ts";
 import type { SemanticPart } from "../core/semantic.ts";
-import type { SelectionGroup } from "../agent/selection.ts";
+import type { SelectionGroup, SelectionCameraMetres } from "../agent/selection.ts";
 import type { PlanRecord } from "../agent/plan.ts";
 
 export type ObjectMeta = Omit<ObjectVersion, "voxels" | "parts">;
@@ -19,6 +19,7 @@ export interface WorldSnapshot {
 }
 
 export interface RevisionRecord {
+  snapshotId?: string;
   number: number;
   createdAt: string;
   reason: string;
@@ -75,6 +76,7 @@ export interface RunRecord {
   backend: string;
   request: {
     text: string;
+    viewport?: SelectionCameraMetres;
     referenceIds: string[];
     selection?: { instanceId?: string; objectId?: string };
     selections?: SelectionGroup[];
@@ -88,6 +90,7 @@ export interface RunRecord {
   status: "ok" | "error";
   error?: string;
   steps: number;
+  modelCalls?: Array<{ ms: number; images: number; requestBytes?: number; usage?: Record<string, number> }>;
   toolCalls: Array<{
     index: number;
     name: string;
@@ -108,6 +111,7 @@ export interface ObjectEditCandidate {
   object: ObjectMeta;
   /** Hash of the accepted model version this candidate was edited from. */
   baseHash: string;
+  baseObject?: ObjectMeta;
   summary: string;
   suggestedName?: string;
   suggestedId?: string;
@@ -284,6 +288,7 @@ export class ProjectStore {
     writeJsonAtomic(path.join(this.root, "references.json"), []);
     writeJsonAtomic(path.join(this.root, "chat.json"), { messages: [] });
     writeJsonAtomic(path.join(this.root, "revisions", this.revisionFile(1)), {
+      snapshotId: newId("snapshot"),
       number: 1,
       createdAt: new Date().toISOString(),
       reason: "initial empty world",
@@ -345,9 +350,9 @@ export class ProjectStore {
     return arr;
   }
 
-  loadObjectVersion(meta: ObjectMeta): ObjectVersion {
+  loadObjectVersion(meta: ObjectMeta, records = this.semanticRecords()): ObjectVersion {
     const voxels = this.loadObjectBlob(meta.hash);
-    const parts = this.getPartsForHash(meta.hash);
+    const parts = this.getPartsForHash(meta.hash, records);
     return parts.length > 0 ? { ...meta, voxels, parts } : { ...meta, voxels };
   }
 
@@ -361,8 +366,8 @@ export class ProjectStore {
     writeJsonAtomic(path.join(this.root, "semantics.json"), records);
   }
 
-  getPartsForHash(hash: string): SemanticPart[] {
-    const rec = this.semanticRecords()[hash];
+  getPartsForHash(hash: string, records = this.semanticRecords()): SemanticPart[] {
+    const rec = records[hash];
     if (!rec || !Array.isArray(rec.parts)) return [];
     return rec.parts.map((p) => ({
       ...p,
@@ -416,7 +421,8 @@ export class ProjectStore {
 
   snapshotToWorld(snapshot: WorldSnapshot): World {
     const objects: Record<string, ObjectVersion> = {};
-    for (const [id, meta] of Object.entries(snapshot.objects)) objects[id] = this.loadObjectVersion(meta);
+    const records = this.semanticRecords();
+    for (const [id, meta] of Object.entries(snapshot.objects)) objects[id] = this.loadObjectVersion(meta, records);
     const world: World = {
       palette: (snapshot.palette ?? []).map((p) => ({ ...p })),
       objects,
@@ -436,7 +442,7 @@ export class ProjectStore {
 
   listRevisions(): Array<Pick<RevisionRecord, "number" | "createdAt" | "reason" | "proposalId" | "changeId">> {
     const out: Array<Pick<RevisionRecord, "number" | "createdAt" | "reason" | "proposalId" | "changeId">> = [];
-    for (let n = 1; n <= this.state().maxRevision; n++) {
+    for (let n = 1, max = this.state().maxRevision; n <= max; n++) {
       const file = path.join(this.root, "revisions", this.revisionFile(n));
       if (!fs.existsSync(file)) continue;
       const rec = this.getRevision(n);
@@ -447,6 +453,11 @@ export class ProjectStore {
 
   loadWorldAtRevision(n: number): World {
     return this.snapshotToWorld(this.getRevision(n).world);
+  }
+
+  snapshotId(): string {
+    const revision = this.getRevision(this.state().currentRevision);
+    return revision.snapshotId ?? `${revision.number}-${revision.createdAt}`;
   }
 
   loadCurrentWorld(): World {
@@ -464,6 +475,7 @@ export class ProjectStore {
     for (const obj of Object.values(world.objects)) this.saveObjectBlob(obj);
     const number = latest + 1;
     const rec: RevisionRecord = {
+      snapshotId: newId("snapshot"),
       number,
       createdAt: new Date().toISOString(),
       reason: info.reason,

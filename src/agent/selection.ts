@@ -25,6 +25,7 @@ export const SELECTION_COLORS = [
 ];
 
 export interface PickCameraMetres {
+  clipMetres?: [number, number];
   projection?: "orthographic";
   yaw: number;
   elevation: number;
@@ -131,7 +132,15 @@ export function validateCameraMetres(v: unknown): PickCameraMetres {
   if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 || width > 8192 || height > 8192) {
     throw new Error("camera.width/height must be positive integers within 8192");
   }
-  return { yaw, elevation, centerMetres, scalePxPerM, width, height };
+  let clipMetres: [number, number] | undefined;
+  if (v.clipMetres !== undefined) {
+    const z = v.clipMetres;
+    if (!Array.isArray(z) || z.length !== 2 || !z.every(Number.isFinite) || z[0] >= z[1]) {
+      throw new Error("camera.clipMetres must be an increasing pair of heights");
+    }
+    clipMetres = [z[0], z[1]];
+  }
+  return { yaw, elevation, centerMetres, scalePxPerM, width, height, ...(clipMetres ? { clipMetres } : {}) };
 }
 
 export function validateSelectionCameraMetres(v: unknown): SelectionCameraMetres {
@@ -174,6 +183,12 @@ export function pickWithSelectionCamera(
       height: camera.height,
     };
     return pickPerspective(world, pcam, pixelRect, options);
+  }
+  if (camera.clipMetres) {
+    const lo = Math.max(camera.clipMetres[0] / mpu, options.zRange?.[0] ?? -Infinity);
+    const hi = Math.min(camera.clipMetres[1] / mpu, options.zRange?.[1] ?? Infinity);
+    if (lo >= hi) return [];
+    options = { ...options, zRange: [lo, hi] };
   }
   return pickRegion(world, cameraMetresToWorld(camera, mpu), pixelRect, options);
 }

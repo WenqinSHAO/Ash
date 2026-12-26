@@ -35,6 +35,7 @@ import {
   picksForSelection,
   selectionFocusBoundsMetres,
   type SelectionGroup,
+  type SelectionCameraMetres,
 } from "./selection.ts";
 import {
   lockKey,
@@ -69,6 +70,8 @@ export interface TurnSessionOptions {
   runId: string;
   baseRevision: number;
   baseWorld: World;
+  initialWorld?: World;
+  viewport?: SelectionCameraMetres;
   locked: LockMap;
   /** Selection groups the user attached to this message (resolved at turn start). */
   selections?: SelectionGroup[];
@@ -136,6 +139,8 @@ export class TurnSession {
   readonly runId: string;
   readonly baseRevision: number;
   readonly baseWorld: World;
+  readonly initialWorld: World;
+  readonly viewport?: SelectionCameraMetres;
   readonly budgets: TurnBudgets;
   readonly locked: LockMap;
   readonly selections: SelectionGroup[];
@@ -158,8 +163,10 @@ export class TurnSession {
     this.selections = opts.selections ?? [];
     this.revisingProposalId = opts.revisingProposalId;
     this.budgets = { ...DEFAULT_BUDGETS, ...(opts.budgets ?? {}) };
-    this.objects = { ...opts.baseWorld.objects };
-    this.instances = opts.baseWorld.instances.map(cloneInstance);
+    this.viewport = opts.viewport;
+    this.initialWorld = opts.initialWorld ?? opts.baseWorld;
+    this.objects = { ...this.initialWorld.objects };
+    this.instances = this.initialWorld.instances.map(cloneInstance);
   }
 
   // --- units ----------------------------------------------------------------
@@ -331,7 +338,29 @@ export class TurnSession {
     let result;
     let metaText: Record<string, unknown>;
     try {
-      if (of === "object") {
+      if (args.camera !== undefined) {
+        const cam = this.viewport;
+        if (!cam || args.camera !== "user") return err("No user camera is available for this turn.");
+        if (of === "object" || focusGroup || view || args.target || args.clip || yaw !== undefined || elevation !== undefined) {
+          return err("camera:user is for draft/base alone, without any other camera settings.");
+        }
+        const world = of === "base" ? this.baseWorld : this.currentWorld();
+        const scale = Math.min(size[0] / cam.width, size[1] / cam.height);
+        size = [Math.max(1, Math.round(cam.width * scale)), Math.max(1, Math.round(cam.height * scale))];
+        if (cam.projection === "perspective") {
+          result = renderWorld(world, { size, perspective: {
+            eye: cam.eyeMetres.map(v => this.fromMetres(v)) as [number, number, number],
+            yaw: cam.yaw, pitch: cam.pitch, fov: cam.fov, near: this.fromMetres(0.03), far: this.fromMetres(300),
+          } });
+        } else {
+          result = renderWorld(world, { size, camera: {
+            yaw: cam.yaw, elevation: cam.elevation,
+            target: cam.centerMetres.map(v => this.fromMetres(v)) as [number, number, number],
+            scale: cam.scalePxPerM * this.mpu * size[0] / cam.width,
+          }, clip: cam.clipMetres?.map(v => this.fromMetres(v)) as [number, number] | undefined });
+        }
+        metaText = { of, camera: "user", projection: cam.projection ?? "orthographic", opaquePixels: result.meta.opaquePixels };
+      } else if (of === "object") {
         if (!objectIdArg) return err('render_view with of:"object" needs an objectId.');
         const obj = this.objects[objectIdArg];
         if (!obj) return err(`object "${objectIdArg}" not found in the draft.`);
@@ -564,17 +593,30 @@ export class TurnSession {
 
   editSceneTool(args: Record<string, unknown>): ToolResult {
     if (this.submitted) return err("A proposal was already submitted this turn; finish with a final message.");
-    const ops = args.ops;
-    if (!Array.isArray(ops) || ops.length === 0) return err("edit_scene needs a non-empty `ops` array.");
-    if (ops.length > 60) return err("at most 60 ops per edit_scene call.");
+    const input = args.ops;
+    if (!Array.isArray(input) || input.length === 0) return err("edit_scene needs a non-empty `ops` array.");
+    const ops: Record<string, unknown>[] = [];
     const instances = this.instances.map(cloneInstance);
+    const usedIds = new Set(instances.map(inst => inst.id));
     const created: string[] = [];
     const updated: string[] = [];
     const removed: string[] = [];
     try {
+      for (const op of input) {
+        if (!isRecord(op)) throw new Error("each op must be an object");
+        const count = op.count ?? 1;
+        if (typeof count !== "number" || !Number.isInteger(count) || count < 1 || ops.length + count > 60) {
+          throw new Error("at most 60 ops per edit_scene call, with positive integer counts");
+        }
+        if (count === 1) { ops.push(op); continue; }
+        if (op.op !== "place" || op.id !== undefined) throw new Error("Only place without an explicit id can repeat.");
+        const start = parseNumberTriple(op.at, "at");
+        const spacing = parseNumberTriple(op.spacing, "spacing");
+        if (!spacing.some(Boolean)) throw new Error("Repeated placements need nonzero spacing.");
+        for (let j = 0; j < count; j++) ops.push({ ...op, at: start.map((v, k) => v + j * spacing[k]) });
+      }
       for (let i = 0; i < ops.length; i++) {
         const op = ops[i];
-        if (!isRecord(op)) throw new Error(`ops[${i}] must be an object`);
         const kind = op.op;
         if (kind === "place") {
           const objectId = typeof op.objectId === "string" ? op.objectId : "";
@@ -594,16 +636,17 @@ export class TurnSession {
           let id: string;
           if (op.id !== undefined) {
             if (typeof op.id !== "string" || !INSTANCE_ID_RE.test(op.id)) throw new Error(`ops[${i}]: invalid instance id`);
-            if (instances.some((inst) => inst.id === op.id)) throw new Error(`ops[${i}]: instance "${op.id}" already exists`);
+            if (usedIds.has(op.id)) throw new Error(`ops[${i}]: instance "${op.id}" already exists`);
             if (this.lockedBy("instance", op.id)) throw new Error(`ops[${i}]: instance "${op.id}" is locked by a pending change`);
             id = op.id;
           } else {
             let n = 1;
-            while (instances.some((inst) => inst.id === `${objectId}#${n}`)) n++;
+            while (usedIds.has(`${objectId}#${n}`) || this.lockedBy("instance", `${objectId}#${n}`)) n++;
             id = `${objectId}#${n}`;
           }
           const origin = this.originFor(object, at, yaw, anchor);
           instances.push({ id, objectId, origin, yaw });
+          usedIds.add(id);
           created.push(id);
         } else if (kind === "move") {
           const instanceId = typeof op.instanceId === "string" ? op.instanceId : "";
@@ -629,6 +672,7 @@ export class TurnSession {
             throw new Error(`ops[${i}]: instance "${instanceId}" is locked by a pending change`);
           }
           instances.splice(idx, 1);
+          usedIds.delete(instanceId);
           removed.push(instanceId);
         } else {
           throw new Error(`ops[${i}]: unknown op "${String(kind)}" (use place, move or remove)`);
@@ -803,7 +847,7 @@ export class TurnSession {
         `selection "${key}" not found (available: ${this.selections.map((g) => `${g.id} "${g.label}"`).join(", ") || "none"}).`,
       );
     }
-    const base = this.baseWorld;
+    const base = group.view === "proposal" ? this.initialWorld : this.baseWorld;
     let picks;
     try {
       picks = picksForSelection(base, group);
@@ -811,7 +855,7 @@ export class TurnSession {
       return err(`Could not resolve selection: ${e instanceof Error ? e.message : String(e)}`);
     }
     const lines: string[] = [];
-    lines.push(`Selection ${group.id} · "${group.label}" · ${group.kind} · accepted revision ${group.revision}`);
+    lines.push(`Selection ${group.id} · "${group.label}" · ${group.kind} · ${group.view === "proposal" ? "After " + group.proposalId : "accepted revision " + group.revision}`);
     lines.push(describeSelectionForContext(group));
     const rawCam = group.raw.kind === "area" || group.raw.kind === "pin" ? group.raw.camera : null;
     const camDesc = rawCam
@@ -852,7 +896,7 @@ export class TurnSession {
       else return err(`selection touches multiple instances (${instanceIds.join(", ")}); pass instanceId.`);
       const inst = base.instances.find((i) => i.id === instanceId);
       const obj = inst ? base.objects[inst.objectId] : undefined;
-      if (!inst || !obj) return err(`instance "${instanceId}" not found in the accepted base world.`);
+      if (!inst || !obj) return err(`instance "${instanceId}" not found in the selected view.`);
       if (layer < 0 || layer >= obj.h) return err(`layer must be 0..${obj.h - 1}.`);
       const allInstanceLayers = [...new Set(picks.filter((p) => p.instanceId === instanceId).map((p) => p.local[2]))].sort(
         (a, b) => a - b,
@@ -1112,23 +1156,21 @@ export class TurnSession {
 
     const previewObject = (obj: ObjectVersion): Buffer =>
       encodePng(renderObject(obj, { camera: { preset: "iso" }, size: [480, 360] }));
-    const previewWorld = (instances: Instance[]): Buffer | null => {
-      if (instances.length === 0) return null;
-      const world: World = {
-        palette: this.baseWorld.palette,
-        objects: this.objects,
-        instances,
-      };
-      if (this.baseWorld.metersPerUnit !== undefined) world.metersPerUnit = this.baseWorld.metersPerUnit;
-      return encodePng(renderWorld(world, { camera: { preset: "iso" }, size: [480, 360], exactFit: true }));
-    };
-
-    const baseWorldForPreview: World = {
-      palette: this.baseWorld.palette,
-      objects: this.baseWorld.objects,
-      instances: this.baseWorld.instances,
-    };
-    if (this.baseWorld.metersPerUnit !== undefined) baseWorldForPreview.metersPerUnit = this.baseWorld.metersPerUnit;
+    // Instance changes share one pair of full proposal renders. The interactive
+    // review always renders live, including after partial acceptance.
+    const worldPreviews: ProposalChange["previews"] = {};
+    if (rawChanges.some((c) => c.lock.type === "instance")) {
+      for (const side of ["before", "after"] as const) {
+        const world = side === "before" ? this.baseWorld : this.currentWorld();
+        if (!world.instances.length) continue;
+        try {
+          const image = renderWorld(world, { camera: "iso", size: [480, 360], exactFit: true });
+          worldPreviews[side] = this.store.savePreview(proposalId, `world-${side}.png`, encodePng(image));
+        } catch {
+          // A missing archive image must not prevent live review.
+        }
+      }
+    }
 
     // Persist blobs for every draft object so previews/acceptance/preview-view
     // can load new object versions from disk.
@@ -1153,26 +1195,7 @@ export class TurnSession {
             }
           }
         } else {
-          if (this.baseWorld.instances.length > 0) {
-            const beforePng = encodePng(
-              renderWorld(baseWorldForPreview, { camera: { preset: "iso" }, size: [480, 360], exactFit: true }),
-            );
-            previews.before = this.store.savePreview(proposalId, `${changeId}-before.png`, beforePng);
-          }
-          let afterInstances: Instance[];
-          if (rc.kind === "add_instance") {
-            afterInstances = [...this.baseWorld.instances.map(cloneInstance), cloneInstance(rc.instance!)];
-          } else if (rc.kind === "move_instance") {
-            afterInstances = this.baseWorld.instances.map((inst) =>
-              inst.id === rc.lock.id ? cloneInstance(rc.instance!) : cloneInstance(inst),
-            );
-          } else {
-            afterInstances = this.baseWorld.instances
-              .filter((inst) => inst.id !== rc.lock.id)
-              .map(cloneInstance);
-          }
-          const afterPng = previewWorld(afterInstances);
-          if (afterPng) previews.after = this.store.savePreview(proposalId, `${changeId}-after.png`, afterPng);
+          Object.assign(previews, worldPreviews);
         }
       } catch {
         // Previews are best-effort; a failed preview must not block the proposal.
@@ -1242,16 +1265,50 @@ export class TurnSession {
         ok: true,
         proposalId,
         changeCount: changes.length,
-        changes: changes.map((c) => ({ id: c.id, kind: c.kind, summary: c.summary })),
+        changes: changes.slice(0, 12).map((c) => ({ id: c.id, kind: c.kind, summary: c.summary })),
+        omittedCount: Math.max(0, changes.length - 12),
         note: "Proposal saved as pending for human review. Finish the turn with a short final message; do not edit further.",
       }),
     );
+  }
+
+  querySceneTool(args: Record<string, unknown>): ToolResult {
+    const offset = args.offset ?? 0;
+    if (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0) return err("Invalid offset.");
+    const b = args.bounds;
+    if (b !== undefined && (!Array.isArray(b) || b.length !== 6 || !b.every(Number.isFinite) ||
+        b.slice(0, 3).some((v, i) => v > b[i + 3]))) return err("Invalid bounds. Use [x0,y0,z0,x1,y1,z1] metres.");
+    const world = this.currentWorld();
+    const rows = [];
+    let total = 0;
+    for (const inst of this.instances) {
+      if (args.objectId !== undefined && args.objectId !== inst.objectId) continue;
+      const { min, max } = instanceBoundsMetres(this.objects[inst.objectId], inst, world);
+      if (b && min.some((v, i) => v > b[i + 3] || max[i] < b[i])) continue;
+      if (total++ < offset || rows.length >= 40) continue;
+      const at = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, min[2]];
+      rows.push({ id: inst.id, objectId: inst.objectId, yaw: inst.yaw, at, min, max });
+    }
+    const next = offset + rows.length;
+    return ok(JSON.stringify({ total, rows, ...(next < total ? { nextOffset: next } : {}) }));
+  }
+
+  patchScriptTool(args: Record<string, unknown>): ToolResult {
+    const { objectId, find, replace } = args;
+    if (typeof objectId !== "string" || !Object.hasOwn(this.objects, objectId)) return err("Unknown draft object.");
+    if (typeof find !== "string" || !find || typeof replace !== "string") return err("Provide nonempty find and string replace.");
+    const source = this.objects[objectId].script;
+    const pos = source.indexOf(find);
+    if (pos < 0 || pos !== source.lastIndexOf(find)) return err("Match must occur exactly once. Read the current script and retry.");
+    return this.runScriptTool({ objectId, code: source.slice(0, pos) + replace + source.slice(pos + find.length) });
   }
 
   // --- dispatcher -----------------------------------------------------------
 
   async execute(name: string, args: Record<string, unknown>): Promise<ToolResult> {
     switch (name) {
+      case "query_scene": return this.querySceneTool(args);
+      case "patch_script": return this.patchScriptTool(args);
       case "run_script":
         return this.runScriptTool(args);
       case "render_view":

@@ -194,6 +194,7 @@ export function buildPreviewWorld(
   accepted: World,
   proposal: ProposalRecord,
   loadObject: ObjectLoader,
+  strict = false,
 ): World {
   const world: World = {
     palette: accepted.palette.map((p) => ({ ...p })),
@@ -203,7 +204,8 @@ export function buildPreviewWorld(
   if (accepted.metersPerUnit !== undefined) world.metersPerUnit = accepted.metersPerUnit;
   for (const change of proposal.changes) {
     if (change.status !== "pending") continue;
-    applyChangeToWorld(world, cloneChange(change), loadObject);
+    const result = applyChangeToWorld(world, cloneChange(change), loadObject);
+    if (!result.ok && strict) throw new Error(`Cannot revise ${change.id}: ${result.reason}`);
   }
   return world;
 }

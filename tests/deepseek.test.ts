@@ -81,6 +81,7 @@ async function startFakeDeepSeek(): Promise<FakeServer> {
           sseEvent(res, sseChunk({ content: "po" }));
           sseEvent(res, sseChunk({ content: "ng" }));
           sseEvent(res, sseChunk({}, "stop"));
+          sseEvent(res, { choices: [], usage: { prompt_tokens: 12, completion_tokens: 2 } });
           res.write("data: [DONE]\n\n");
           res.end();
           return;
@@ -163,6 +164,8 @@ test("DeepSeek thin client: SSE streaming, split tool calls, search and fetch", 
     const client = new DeepSeekClient({ apiKey: "test-key", baseUrl: fake.baseUrl + "/v1", model: "test-model" });
     assert.equal(client.model, "test-model");
     const reply = await client.chat([{ role: "user", content: "PING" }], []);
+    assert.equal(reply.usage?.prompt_tokens, 12);
+    assert.ok(reply.requestBytes! > 0);
     assert.equal(reply.content, "pong");
     assert.equal(reply.toolCalls.length, 0);
     assert.equal(reply.finish, "stop");
