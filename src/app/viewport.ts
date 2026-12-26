@@ -2,12 +2,14 @@
 // all other messages include a complete snapshot in FIFO order.
 import { parentPort, Worker, workerData } from "node:worker_threads";
 import type { World } from "../core/model.ts";
+import { rgba, red, green, blue } from "../core/color.ts";
 import { encodePng } from "../core/png.ts";
 import { renderWorld, type RenderMeta, type RenderOptions } from "../core/render.ts";
 
 interface Job {
   id: number;
   world?: World;
+  before?: World;
   options: RenderOptions;
 }
 interface Frame {
@@ -17,14 +19,41 @@ interface Frame {
   png: Uint8Array;
 }
 
+// Compare visible pixels at exactly the same camera and clip. An occlusion
+// change is a changed pixel, not proof that the underlying voxel was deleted.
+export function renderComparison(after: World, before: World, options: RenderOptions) {
+  const image = renderWorld(after.instances.length ? after : before, options);
+  const { target, scale, yaw, elevation } = image.meta;
+  const old = !after.instances.length ? image.pixels.slice() : before.instances.length
+    ? renderWorld(before, { ...options, camera: { target, scale, yaw, elevation } }).pixels
+    : new Uint32Array(image.pixels.length);
+  if (!after.instances.length) image.pixels.fill(0);
+  let opaque = 0;
+  for (let i = 0; i < old.length; i++) {
+    const a = old[i], b = image.pixels[i];
+    if (!a && !b) continue;
+    opaque++;
+    if (a === b) {
+      image.pixels[i] = rgba(red(b) >> 1, green(b) >> 1, blue(b) >> 1);
+    } else {
+      const tint = !a ? [93, 235, 182] : !b ? [255, 115, 123] : [255, 192, 87];
+      const c = b || a;
+      image.pixels[i] = rgba((red(c)+tint[0]*2)/3, (green(c)+tint[1]*2)/3, (blue(c)+tint[2]*2)/3);
+    }
+  }
+  image.meta.opaquePixels = opaque;
+  return image;
+}
+
 const port = parentPort;
 if (port && workerData?.ashViewport) {
   let scene: World | undefined;
-  port.on("message", ({ id, world, options }: Job) => {
+  let base: World | undefined;
+  port.on("message", ({ id, world, options, before }: Job) => {
     try {
-      if (world) scene = world;
+      if (world) { scene = world; base = before; }
       if (!scene) throw new Error("Missing viewport snapshot");
-      const image = renderWorld(scene, options);
+      const image = base ? renderComparison(scene, base, options) : renderWorld(scene, options);
       const { width, height, meta } = image;
       port.postMessage({ id, frame: { width, height, meta, png: encodePng(image) } });
     } catch (e) {
@@ -60,13 +89,14 @@ export class ViewportRenderer {
     return worker;
   }
 
-  async render(key: string, world: World, options: RenderOptions): Promise<Frame> {
+  async render(key: string, world: World, options: RenderOptions, before?: World): Promise<Frame> {
     if (this.jobs.size >= 8) throw new Error("Viewport queue full. Retry in a moment.");
+    if (before) key += "|diff";
     const worker = this.worker ?? this.start();
     const id = this.nextId++;
     // Never transfer the store's original voxel buffers. The store, agent
     // and picker retain ownership of them while this job is rendering.
-    worker.postMessage({ id, world: key === this.sceneKey ? undefined : world, options } satisfies Job);
+    worker.postMessage({ id, world: key === this.sceneKey ? undefined : world, before: key === this.sceneKey ? undefined : before, options } satisfies Job);
     this.sceneKey = key;
     return new Promise((resolve, reject) => this.jobs.set(id, { resolve, reject }));
   }

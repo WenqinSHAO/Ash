@@ -73,6 +73,7 @@ export interface RunAgentTurnOptions {
   modelRefs?: string[];
   /** When the user comments on a pending proposal, revise it in this turn. */
   revisingProposalId?: string;
+  reviewChangeIds?: string[];
   /** Execute one approved step of a user-validated plan in this turn. */
   planStep?: { planId: string; index: number };
   /** When the user requests changes to a pending plan, revise it in this turn. */
@@ -628,6 +629,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
   });
 
   const contextUserText = stepPlan ? stepPlan.request.text : opts.userText;
+  const targetChanges = revisingProposal?.changes.filter(c => opts.reviewChangeIds?.includes(c.id));
   const hints = session.suggestions().filter(matchesRequest).slice(0,3);
   const { text: contextText, overviewBytes } = buildContextText({
     suggestionHints: hints.length ? "Temporary candidates (verify with query_scene using candidateId)\n" +
@@ -635,7 +637,9 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
     store,
     baseWorld: initialWorld,
     locked,
-    userText: contextUserText,
+    userText: targetChanges?.length ? contextUserText +
+      "\n\nCOMMENT TARGET (isolated review item, full draft still loaded). Preserve all unrelated changes.\n" +
+      targetChanges.map(c => c.id + " " + c.summary).join("\n") : contextUserText,
     viewport: opts.viewport,
     attachedReferenceIds: attachedIds,
     ...(selection ? { selection } : {}),
@@ -673,7 +677,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
     ...(attachedIds.length ? { referenceIds: attachedIds } : {}),
     ...(!stepPlan && selections.length ? { selections } : {}),
     ...(modelRefs.length ? { modelRefs } : {}),
-    ...(revisingProposalId ? { revisesProposalId: revisingProposalId } : {}),
+    ...(revisingProposalId ? { revisesProposalId: revisingProposalId, reviewChangeIds: opts.reviewChangeIds } : {}),
     ...(stepPlan && stepSub ? { planId: stepPlan.id, planSubtaskId: stepSub.id, planStepIndex: stepIndex } : {}),
     ...(opts.revisingPlanId ? { revisesPlanId: opts.revisingPlanId } : {}),
   };
@@ -994,7 +998,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
       ...(selection ? { selection } : {}),
       ...(!stepPlan && selections.length ? { selections } : {}),
       ...(modelRefs.length ? { modelRefs } : {}),
-      ...(revisingProposalId ? { revisesProposalId: revisingProposalId } : {}),
+      ...(revisingProposalId ? { revisesProposalId: revisingProposalId, reviewChangeIds: opts.reviewChangeIds } : {}),
       ...(planCreatedId ? { planId: planCreatedId } : {}),
       ...(stepPlan && stepSub ? { planId: stepPlan.id, subtaskId: stepSub.id } : {}),
       ...(opts.revisingPlanId ? { revisesPlanId: opts.revisingPlanId } : {}),

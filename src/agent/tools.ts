@@ -219,7 +219,7 @@ export function buildToolSchemas(webEnabled: boolean): OpenAITool[] {
     ),
     fn(
       "edit_scene",
-      "Apply placement operations to the draft atomically. Each op is one of: " +
+      "Apply placement operations to the draft atomically. Move existing placements by instanceId to preserve identity. Each op is one of: " +
         "`{op:\"place\", objectId, at:[x,y,z] metres, yaw?:0|90|180|270, anchor?:\"ground-center\"|\"origin\" (default ground-center), id?}`; " +
         "`{op:\"move\", instanceId, at:[x,y,z] metres, yaw?}`; `{op:\"remove\", instanceId}`. " +
         "`at` is in metres; ground-center puts the rotated footprint's bottom centre at (x, y, z), so z is the floor height. All ops must succeed or none are applied.",
@@ -346,13 +346,18 @@ export function buildToolSchemas(webEnabled: boolean): OpenAITool[] {
     fn(
       "submit_proposal",
       "Turn the current draft diff into a pending proposal for human review. Before/after previews are generated automatically. " +
-        "Each change (new/replaced object, placed/moved/removed instance) becomes a review card the user can accept or reject; nothing changes in the accepted world until accepted. " +
+        "Preserve placement IDs with moves whenever possible. Link genuine swaps via replacements for joint review; nothing changes in the accepted world until accepted. " +
         "Call at most once, then finish the turn with a short final message.",
       {
         type: "object",
         additionalProperties: false,
         required: ["summary"],
         properties: {
+          replacements: {
+            type: "array", description: "One-to-one swaps of a removed placement for a newly added placement. Use instance IDs.",
+            items: { type: "object", additionalProperties: false, required: ["from", "to"],
+              properties: { from: { type: "string" }, to: { type: "string" } } },
+          },
           summary: { type: "string", description: "One short paragraph explaining the proposal, assumptions and dimensions to the user." },
         },
       },

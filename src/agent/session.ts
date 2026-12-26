@@ -1117,10 +1117,12 @@ export class TurnSession {
     return out;
   }
 
-  private localDiffBoxes(a: ObjectVersion, b: ObjectVersion): Array<[number, number, number, number, number, number]> {
+  private localDiffBoxes(a: ObjectVersion, b: ObjectVersion, change: Pick<ProposalChange, "voxelDelta">): Array<[number, number, number, number, number, number]> {
     if (a.w !== b.w || a.d !== b.d || a.h !== b.h) {
       return [[0, 0, 0, b.w - 1, b.d - 1, b.h - 1]];
     }
+    const delta = { added: 0, removed: 0, recolored: 0 };
+    if (a.density === b.density) change.voxelDelta = delta;
     let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -1, y1 = -1, z1 = -1;
     const w = a.w, d = a.d, h = a.h;
     for (let z = 0; z < h; z++) {
@@ -1128,6 +1130,9 @@ export class TurnSession {
         const row = w * (y + d * z);
         for (let x = 0; x < w; x++) {
           if (a.voxels[row + x] !== b.voxels[row + x]) {
+            if (!a.voxels[row + x]) delta.added++;
+            else if (!b.voxels[row + x]) delta.removed++;
+            else delta.recolored++;
             if (x < x0) x0 = x;
             if (x > x1) x1 = x;
             if (y < y0) y0 = y;
@@ -1160,7 +1165,7 @@ export class TurnSession {
         const baseObj = this.baseWorld.objects[rc.lock.id];
         const draftObj = this.objects[rc.lock.id];
         if (!baseObj || !draftObj) continue;
-        const diff = this.localDiffBoxes(baseObj, draftObj);
+        const diff = this.localDiffBoxes(baseObj, draftObj, rc);
         const boxes = diff.length > 0 ? diff : [fullBox(draftObj)];
         const instances = this.baseWorld.instances.filter((inst) => inst.objectId === rc.lock.id);
         add(boxesWorldBoundsMetres(draftObj, boxes, instances.length > 0 ? instances : localOnly, this.baseWorld));
@@ -1226,6 +1231,27 @@ export class TurnSession {
       }
     }
 
+    const pairs = new Map<string, string>();
+    if (this.revisingProposalId && args.replacements === undefined) {
+      const prior = this.store.getProposal(this.revisingProposalId) as ProposalRecord | null;
+      for (const c of prior?.changes ?? []) {
+        if (c.status === "pending" && c.replaces &&
+            rawChanges.some(r => r.kind === "remove_instance" && r.lock.id === c.replaces) &&
+            rawChanges.some(r => r.kind === "add_instance" && r.lock.id === c.lock.id)) {
+          pairs.set(c.lock.id, c.replaces);
+        }
+      }
+    }
+    const replacements = args.replacements ?? [];
+    if (!Array.isArray(replacements)) return err("replacements must be an array of {from, to} instance IDs.");
+    for (const pair of replacements) {
+      if (!rawChanges.some(c => c.kind === "remove_instance" && c.lock.id === pair?.from)
+        || !rawChanges.some(c => c.kind === "add_instance" && c.lock.id === pair?.to)
+        || pairs.has(pair.to) || [...pairs.values()].includes(pair.from)) {
+        return err("Each replacement needs a unique removed instance (from) and added instance (to).");
+      }
+      pairs.set(pair.to, pair.from);
+    }
     const proposalId = newId("p");
     const changes: ProposalChange[] = [];
 
@@ -1287,11 +1313,12 @@ export class TurnSession {
         ...(rc.object ? { object: rc.object } : {}),
         ...(rc.baseInstance ? { baseInstance: rc.baseInstance } : {}),
         ...(rc.instance ? { instance: rc.instance } : {}),
+        ...(rc.kind === "add_instance" && pairs.has(rc.lock.id) ? { replaces: pairs.get(rc.lock.id) } : {}),
         previews,
       });
     }
 
-    const focusBounds = this.focusBoundsForChanges(rawChanges);
+    const focusBounds = this.focusBoundsForChanges(changes);
     const proposal: ProposalRecord = {
       id: proposalId,
       runId: this.runId,

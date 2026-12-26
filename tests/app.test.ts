@@ -151,6 +151,37 @@ test("M1 app server: upload a layout plot, run the mock agent, review, accept, r
     assert.deepEqual(em.clipMetres, [0, 1.2]);
     assert.ok(em.sceneKey);
 
+    // Item previews are strict snapshots. A whole-proposal selection must not
+    // silently transfer to a different snapshot with the same revision.
+    assert.equal(p.reviewItems.length, 2);
+    const bedItem = p.reviewItems.find((i: { affected: string[] }) => i.affected.includes("bed"));
+    assert.equal(bedItem.changeIds.length, 2);
+    const scope = { proposalId:p.id, reviewId:bedItem.id };
+    const preview = "/api/render?view=proposal&w=400&h=300&center=2,1.5,1.2&scale=45&" + new URLSearchParams(scope);
+    const singleFrame = await fetch(app.url + preview);
+    const scoped = JSON.parse(singleFrame.headers.get("x-ash-meta")!);
+    assert.notEqual(scoped.sceneKey, em.sceneKey);
+    const diff = await fetch(app.url + preview + "&diff=1");
+    assert.equal(diff.status, 200);
+    assert.deepEqual(JSON.parse(diff.headers.get("x-ash-meta")!).center, scoped.center);
+    assert.notDeepEqual(await diff.arrayBuffer(), await singleFrame.arrayBuffer());
+    const post = (url:string, body:object) => fetch(app.url + url, { method:"POST", body:JSON.stringify(body) });
+    const seed = { kind:"instances", instanceIds:["bedroom","bed"] };
+    const multi = await post("/api/select", { proposalId:p.id, sceneKey:em.sceneKey, seed });
+    const marks = (await multi.json()).selection.placements;
+    assert.deepEqual(marks.map((m:{id:string}) => m.id), seed.instanceIds);
+    assert.notDeepEqual(marks[0].bounds, marks[1].bounds);
+    assert.equal((await post("/api/select", { ...scope, sceneKey:em.sceneKey, seed })).status,409);
+    assert.equal((await post("/api/select", { ...scope, sceneKey:scoped.sceneKey, seed })).status,400);
+    assert.equal((await post("/api/select", { ...scope, sceneKey:scoped.sceneKey,
+      seed:{kind:"instances",instanceIds:["bed"]} })).status,200);
+    assert.equal((await post(`/api/proposals/${p.id}/reject-changes`, {
+      ...scope, sceneKey:scoped.sceneKey, changeIds:[bedItem.id],
+    })).status,409);
+    assert.equal((await post(`/api/proposals/${p.id}/accept-all`, {sceneKey:scoped.sceneKey})).status,409);
+    assert.equal((await fetch(app.url + preview.replace("reviewId="+bedItem.id, "reviewId=c999"))).status,409);
+    assert.equal(app.store.info().currentRevision,1);
+
     // review: accepting a single change moves the revision; accept-all finishes
     const single = await fetch(app.url + `/api/proposals/${p.id}/changes/c1/accept`, { method: "POST" });
     assert.equal(single.status, 200);
@@ -506,6 +537,7 @@ test("M1 app server: semantic parts, snapping, focus bounds and comment-to-revis
     }, 10000, "turn 2");
     const p2 = s3.proposals.find((p: { status: string }) => p.status === "pending");
     assert.ok(p2);
+    assert.match(p2.reviewItems[0].detail, /1 recolored/);
     assert.ok(p2.focusBounds);
     assert.ok(Math.abs(p2.focusBounds.min[2] - 0.05) < 1e-9);
     assert.ok(Math.abs(p2.focusBounds.max[2] - 0.1) < 1e-9);
@@ -515,7 +547,7 @@ test("M1 app server: semantic parts, snapping, focus bounds and comment-to-revis
     const commentRes = await fetch(app.url + `/api/proposals/${p2.id}/comment`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: "The hatch voxel should be blue, not green." }),
+      body: JSON.stringify({ reviewId:p2.reviewItems[0].id, text: "The hatch voxel should be blue, not green." }),
     });
     assert.equal(commentRes.status, 200);
     assert.equal((await commentRes.json()).ok, true);
@@ -533,12 +565,14 @@ test("M1 app server: semantic parts, snapping, focus bounds and comment-to-revis
     assert.ok(p3.focusBounds);
     const commentMsg = s4.chat.find((m: { revisesProposalId?: string }) => m.revisesProposalId === p2.id);
     assert.ok(commentMsg, "user comment message records revisesProposalId");
+    assert.deepEqual(commentMsg.reviewChangeIds, p2.reviewItems[0].changeIds);
     assert.equal(commentMsg.role, "user");
     const reply = s4.chat[s4.chat.length - 1];
     assert.equal(reply.role, "assistant");
     assert.equal(reply.proposalId, p3.id);
     assert.ok(clients[2].seen[0]);
     assert.match(JSON.stringify(clients[2].seen[0]), /REVIEW COMMENT ON PENDING PROPOSAL/);
+    assert.match(JSON.stringify(clients[2].seen[0]), /COMMENT TARGET.*Replace object/);
     assert.equal(app.store.getPartsForHash(p3.changes[0].object.hash).length, 2);
 
     // commenting on a resolved proposal is refused

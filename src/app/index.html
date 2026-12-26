@@ -118,28 +118,7 @@
   .review-title { font-weight: 600; white-space: nowrap; }
   .review-pid { color: var(--muted); font-weight: 400; font-size: 11px; }
   .review-summary { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 230px; }
-  .review-spacer { flex: 1; }
   .review-changes { display: flex; flex-wrap: nowrap; overflow-x: auto; gap: 6px; align-items: center; padding-bottom: 2px; }
-  .review-change {
-    display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--line);
-    border-radius: 999px; padding: 2px 4px 2px 9px; background: var(--panel); font-size: 12px; max-width: 100%; flex: none;
-  }
-  .review-change .rc-kind { color: var(--accent); font-size: 11px; }
-  .review-change .rc-sum { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 260px; }
-  .review-change button { padding: 2px 7px; font-size: 11px; }
-  .review-change select {
-    min-width: 90px; max-width: 210px; font-size: 11px; color: var(--text);
-    background: var(--panel-2); border: 1px solid var(--line); border-radius: 4px;
-  }
-  .review-change .badge { border-radius: 999px; }
-  .review-change.accepted { border-color: #3e6247; }
-  .review-change.rejected { border-color: #5a3a3a; opacity: 0.8; }
-  .review-change.conflict { border-color: #6b3f3f; }
-  .comment-row input {
-    flex: 1; min-width: 200px; background: var(--panel-2); border: 1px solid var(--line);
-    border-radius: 6px; padding: 6px 9px; color: var(--text);
-  }
-  .comment-row input:focus { outline: none; border-color: #4a5b68; }
   .inst-parts { margin-top: 6px; display: flex; flex-direction: column; gap: 3px; padding-left: 2px; }
   .inst-part-row { display: flex; }
   .inst-parts-empty { font-size: 11px; color: var(--muted); margin-top: 4px; }
@@ -228,13 +207,9 @@
   .inspector-row { font-size: 12px; padding: 2px 0; color: #c8d0da; overflow-wrap: anywhere; }
   .inspector-row.clickable { cursor: pointer; }
   .inspector-row.clickable:hover { color: var(--accent); }
-  .plans-panel {
-    border-bottom: 1px solid var(--line); background: #1a2026; padding: 8px 10px;
-    display: flex; flex-direction: column; gap: 8px; max-height: 46vh; overflow-y: auto;
-  }
+  .plans-panel { border-bottom:1px solid var(--line); overflow-y:auto; }
   .plans-panel[hidden] { display: none; }
   .plan-card { border: 1px solid var(--line); border-radius: 8px; background: var(--panel); padding: 8px 9px; }
-  .plan-card.resolved { opacity: 0.9; }
   .plan-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
   .plan-head .plan-goal { font-weight: 600; flex: 1; min-width: 120px; }
   .plan-head .pid { color: var(--muted); font-size: 11px; }
@@ -260,15 +235,6 @@
   .plan-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 7px; }
   .plan-actions button { padding: 4px 9px; font-size: 12px; }
   .plan-hint { color: var(--muted); font-size: 12px; display: inline-flex; align-items: center; gap: 5px; }
-  .plan-comment-row { display: flex; gap: 6px; margin-top: 6px; }
-  .plan-comment-row input {
-    flex: 1; min-width: 120px; background: var(--panel-2); border: 1px solid var(--line);
-    border-radius: 6px; padding: 5px 8px; color: var(--text); font-size: 12px;
-  }
-  .plan-comment-row input:focus { outline: none; border-color: #4a5b68; }
-  .plan-comment-row button { padding: 4px 8px; font-size: 12px; }
-  .plan-history summary { cursor: pointer; color: var(--muted); font-size: 12px; padding: 2px 0; }
-  .plan-history-group .plan-card { margin-top: 6px; }
   .chat-head { padding: 9px 12px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 8px; }
   .chat-head strong { font-size: 13px; }
   .chat-head .status { color: var(--muted); margin-left: auto; font-size: 12px; white-space: nowrap; }
@@ -288,25 +254,9 @@
 
   .proposal { margin-top: 9px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--panel); }
   .proposal-head { display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: #21262d; border-bottom: 1px solid var(--line); }
-  .proposal-head .pid { color: var(--muted); font-size: 11px; margin-left: auto; }
-  .proposal-head .review-in-viewport { padding: 2px 7px; font-size: 11px; }
   .proposal-summary { padding: 8px 10px; color: #cfd5de; border-bottom: 1px solid var(--line); white-space: pre-wrap; }
-  .changes { display: flex; flex-direction: column; gap: 8px; padding: 8px; }
-  .change { border: 1px solid var(--line); border-radius: 6px; padding: 7px 8px; background: var(--panel-2); }
-  .change.accepted { border-color: #3e6247; }
-  .change.rejected { border-color: #5a3a3a; opacity: 0.78; }
-  .change.conflict { border-color: #6b3f3f; }
-  .change-head { display: flex; align-items: center; gap: 6px; margin-bottom: 3px; }
-  .change-head .cid { color: var(--muted); font-size: 11px; }
-  .change-head .kind { font-size: 11px; color: var(--accent); }
-  .change-head .status { margin-left: auto; }
-  .change-summary { color: #d9dee6; overflow-wrap: anywhere; }
-  .subchange { color: var(--muted); font-size: 12px; margin-top: 2px; overflow-wrap: anywhere; }
   .actions { display: flex; gap: 6px; margin-top: 7px; flex-wrap: wrap; }
   .conflict-note { color: var(--red); font-size: 12px; margin-top: 5px; }
-  .proposal-actions { display: flex; gap: 6px; padding: 0 8px 8px; flex-wrap: wrap; }
-  .decision-note { color: var(--muted); font-size: 11px; margin-top: 4px; }
-
   .activity { border: 1px dashed #3b4656; border-radius: 8px; padding: 8px 10px; background: #1a2027; }
   .activity-title { display: flex; align-items: center; gap: 8px; color: var(--accent); margin-bottom: 4px; }
   .spinner { width: 11px; height: 11px; border: 2px solid #3b4656; border-top-color: var(--accent); border-radius: 50%; animation: spin 0.9s linear infinite; }
@@ -400,12 +350,137 @@
     section.chat { border-left: 0; border-top: 1px solid var(--line); max-height: 70vh; }
     .canvas-wrap { width: min(100%, 640px); }
   }
+  /* Studio chrome. Use the same stepped grid for the mark, tabs and progress. */
+  [hidden] { display:none !important; }
+  :root {
+    --bg:#181818; --panel:#222221; --panel-2:#2b2b29; --panel-3:#383733;
+    --line:#403f3b; --text:#f4efe4; --muted:#b3aea2; --accent:#ffb579;
+    --amber:#f7c37a; --green:#9ddbaf; --red:#ff9e90;
+    --mono:ui-monospace,"DejaVu Sans Mono",monospace;
+  }
+  * { scrollbar-width:thin; scrollbar-color:#514e47 transparent; }
+  button,select,.badge,.chip,.msg,.list-item,.proposal,.plan-card,.plan-step,#chatInput,.part-chip,.ref-card,.sel-chip,.activity { border-radius:2px; }
+  button, select { font-size:12px; }
+  select { background:var(--panel-2); border:1px solid var(--line); padding:4px; max-width:100%; }
+  button:hover:not(:disabled) { border-color:#807563; }
+  button:focus-visible,summary:focus-visible,select:focus-visible,#chatInput:focus { outline:2px solid var(--accent); outline-offset:1px; }
+  button:active:not(:disabled) { transform:translateY(1px); }
+  button.primary,button.active,.seg button.active { background:var(--accent); color:#2b211b; border-color:var(--accent); font-weight:650; }
+  button.primary:hover:not(:disabled),button.active:hover:not(:disabled) { background:#ffc89e; }
+  button.accept { background:#253a32; color:var(--green); }
+  button.reject { background:#392927; color:var(--red); }
+  button:disabled { opacity:.55; }
+  .top { min-height:48px; }
+  .brand { display:flex; gap:9px; align-items:center; font:bold 21px var(--mono); letter-spacing:1px; color:var(--text); }
+  .brand svg { width:26px; height:26px; }
+  .top .pill,.top .meta { font:11px var(--mono); }
+  .top .meta { color:var(--text); }
+  .top #pendingPill:empty { display:none; }
+  .chat-head strong,.hist-section { font:600 11px var(--mono); letter-spacing:1.6px; text-transform:uppercase; }
+  .chat-head strong::before { content:""; display:inline-block; width:7px; height:7px; margin-right:9px; background:var(--accent); }
+  .tabs { display:grid; grid-template-columns:repeat(4,1fr); }
+  .tabs button { font:11px var(--mono); padding:9px 1px; }
+  .tabs button.active,.tabs button.active:hover { color:var(--accent); background:#34302a; }
+  .tab-body { padding:8px; }
+  .tab-hint { padding:4px 5px 10px; }
+  .list-item { padding:9px 6px; margin:0; border-bottom-color:var(--line); }
+  .list-item .title { color:var(--text); font-size:12px; }
+  .list-item .sub { font-size:11px; }
+  .list-item.selected,.part-chip.selected,.chip.target { background:#3a3127; border-color:#8f694c; color:var(--accent); }
+  .list-item .sprite { width:46px; height:42px; margin:1px 9px 4px 0; float:left; }
+  .sprite,.item-link img { object-fit:contain; background:#1b1b1b; image-rendering:pixelated; }
+  .part-list { clear:both; margin-top:6px; font-size:11px; color:var(--muted); }
+  summary { cursor:pointer; }
+  .seg { gap:1px; }
+  .seg button { padding:4px 7px; font-size:11px; }
+  .seg:empty,#reviewChanges:empty,#planActions:empty,#reviewActions:empty,.plan-actions:empty,.chips:empty { display:none; }
+  .viewport-toolbar { gap:6px 10px; padding:8px 10px; }
+  #vpStats { font:10px var(--mono); white-space:normal; overflow-wrap:anywhere; }
+  .viewport-body {
+    container-type:size; background:radial-gradient(#393730 0.8px, transparent 1px) 0 0/14px 14px, var(--bg);
+  }
+  .center .canvas-wrap,.center.reviewing .canvas-wrap { width:min(100%, 1066px, 133.33cqh); }
+  #vpCanvas,#vpOverlay,#vpMessage { border-radius:0; }
+  #vpCanvas { border:0; outline:1px solid #494741; box-shadow:0 6px 0 #111; }
+  .review-panel { max-height:42%; overflow:auto; background:#302b24; padding:9px 10px; border-left:3px solid var(--accent); flex:none; }
+  .review-panel .review-row { gap:6px; }
+  #reviewNav { flex:1 1 190px; min-width:0; flex-wrap:nowrap; }
+  #reviewNav button { font-size:17px; line-height:16px; }
+  #reviewScope { min-width:0; flex:1; color:var(--amber); font-weight:600; }
+  #reviewSummary { max-width:100%; color:#ddd1be; }
+  #diffLegend { position:absolute; left:6px; bottom:6px; background:#141414e6; padding:5px 8px; pointer-events:none; font:11px var(--mono); color:var(--muted); }
+  #diffLegend span:nth-child(1) { color:#5debb6; }
+  #diffLegend span:nth-child(2) { color:#ff737b; }
+  #diffLegend span:nth-child(3) { color:#ffc057; }
+  .chat { overflow:hidden; }
+  .plans-panel { padding:0; max-height:26%; flex:none; background:#292722; display:block; }
+  .plan-card { padding:0 12px; border:0; border-bottom:1px solid var(--line); background:transparent; }
+  .plan-card > summary { padding:10px 0; color:var(--accent); font:11px var(--mono); }
+  .plan-card > summary b { display:block; margin-top:5px; font:600 13px system-ui; color:var(--text); overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+  .progress { display:flex; gap:3px; margin-top:9px; }
+  .progress i { height:4px; flex:1; background:var(--line); }
+  .progress .accepted,.progress .done { background:var(--green); }
+  .progress .current,.progress .partial { background:var(--amber); }
+  .progress .rejected,.progress .failed { background:var(--red); }
+  .plan-head,.plan-step { overflow-wrap:anywhere; }
+  .plan-head .pid { display:none; }
+  .plan-head .plan-goal { flex-basis:100%; }
+  #messages { min-height:68px; gap:14px; padding:14px; }
+  #messages > * { flex:none; min-width:0; }
+  .msg { padding:0; border:0; background:transparent; line-height:1.55; }
+  .msg.user { background:#31302d; border-left:2px solid #786b56; padding:9px 11px; }
+  .msg.assistant .msg-head strong { color:var(--accent); }
+  .msg-head { flex-wrap:wrap; gap:4px 8px; }
+  .msg-head strong { font:600 12px var(--mono); }
+  .msg.error { border-left:2px solid var(--red); padding-left:8px; }
+  .proposal { background:#272725; }
+  .proposal-head { width:100%; background:#33312c; border:0; padding:9px; }
+  .proposal-head strong { margin-right:auto; }
+  .proposal-summary { font-size:12px; padding:6px 9px; color:var(--muted); overflow-wrap:anywhere; }
+  .review-item { border-top:1px solid var(--line); }
+  .item-link { width:100%; display:flex; align-items:center; gap:10px; text-align:left; background:transparent; border:1px solid transparent; padding:8px 9px 6px; }
+  .item-link:disabled { opacity:.8; }
+  .item-link img,.item-symbol { width:42px; height:38px; flex:none; }
+  .item-symbol { display:grid; place-items:center; font:20px var(--mono); color:var(--accent); }
+  .item-link b,.item-link small { display:block; overflow-wrap:anywhere; }
+  .item-link small { color:var(--muted); font-size:11px; margin-top:2px; }
+  .review-item details { color:var(--muted); font-size:11px; padding:0 9px 6px; overflow-wrap:anywhere; }
+  .review-item details div { margin-block:5px; }
+  .review-item .model-preview { max-width:46%; }
+  .model-preview img { width:100%; display:block; image-rendering:pixelated; }
+  .item-link.linked[aria-pressed=false] { background:#2d3331; box-shadow:inset 3px 0 var(--green); color:var(--text); }
+  .chip.sel button.inspect-item { color:var(--accent); margin-inline:3px; }
+  .review-item details button { margin:2px 3px 4px 0; }
+  [data-review][aria-pressed=true],.item-link.linked { background:#413326; box-shadow:inset 3px 0 var(--accent); color:#ffcb98; }
+  .composer { flex:none; max-height:52%; overflow:auto; gap:8px; padding:10px 12px; }
+  .chips { max-height:90px; overflow:auto; padding:1px 0; }
+  .chip { max-width:100%; overflow-wrap:anywhere; }
+  .chip.target { background:transparent; border:none; padding:0; font-size:11px; }
+  #reviewActions,.plan-actions { display:flex; align-items:center; flex-wrap:wrap; gap:5px; margin:0; }
+  #reviewActions strong,.plan-actions strong { font-size:12px; text-overflow:ellipsis; overflow:hidden; white-space:nowrap; flex:1; min-width:90px; }
+  .composer-row { align-items:stretch; }
+  #chatInput { min-width:0; background:#191918; }
+  .composer-row button { padding:6px 9px; }
+  @media (max-width:1180px) {
+    .layout { grid-template-columns:217px minmax(0,1fr) 335px; }
+    .tabs button { font-size:10px; }
+    #backendPill { display:none; }
+    .viewport-toolbar { gap:5px; }
+  }
+  @media (max-width:880px) {
+    .layout { display:flex; }
+    .center { height:max(510px,75vh); }
+    section.chat { height:max(500px,78vh); max-height:none; }
+    aside.left { height:180px; }
+    header.top { gap:6px 10px; }
+    .top .meta { white-space:normal; }
+  }
 </style>
 </head>
 <body>
 <div id="app">
   <header class="top">
-    <div class="brand">Ash <small>M1</small></div>
+    <div class="brand"><svg viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true"><path fill="#f5894c" d="M2 7h2V5h2V3h2V0h2v4h2v3h2v6h-2v2H4v-2H2z"/><path fill="#ffc37d" d="M4 9h2V7h2V5h2v5h2v3h-2v2H6v-2H4z"/><path fill="#fff1ce" d="M6 11h2V9h1v2h1v4H6z"/></svg>ASH</div>
     <span class="meta" id="projectMeta">loading…</span>
     <button id="projectsBtn" type="button" title="Open an existing project or create a new one">Projects ▾</button>
     <span class="spacer"></span>
@@ -459,28 +534,29 @@
       </div>
       <div id="reviewPanel" class="review-panel" hidden>
         <div class="review-row">
+          <div class="seg" id="reviewNav">
+            <button type="button" id="reviewPrev" aria-label="Previous change">‹</button>
+            <select id="reviewScope" aria-label="Review scope"></select>
+            <button type="button" id="reviewNext" aria-label="Next change">›</button>
+          </div>
           <span class="review-title">Review <span class="badge pending" id="reviewStatus"></span> <span class="review-pid" id="reviewPid"></span></span>
           <div class="seg" id="reviewToggle">
-            <button id="reviewBefore" type="button" title="Show the accepted world (Before)">Before</button>
+            <button id="reviewBefore" type="button" title="Show the accepted world · hold B to peek">Before</button>
             <button id="reviewAfter" type="button" class="active" title="Show the proposed world (After)">After</button>
+            <button type="button" id="reviewDiff" title="Compare pixels visible from this angle">Diff</button>
           </div>
-          <span class="review-summary" id="reviewSummary"></span>
-          <span class="review-spacer"></span>
-          <button id="reviewCheck" type="button" title="Check pending changes for overlaps, duplicate placements and intrusions into protected areas">Check changes</button>
-          <button class="accept" id="reviewAcceptAll" type="button">Accept all</button>
-          <button class="reject" id="reviewRejectAll" type="button">Reject all</button>
+          <button type="button" id="reviewFocus" title="Frame the current change">Frame</button>
+          <button id="reviewCheck" type="button" title="Check this scope for overlaps and intrusions">Check</button>
         </div>
+        <div class="review-summary" id="reviewSummary"></div>
         <div class="review-changes" id="reviewChanges"></div>
         <div class="review-row" id="checkResults" aria-live="polite" hidden></div>
-        <div class="review-row comment-row">
-          <span class="plan-hint">Select objects/parts in the After view if useful, then comment on this proposal in the chat box below.</span>
-          <button id="reviewCommentBtn" type="button">Comment in chat…</button>
-        </div>
       </div>
       <div class="viewport-body">
         <div class="canvas-wrap">
           <canvas id="vpCanvas" width="800" height="600"></canvas>
           <canvas id="vpOverlay" width="800" height="600"></canvas>
+          <div id="diffLegend" hidden><span>+ New</span> <span>− Gone</span> <span>◆ Changed</span> · visible pixels · hold B for Before</div>
           <div id="vpMessage">Nothing here yet.<br />Describe what you want to build in the chat — attach reference images if you have them.</div>
         </div>
       </div>
@@ -495,6 +571,8 @@
       <div id="plansPanel" class="plans-panel" hidden></div>
       <div id="messages"></div>
       <div class="composer">
+        <div id="planActions"></div>
+        <div id="reviewActions" aria-live="polite"></div>
         <div class="chips" id="composerChips"></div>
         <div class="composer-row">
           <button id="attachBtn" type="button" title="Attach a reference image (sketch, floor plan, photo, concept art…)">＋ Image</button>
@@ -502,7 +580,7 @@
           <textarea id="chatInput" rows="2" placeholder="Describe what you want to build or change… a prop, a piece of furniture, a room, a building, a landscape, a scene. Attach reference images if you have them."></textarea>
           <button id="sendBtn" type="button" class="primary send-btn">Send</button>
         </div>
-        <div class="hint" id="composerHint">Enter sends · Shift+Enter newline · the agent works on a private draft and proposes changes for you to accept.</div>
+        <div class="hint" id="composerHint">Enter to send · Shift + Enter for a new line</div>
       </div>
     </section>
   </div>
@@ -572,8 +650,10 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     uploading: false,
     activePoll: null,
     seenPending: null, // Set of proposal ids seen as pending (for auto-switch on new proposals)
+    reviewId: null, diff: false, reviewClip: undefined, deciding: false,
     reviewProposalId: null, // pending proposal currently under review (Before/After toggle)
     composerTarget: null, // { type: "proposal" | "plan", id } — routes the single chat composer to a review/plan comment
+    openParts: new Set(),
     planStepOpen: new Set(), // expanded instruction <details> keys planId:stepIndex
     inspectedObjectId: null, // library model shown in the Object Inspector
     chatTab: "scene", // "scene" or an object id (sandboxed object-edit tab)
@@ -758,7 +838,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   }
 
   let stateRequest = 0;
-  async function refreshState() {
+  async function refreshState(advance) {
     const id = ++stateRequest;
     let data;
     try {
@@ -767,14 +847,14 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       toast("Could not load project state: " + (err.message || err), true);
       return;
     }
-    if (id === stateRequest) applyState(data);
+    if (id === stateRequest) applyState(data, advance);
   }
 
   function pendingProposals(data) {
     return (data.proposals || []).filter((p) => p.status === "pending");
   }
 
-  function applyState(data) {
+  function applyState(data, advance) {
     const prev = state.data;
     state.data = data;
     document.title = "Ash · " + data.project.name;
@@ -793,6 +873,23 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     const pendingIds = pending.map((p) => p.id);
     if (state.reviewProposalId && !pendingIds.includes(state.reviewProposalId)) {
       state.reviewProposalId = null;
+      state.diff = false;
+    }
+    const advanceProposal = advance && advance.proposalId === state.reviewProposalId &&
+      advance.reviewId === state.reviewId && proposalById(advance.proposalId);
+    const nextItem = advanceProposal && advanceProposal.status === "pending" &&
+      (pendingItems(advanceProposal).find(i => i.id === advance.nextId) || pendingItems(advanceProposal)[0]);
+    if (nextItem) {
+      state.reviewId = nextItem.id;
+      const bounds = reviewBounds(advanceProposal, nextItem);
+      state.reviewClip = bounds ? Math.ceil(bounds.max[2]*20)/20 : undefined;
+      if (bounds) vp.nav = frameNavOnBounds(bounds, vp.nav?.yaw ?? ISO.yaw, vp.nav?.elevation ?? ISO.elevation);
+      vp.mode = "proposal";
+      vp.proposalId = advanceProposal.id;
+    } else if (state.reviewId && !activeItem(activeReviewProposal())) {
+      state.reviewId = null;
+      state.reviewClip = undefined;
+      state.diff = false;
     }
     if (state.composerTarget) {
       const t = state.composerTarget;
@@ -858,6 +955,9 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       for (const id of pendingIds) state.seenPending.add(id);
       if (fresh.length > 0 && !data.activeRun && state.chatTab === "scene" && vp.mode !== "object" && state.cameraMode === "orbit") {
         const targetP = fresh[fresh.length - 1];
+        state.reviewId = null;
+        state.reviewClip = undefined;
+        state.diff = false;
         state.reviewProposalId = targetP.id;
         vp.mode = "proposal";
         vp.proposalId = targetP.id;
@@ -887,6 +987,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
 
     const activeEditRec = state.chatTab !== "scene" ? data.objectEdits?.[state.chatTab] : null;
     const sig = JSON.stringify([
+      state.reviewId,
       data.revision.snapshotId,
       data.proposals.map((p) => [p.id, p.status, p.changes.map((c) => [c.id, c.status])]),
       vp.mode,
@@ -903,6 +1004,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       state.viewSig = sig;
       ensureViewportAfterState();
     }
+    if (nextItem) revealReviewRow(advanceProposal, nextItem);
     if (data.activeRun) startPolling();
     else stopPolling();
     if (prev && prev.activeRun && !data.activeRun) {
@@ -914,16 +1016,16 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   function renderHeader() {
     const d = state.data;
     const info = d.project;
-    $("projectMeta").textContent = `${info.name} · revision ${d.revision.current}/${d.revision.max} · ${fmtM(info.defaultDensity, 0)} vox/m default`;
+    $("projectMeta").textContent = `${info.name} · revision ${d.revision.current}/${d.revision.max}`;
     $("undoBtn").disabled = !!d.activeRun || d.revision.current <= 1;
     $("redoBtn").disabled = !!d.activeRun || d.revision.current >= d.revision.max;
     const pending = pendingProposals(d);
-    const pendingItems = pending.reduce(
-      (n, p) => n + groupChanges(p).filter((g) => g.changes.some((c) => c.status === "pending")).length,
+    const reviewCount = pending.reduce(
+      (n, p) => n + pendingItems(p).length,
       0,
     );
-    $("pendingPill").textContent = pendingItems ? `${pendingItems} review item${pendingItems === 1 ? "" : "s"} awaiting review` : "no pending changes";
-    $("pendingPill").style.color = pendingItems ? "var(--amber)" : "";
+    $("pendingPill").textContent = reviewCount ? `${reviewCount} change${reviewCount === 1 ? "" : "s"} to review` : "no pending changes";
+    $("pendingPill").style.color = reviewCount ? "var(--amber)" : "";
     if (d.mock) {
       $("backendPill").textContent = "mock demo backend";
       $("backendPill").style.color = "";
@@ -978,7 +1080,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   }
 
   function proposalChangeSummary(p) {
-    const changes = p.changes || [];
+    const changes = p.reviewItems;
     const accepted = changes.filter((c) => c.status === "accepted").length;
     const rejected = changes.filter((c) => c.status === "rejected").length;
     const pending = changes.filter((c) => c.status === "pending").length;
@@ -1012,9 +1114,9 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       return;
     }
     if (target && target.type === "proposal") {
-      input.placeholder = "What's still wrong with the After? Select objects in the viewport if useful, then describe it here — the agent will revise this proposal…";
-      btn.textContent = "Send comment";
-      hint.textContent = "Commenting on the proposal — Enter sends · remove the target chip above to chat normally instead.";
+      input.placeholder = "What should Ash revise?";
+      btn.textContent = "Comment";
+      hint.textContent = "Enter to comment · Clear the target to start a new request";
     } else if (target && target.type === "plan") {
       input.placeholder = "How should the plan change? Add, remove, reorder or rewrite steps — the agent will propose a revised plan…";
       btn.textContent = "Request changes";
@@ -1022,7 +1124,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     } else {
       input.placeholder = "Describe what you want to build or change… a prop, a piece of furniture, a room, a building, a landscape, a scene. Attach reference images if you have them.";
       btn.textContent = "Send";
-      hint.textContent = "Enter sends · Shift+Enter newline · the agent works on a private draft and proposes changes for you to accept.";
+      hint.textContent = "Enter to send · Shift + Enter for a new line";
     }
   }
 
@@ -1030,14 +1132,14 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   async function refreshGroups() {
     const section = $("sceneGroups");
     const id = currentProposalViewId();
-    const change = id && proposalById(id)?.changes.find(c => c.kind === "set_groups" && c.status === "pending");
+    const change = id && proposalById(id)?.changes.find(c => c.kind === "set_groups" && c.status === "pending" && (!state.reviewId || activeItem(proposalById(id))?.changeIds.includes(c.id)));
     section.hidden = state.chatTab !== "scene" || vp.mode === "object" || !(change || state.data?.world.groupCount);
     const request = ++groupRequest;
     if (section.hidden || !section.open) return;
     const list = $("groupList");
     list.textContent = "Loading groups…";
     try {
-      const result = await fetchJson("/api/groups" + (id ? "?proposalId=" + encodeURIComponent(id) : ""));
+      const result = await fetchJson("/api/groups" + (id ? "?" + new URLSearchParams({ proposalId:id, ...scopeParams(id) }) : ""));
       if (request !== groupRequest) return;
       if (result.sceneKey !== sceneKey(currentProposalViewId())) throw new Error("Scene changed. Refresh groups.");
       list.innerHTML = "";
@@ -1100,6 +1202,15 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     const d = state.data;
     if (!d) return;
     const body = $("tabBody");
+    // Reuse persisted previews. Never queue a viewport render for each row.
+    const sprites = new Map();
+    for (const p of d.proposals) for (const c of p.changes) {
+      if (c.object && c.previews?.after) sprites.set(c.object.hash, c.previews.after);
+    }
+    function sprite(o) {
+      const file = sprites.get(o?.hash);
+      return file ? '<img class="sprite" loading="lazy" alt="" src="/' + esc(file) + '">' : "";
+    }
     const counts = {
       instances: d.world.instances.length,
       objects: d.world.objects.length,
@@ -1114,16 +1225,16 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     };
     for (const b of $("tabs").querySelectorAll("button")) {
       const tab = b.dataset.tab;
-      const base = { instances: "Instances", objects: "Objects", references: "References", history: "History" }[tab];
-      b.textContent = base + (counts[tab] !== undefined ? " (" + counts[tab] + ")" : "");
-      b.title = tabTitles[tab] || "";
+      const base = { instances: "Scene", objects: "Models", references: "Refs", history: "History" }[tab];
+      b.textContent = base;
+      b.title = counts[tab] + " · " + tabTitles[tab];
       b.classList.toggle("active", tab === state.tab);
     }
     if (state.tab === "instances") {
       body.innerHTML = "";
       const hint = document.createElement("div");
       hint.className = "tab-hint";
-      hint.textContent = "Instances are placements in the scene (position + rotation). Select a placement, or pick a semantic part under it to target that part on this specific instance.";
+      hint.textContent = "Accepted placements · Click to select multiple";
       body.appendChild(hint);
       if (d.world.instances.length === 0) {
         const note = document.createElement("div");
@@ -1142,7 +1253,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
         const c = inst.centreMetres || [0, 0, 0];
         const f = inst.footprintMetres || [0, 0];
         div.innerHTML =
-          `<div class="title">${esc(inst.id)}</div>` +
+          sprite(d.world.objects.find(o => o.id === inst.objectId)) + `<div class="title">${esc(inst.id)}</div>` +
           `<div class="sub">${esc(inst.objectId)} · yaw ${inst.yaw}°<br />centre ${fmtM(c[0])}, ${fmtM(c[1])}, ${fmtM(c[2])} m<br />footprint ${fmtM(f[0])}×${fmtM(f[1])} m · h ${fmtM(inst.heightMetres)} m</div>`;
         div.addEventListener("click", () => {
           void toggleInstanceSelection(inst.id);
@@ -1155,12 +1266,14 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
             tree.className = "inst-parts";
             tree.addEventListener("click", (e) => e.stopPropagation());
             appendPartTree(tree, parts, { objectId: obj.id, instanceId: inst.id });
-            div.appendChild(tree);
-          } else {
-            const none = document.createElement("div");
-            none.className = "inst-parts-empty";
-            none.textContent = "No semantic parts labelled yet on this object.";
-            div.appendChild(none);
+            const details = document.createElement("details");
+            details.className = "part-list";
+            details.innerHTML = "<summary>" + parts.length + " parts</summary>";
+            details.addEventListener("click", e => e.stopPropagation());
+            details.open = state.openParts.has(inst.id);
+            details.ontoggle = () => { if (details.open) state.openParts.add(inst.id); else state.openParts.delete(inst.id); };
+            details.append(tree);
+            div.append(details);
           }
         }
         body.appendChild(div);
@@ -1262,7 +1375,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       if (state.inspectedObjectId && !inspected) state.inspectedObjectId = null;
       const hint = document.createElement("div");
       hint.className = "tab-hint";
-      hint.textContent = "Objects are reusable models (script + geometry + semantic parts). Click a model to inspect it; use Instances for placements and per-instance parts.";
+      hint.textContent = "Reusable models · Click to inspect or edit";
       body.appendChild(hint);
       if (d.world.objects.length === 0) {
         const note = document.createElement("div");
@@ -1279,7 +1392,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
         const uses = usage.get(o.id) || 0;
         const editRec = d.objectEdits ? d.objectEdits[o.id] : null;
         div.innerHTML =
-          `<div class="title">${esc(o.id)}${editRec?.candidate ? ' <span class="badge pending">candidate</span>' : ""}</div>` +
+          sprite(o) + `<div class="title">${esc(o.id)}${editRec?.candidate ? ' <span class="badge pending">candidate</span>' : ""}</div>` +
           `<div class="sub">${fmtM(o.metres[0])}×${fmtM(o.metres[1])}×${fmtM(o.metres[2])} m · ${uses} placement${uses === 1 ? "" : "s"}${(o.parts || []).length ? ` · ${(o.parts || []).length} parts` : ""}<br />${o.w}×${o.d}×${o.h} vox @ ${o.density} vox/m · ${o.voxels} vox · ${o.colors} colours</div>`;
         div.addEventListener("click", () => openInspector(o.id));
         body.appendChild(div);
@@ -1426,29 +1539,108 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     return pending[0];
   }
 
-  function selectReviewProposal(p, frame) {
+  function pendingItems(p) {
+    return p.reviewItems.filter(i => i.status === "pending");
+  }
+
+  function activeItem(p) {
+    return p && p.id === state.reviewProposalId && pendingItems(p).find(i => i.id === state.reviewId) || null;
+  }
+
+  function scopeParams(id) {
+    return id && state.reviewProposalId === id && state.reviewId ? { reviewId: state.reviewId } : {};
+  }
+
+  function itemChanges(p, item) {
+    return p.changes.filter(c => item.changeIds.includes(c.id));
+  }
+
+  // Bounds include the previous and proposed footprints so a move never frames only its destination.
+  function reviewBounds(p, item) {
+    if (!item) return p.focusBounds;
+    const boxes = [];
+    const changes = itemChanges(p, item);
+    const old = instanceSelectionBounds(item.affected);
+    if (old) boxes.push(old);
+    const world = state.data.world;
+    for (const id of item.affected) {
+      const current = world.instances.find(i => i.id === id);
+      const next = changes.find(c => c.instance?.id === id)?.instance;
+      const modelId = next?.objectId || current?.objectId;
+      if (!modelId) continue;
+      const model = changes.find(c => c.object?.id === modelId)?.object || world.objects.find(o => o.id === modelId);
+      const min = next ? next.origin.map(v => v * world.metersPerUnit) : current?.originMetres;
+      if (!model || !min) continue;
+      const rotated = (next?.yaw ?? current.yaw) % 180;
+      const size = rotated ? [model.d,model.w,model.h] : [model.w,model.d,model.h];
+      boxes.push({ min, max: min.map((v,k) => v + size[k]/model.density) });
+    }
+    if (!boxes.length) return changes.some(c => c.kind === "set_groups") ? p.focusBounds : null;
+    return {
+      min:[0,1,2].map(k => Math.min(...boxes.map(b => b.min[k])) - 0.1),
+      max:[0,1,2].map(k => Math.max(...boxes.map(b => b.max[k])) + 0.1),
+    };
+  }
+
+  function selectReviewProposal(p, frame, item = null) {
     if (state.cameraMode === "walk") exitWalkMode();
+    const previous = sceneKey(state.reviewProposalId);
     state.reviewProposalId = p.id;
+    state.reviewId = item?.id || null;
     state.composerTarget = { type: "proposal", id: p.id };
+    if (previous !== sceneKey(p.id)) {
+      selectionEpoch++;
+      state.selections = state.selections.filter(g => !g.proposalId);
+    }
     snapshotCameraExplicit();
     vp.mode = "proposal";
     vp.proposalId = p.id;
-    if (frame) {
-      if (p.focusBounds) {
-        vp.nav = frameNavOnBounds(p.focusBounds, ISO.yaw, ISO.elevation);
-        vp.preset = "iso";
-        setPresetActive("iso");
-      } else if (!vp.nav) {
-        vp.nav = { yaw: ISO.yaw, elevation: ISO.elevation, center: null, scale: null, framed: true };
-        setPresetActive("iso");
-      }
+    const bounds = frame && reviewBounds(p, item);
+    // Temporary cutaway for low furnishings. Keep the user's scene clip intact.
+    state.reviewClip = item && bounds ? Math.ceil(bounds.max[2] * 20) / 20 : undefined;
+    syncClipRange();
+    if (bounds) {
+      vp.nav = frameNavOnBounds(bounds, vp.nav?.yaw ?? ISO.yaw, vp.nav?.elevation ?? ISO.elevation);
+      setPresetActive(null);
     }
+    if (item && itemChanges(p,item).some(c => c.kind === "set_groups")) $("sceneGroups").open = true;
     renderViewModeButtons();
     renderReviewPanel();
     renderComposer();
+    renderPlans();
+    renderSidebar();
+    revealReviewRow(p, item);
     drawOverlay();
     requestViewport(false);
   }
+
+  function revealReviewRow(p, item) {
+    for (const row of $("messages").querySelectorAll("[data-review]")) {
+      const match = row.dataset.review === p.id + "/" + (item?.id || "");
+      row.classList.toggle("linked", match);
+      if (match) row.scrollIntoView({block:"nearest"});
+    }
+  }
+
+  function stepReview(delta) {
+    const p = activeReviewProposal();
+    if (!p) return;
+    const items = pendingItems(p);
+    const current = items.indexOf(activeItem(p));
+    const next = current < 0 && delta < 0 ? items.length - 1 : (current + delta + items.length) % items.length;
+    selectReviewProposal(p, true, items[next]);
+  }
+
+  $("reviewPrev").onclick = () => stepReview(-1);
+  $("reviewNext").onclick = () => stepReview(1);
+  $("reviewScope").onchange = e => {
+    const p = activeReviewProposal();
+    if (p) selectReviewProposal(p, true, pendingItems(p).find(i => i.id === e.target.value));
+  };
+  $("reviewFocus").onclick = () => {
+    const p = activeReviewProposal();
+    if (p) frameBounds(reviewBounds(p, activeItem(p)));
+  };
 
   function activeObjectEditId() {
     return state.chatTab && state.chatTab !== "scene" ? state.chatTab : null;
@@ -1512,7 +1704,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     checkResults.hidden = false;
     checkResults.textContent = "Checking pending changes…";
     try {
-      const report = await fetchJson("/api/checks?" + new URLSearchParams({ proposalId: p.id, offset }));
+      const report = await fetchJson("/api/checks?" + new URLSearchParams({ proposalId: p.id, offset, ...scopeParams(p.id) }));
       if (request !== checkRequest) return;
       if (report.sceneKey !== key) throw new Error("Scene changed. Refresh and check again.");
       if (!report.complete) {
@@ -1565,16 +1757,16 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       checkResults.hidden = true;
       checkResults.replaceChildren();
     }
+    $("reviewNav").hidden = !!editId;
+    $("reviewDiff").hidden = !!editId;
+    $("reviewFocus").hidden = !!editId;
+    panel.querySelector(".review-title").hidden = !editId;
+    $("diffLegend").hidden = true;
     if (editId && editCand) {
       panel.hidden = false;
       if (centerCol) centerCol.classList.add("reviewing");
       const busy = !!(state.data && state.data.activeRun);
       const cand = editCand.candidate;
-      if ($("reviewAcceptAll")) $("reviewAcceptAll").style.display = "none";
-      if ($("reviewRejectAll")) $("reviewRejectAll").style.display = "none";
-      if ($("reviewCommentBtn")) $("reviewCommentBtn").style.display = "none";
-      const hintEl = document.querySelector("#reviewPanel .comment-row .plan-hint");
-      if (hintEl) hintEl.style.display = "none";
       $("reviewStatus").textContent = "candidate";
       $("reviewStatus").className = "badge pending";
       $("reviewPid").textContent = `Object · ${editId}`;
@@ -1619,11 +1811,6 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       wrap.appendChild(nameNote);
       return;
     }
-    if ($("reviewAcceptAll")) $("reviewAcceptAll").style.display = "";
-    if ($("reviewRejectAll")) $("reviewRejectAll").style.display = "";
-    if ($("reviewCommentBtn")) $("reviewCommentBtn").style.display = "";
-    const hintEl = document.querySelector("#reviewPanel .comment-row .plan-hint");
-    if (hintEl) hintEl.style.display = "";
     const proposal = activeReviewProposal();
     if (!proposal || editId) {
       panel.hidden = true;
@@ -1632,97 +1819,29 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     }
     panel.hidden = false;
     if (centerCol) centerCol.classList.add("reviewing");
-    const busy = !!(state.data && state.data.activeRun);
-    const groups = groupChanges(proposal);
-    const pendingCount = groups.filter(g => g.changes.some(c => c.status === "pending")).length;
-    const statusEl = $("reviewStatus");
-    statusEl.textContent = pendingCount > 0 ? `${pendingCount} pending` : proposal.status;
-    statusEl.className = "badge " + (pendingCount > 0 ? "pending" : proposal.status);
-    $("reviewPid").textContent =
-      proposal.id +
-      (proposal.supersedes ? ` · revises ${proposal.supersedes}` : "") +
-      (proposal.supersededBy ? ` · superseded by ${proposal.supersededBy}` : "");
-    $("reviewSummary").textContent = friendlyText(proposal.summary || "", 150) || "Proposal";
-    $("reviewSummary").title = proposal.summary || "";
-    const afterActive = vp.mode === "proposal" && vp.proposalId === proposal.id;
-    $("reviewBefore").classList.toggle("active", !afterActive);
-    $("reviewAfter").classList.toggle("active", afterActive);
-    $("reviewBefore").disabled = busy;
-    $("reviewAfter").disabled = busy;
-    $("reviewAcceptAll").disabled = busy || pendingCount === 0;
-    $("reviewRejectAll").disabled = busy || pendingCount === 0;
-    $("reviewAcceptAll").textContent = `Accept all (${pendingCount})`;
-    $("reviewRejectAll").textContent = "Reject all";
-    $("reviewCommentBtn").disabled = busy;
-
-    const wrap = $("reviewChanges");
-    const previousTargets = new Set(Array.from(wrap.querySelectorAll("select"), el => el.value));
-    wrap.innerHTML = "";
-    for (const g of groups) {
-      const c = g.objectChange || g.change;
-      const ids = g.changes.filter(c => c.status === "pending").map(c => c.id);
-      const status = groupStatus(g.changes);
-      const extra = g.objectChange ? g.instanceChanges.length : 0;
-      const span = document.createElement("span");
-      span.className = "review-change " + status;
-      span.title = g.changes.map(c => c.summary).join("\n");
-      span.innerHTML =
-        `<span class="rc-kind">${esc(changeKindLabel(c.kind)) + (extra ? " + " + extra + " placed" : "")}</span>` +
-        `<span class="rc-sum">${esc(g.batch ? g.model + " × " + g.changes.length : c.summary)}</span>` +
-        `<span class="badge ${esc(status)}">${esc(status)}</span>`;
-      if (c.kind === "set_groups" && ids.length) {
-        const inspect = document.createElement("button");
-        inspect.textContent = "Inspect";
-        inspect.onclick = () => {
-          if (!afterActive) selectReviewProposal(proposal, true);
-          $("sceneGroups").open = true;
-          void refreshGroups();
-        };
-        span.appendChild(inspect);
-      }
-      if (c.object && c.previews?.after) {
-        const inspect = document.createElement("button");
-        inspect.textContent = "Inspect";
-        inspect.title = "View this model in isolation";
-        inspect.addEventListener("click", () => openLightbox("/" + c.previews.after, c.summary));
-        span.appendChild(inspect);
-      }
-      if (ids.length && !busy) {
-        const acc = document.createElement("button");
-        const rej = document.createElement("button");
-        acc.className = "accept";
-        rej.className = "reject";
-        let targets = ids;
-        function setTargets(next) {
-          targets = next;
-          const suffix = g.batch && next.length > 1 ? " (" + next.length + ")" : "";
-          acc.textContent = "Accept" + suffix;
-          rej.textContent = "Reject" + suffix;
-        }
-        setTargets(ids);
-        if (g.batch) {
-          const scope = document.createElement("select");
-          scope.setAttribute("aria-label", "Review placements of " + g.model);
-          scope.add(new Option("All pending (" + ids.length + ")", ""));
-          for (const item of g.changes) {
-            if (item.status !== "pending") continue;
-            const selected = previousTargets.has(proposal.id + "/" + item.id);
-            scope.add(new Option(item.summary, proposal.id + "/" + item.id, false, selected));
-            if (selected) setTargets([item.id]);
-          }
-          scope.addEventListener("change", () => {
-            const item = g.changes.find(x => proposal.id + "/" + x.id === scope.value);
-            setTargets(item ? [item.id] : ids);
-            if (item) focusPlacementChange(item, proposal);
-            else frameBounds(proposal.focusBounds);
-          });
-          span.appendChild(scope);
-        }
-        acc.addEventListener("click", () => reviewChanges(proposal.id, targets, "accept", acc));
-        rej.addEventListener("click", () => reviewChanges(proposal.id, targets, "reject", rej));
-        span.append(acc, rej);
-      }
-      wrap.appendChild(span);
+    const items = pendingItems(proposal);
+    const item = activeItem(proposal);
+    const after = vp.mode === "proposal" && vp.proposalId === proposal.id;
+    const select = $("reviewScope");
+    select.replaceChildren(new Option("All changes (" + items.length + ")", ""));
+    items.forEach((i,n) => select.add(new Option((n+1) + "/" + items.length + "  " + i.title, i.id)));
+    select.value = item?.id || "";
+    $("reviewPrev").disabled = $("reviewNext").disabled = !!item && items.length === 1;
+    $("reviewFocus").disabled = !reviewBounds(proposal, item);
+    const description = i => !i.affected.length && itemChanges(proposal,i).some(c => c.lock.type === "object")
+      ? "Unplaced model · compare previews in chat · " + i.detail : i.detail;
+    $("reviewSummary").textContent = item ? description(item) : items.map(i => i.title).join("  ·  ");
+    $("reviewSummary").title = $("reviewSummary").textContent;
+    $("reviewBefore").classList.toggle("active", !after);
+    $("reviewAfter").classList.toggle("active", after && !state.diff);
+    $("reviewDiff").classList.toggle("active", after && state.diff);
+    $("reviewBefore").disabled = $("reviewAfter").disabled = false;
+    $("diffLegend").hidden = !after || !state.diff;
+    $("reviewChanges").replaceChildren();
+    for (const row of $("messages").querySelectorAll("[data-review]")) {
+      const selected = row.dataset.review === proposal.id + "/" + (item?.id || "");
+      row.setAttribute("aria-pressed", String(selected));
+      row.classList.remove("linked");
     }
   }
 
@@ -2207,35 +2326,14 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       if (editRec?.candidate) addObj("Candidate", "candidate", "Candidate version from the Object-edit tab");
       return;
     }
-    const add = (label, mode, proposalId, title) => {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.textContent = label;
-      if (title) b.title = title;
-      b.classList.toggle("active", vp.mode === mode && (mode !== "proposal" || vp.proposalId === proposalId));
-      b.addEventListener("click", () => {
-        if (vp.mode === mode && vp.proposalId === proposalId) return;
-        snapshotCameraExplicit();
-        vp.mode = mode;
-        vp.proposalId = proposalId;
-        if (mode === "proposal" && proposalId) {
-          state.reviewProposalId = proposalId;
-          state.composerTarget = { type: "proposal", id: proposalId };
-          renderComposer();
-        }
-        renderViewModeButtons();
-        renderReviewPanel();
-        drawOverlay();
-        requestViewport(false);
-      });
-      container.appendChild(b);
-    };
-    add("Accepted world", "accepted", null, "The currently accepted world");
-    if (d) {
-      for (const p of pendingProposals(d)) {
-        const n = groupChanges(p).filter((g) => g.changes.some((c) => c.status === "pending")).length;
-        add(`Proposal preview (${n})`, "proposal", p.id, p.summary || "");
-      }
+    const pending = d ? pendingProposals(d) : [];
+    if (pending.length > 1) {
+      const select = document.createElement("select");
+      select.setAttribute("aria-label", "Pending proposals");
+      pending.forEach((p,i) => select.add(new Option("Proposal " + (i+1) + " · " + friendlyText(p.summary,32), p.id)));
+      select.value = activeReviewProposal().id;
+      select.onchange = () => selectReviewProposal(proposalById(select.value), true);
+      container.append(select);
     }
   }
 
@@ -2271,6 +2369,9 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     requestViewport(false);
   }
 
+  function clipHeight() {
+    return state.reviewClip !== undefined && state.cameraMode === "orbit" ? state.reviewClip : vp.clipM;
+  }
   function syncClipRange() {
     const d = state.data;
     const proposedHeight = activeReviewProposal()?.focusBounds?.max[2] || 0;
@@ -2280,8 +2381,10 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     range.max = String(maxH);
     range.step = maxH > 8 ? "0.1" : "0.05";
     if (vp.clipM !== null && vp.clipM >= maxH - 0.001) vp.clipM = null;
-    range.value = String(vp.clipM === null ? maxH : vp.clipM);
-    $("clipVal").textContent = vp.clipM === null ? "off" : "< " + fmtM(vp.clipM) + " m";
+    if (state.reviewClip >= maxH - 0.001) state.reviewClip = null;
+    const clip = clipHeight();
+    range.value = String(clip ?? maxH);
+    $("clipVal").textContent = clip === null ? "off" : "< " + fmtM(clip) + " m";
     const hasGeom = d && d.world.instances.length > 0;
     range.disabled = (!hasGeom && !proposedHeight) || vp.mode === "object" || state.cameraMode === "walk";
   }
@@ -2290,7 +2393,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     const base = state.data?.revision.snapshotId;
     if (!id) return base;
     const p = proposalById(id);
-    return base + "|" + id + "|" + p?.changes.filter(c => c.status === "pending").length;
+    return base + "|" + id + "|" + p?.changes.filter(c => c.status === "pending").length + (scopeParams(id).reviewId ? "|" + state.reviewId : "");
   }
 
   function viewportContextKey() {
@@ -2301,6 +2404,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     return [
       vp.mode,
       vp.mode === "proposal" ? vp.proposalId || "" : "",
+      vp.mode === "proposal" && state.diff ? "diff" : "",
       vp.mode === "object" ? `${vp.objectId || ""}:${vp.objectVariant || "accepted"}:${rec?.candidate?.updatedAt || ""}` : "",
       sceneKey(currentProposalViewId()) ?? "",
     ].join("|");
@@ -2332,7 +2436,11 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     }
     if (vp.mode === "object") q.set("view", "object");
     else q.set("view", vp.mode);
-    if (vp.mode === "proposal" && vp.proposalId) q.set("proposalId", vp.proposalId);
+    if (vp.mode === "proposal" && vp.proposalId) {
+      q.set("proposalId", vp.proposalId);
+      if (state.reviewId) q.set("reviewId", state.reviewId);
+      if (state.diff && !fast) q.set("diff", "1");
+    }
     if (vp.mode === "object" && vp.objectId) {
       q.set("objectId", vp.objectId);
       q.set("variant", vp.objectVariant || "accepted");
@@ -2347,7 +2455,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
         q.set("scale", String(vp.nav.scale * (size.w / FULL.w)));
       }
     }
-    if (vp.clipM !== null && vp.mode !== "object") q.set("clip", "0," + vp.clipM.toFixed(3));
+    if (clipHeight() !== null && vp.mode !== "object") q.set("clip", "0," + clipHeight().toFixed(3));
     return "/api/render?" + q.toString();
   }
 
@@ -2355,6 +2463,21 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     vp.pending = true;
     vp.pendingFast = fast === true;
     void pumpViewport();
+  }
+
+  // A bounded cache makes repeat comparisons instant, including a held B peek.
+  // Cache only settled review frames, keyed by snapshot, scope, clip and camera.
+  const comparisonFrames = new Map();
+  async function reviewFrame(url, key) {
+    if (key && comparisonFrames.has(key)) return comparisonFrames.get(key);
+    const res = await fetch(url, { cache: "no-store" });
+    if (!res.ok) throw new Error(await res.text().catch(() => "") || "HTTP " + res.status);
+    const frame = { meta:JSON.parse(res.headers.get("X-Ash-Meta") || "null"), blob:await res.blob() };
+    if (key && frame.meta?.sceneKey === sceneKey(currentProposalViewId())) {
+      if (comparisonFrames.size >= 3) comparisonFrames.delete(comparisonFrames.keys().next().value);
+      comparisonFrames.set(key, frame);
+    }
+    return frame;
   }
 
   async function pumpViewport() {
@@ -2367,19 +2490,14 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     const canvas = $("vpCanvas");
     const ctx = canvas.getContext("2d");
     try {
-      const res = await fetch(url, { cache: "no-store" });
-      if (!res.ok) {
-        const text = await res.text().catch(() => "");
-        throw new Error(text || "HTTP " + res.status);
-      }
-      const metaHeader = res.headers.get("X-Ash-Meta");
-      const meta = metaHeader ? JSON.parse(metaHeader) : null;
-      const bitmap = await createImageBitmap(await res.blob());
+      const cache = !fast && state.cameraMode === "orbit" && vp.mode !== "object" && activeReviewProposal();
+      const { meta, blob } = await reviewFrame(url, cache ? ctxKey + url : null);
+      const bitmap = await createImageBitmap(blob);
       if (vp.dragging?.mode === "area") {
         bitmap.close();
         return;
       }
-      if (viewportContextKey() !== ctxKey) {
+      if (viewportContextKey() !== ctxKey || meta?.sceneKey !== sceneKey(currentProposalViewId())) {
         // A stale response from a previous viewport context (mode/proposal/object/revision):
         // discard it; the latest pending request will render the current context.
         if (bitmap.close) bitmap.close();
@@ -2417,7 +2535,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       drawOverlay();
       vp.errorMsg = err && err.message ? err.message : String(err);
       if (vp.errorMsg.includes("No placed geometry") || vp.errorMsg.includes("no placed instances")) {
-        $("vpMessage").innerHTML = "Nothing here yet.<br />Describe what you want to build in the chat — attach reference images if you have them.";
+        $("vpMessage").textContent = activeReviewProposal() ? "No placements in this view. See model previews in chat." : "Nothing here yet. Describe what you want to build in chat.";
       } else {
         $("vpMessage").innerHTML = esc(vp.errorMsg);
       }
@@ -2444,7 +2562,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
         `${label} · ${meta.width}×${meta.height} · yaw ${fmtM(meta.yaw, 1)}° elev ${fmtM(meta.elevation, 1)}° · ${fmtM(meta.scale, 1)} px/m · ${Math.round(meta.ms)} ms`;
       return;
     }
-    const label = vp.mode === "proposal" ? "proposal preview" : "accepted world";
+    const label = vp.mode === "proposal" ? state.diff ? "pixel diff" : "proposal preview" : "accepted world";
     const clip = !meta.clipMetres ? "full" : "clip < " + fmtM(meta.clipMetres[1]) + " m";
     $("vpStats").textContent =
       `${label} · ${meta.width}×${meta.height} · yaw ${fmtM(meta.yaw, 1)}° elev ${fmtM(meta.elevation, 1)}° · ${fmtM(meta.scale, 1)} px/m · ${clip} · ${Math.round(meta.ms)} ms`;
@@ -2468,7 +2586,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       return;
     }
     const hasGeom = d.world.instances.length > 0;
-    if (vp.mode === "accepted" && !hasGeom) {
+    if (vp.mode === "accepted" && !hasGeom && !activeReviewProposal()) {
       // nothing placed yet; show placeholder (proposal previews may still have geometry)
       $("vpMessage").innerHTML = "Nothing here yet.<br />Describe what you want to build in the chat — attach reference images if you have them.";
       $("vpMessage").classList.add("on");
@@ -2640,17 +2758,12 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
         labelPos = [minX, minY - 4];
       }
     } else if ((g.kind === "instances" || g.kind === "object" || g.kind === "group") && state.data) {
-      const wanted = g.kind === "instances" && g.raw && g.raw.kind === "instances" ? new Set(g.raw.instanceIds) : null;
-      const objIds = g.kind === "object" && g.raw && g.raw.kind === "object" ? new Set(g.raw.objectIds) : null;
-      let matched = false;
-      if (g.kind !== "group" && g.view !== "proposal") {
-        for (const inst of state.data.world.instances || []) {
-          const match = wanted ? wanted.has(inst.id) : objIds && objIds.has(inst.objectId);
-          if (!match || !inst.originMetres || !inst.footprintMetres) continue;
-          matched = true;
-          const o = inst.originMetres;
-          const f = inst.footprintMetres;
-          const h = inst.heightMetres;
+      const matched = g.placements?.length;
+      if (matched) {
+        for (const inst of g.placements) {
+          const o = inst.bounds.min;
+          const f = inst.bounds.max.map((v,k) => v - o[k]);
+          const h = f[2];
           const corners = [
             [o[0], o[1], o[2]], [o[0] + f[0], o[1], o[2]], [o[0] + f[0], o[1] + f[1], o[2]], [o[0], o[1] + f[1], o[2]],
             [o[0], o[1], o[2] + h], [o[0] + f[0], o[1], o[2] + h], [o[0] + f[0], o[1] + f[1], o[2] + h], [o[0], o[1] + f[1], o[2] + h],
@@ -2711,7 +2824,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     const ctx = overlay.getContext("2d");
     ctx.clearRect(0, 0, overlay.width, overlay.height);
     const meta = vp.meta;
-    if (!meta || (vp.mode !== "accepted" && vp.mode !== "proposal")) return;
+    if (!meta || meta.sceneKey !== sceneKey(currentProposalViewId()) || (vp.mode !== "accepted" && vp.mode !== "proposal")) return;
     const scaleF = Math.max(0.8, meta.width / 800);
     if (state.marquee) {
       const m = state.marquee;
@@ -2743,7 +2856,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     const res = await fetchJson("/api/select", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ seed, index, sceneKey: key, ...(proposalId ? { proposalId } : {}) }),
+      body: JSON.stringify({ seed, index, sceneKey: key, ...(proposalId ? { proposalId, ...scopeParams(proposalId) } : {}) }),
     });
     if (key !== sceneKey(currentProposalViewId())) throw new Error("Selection view changed. Select again.");
     if (epoch !== selectionEpoch) throw new Error("Selection cancelled.");
@@ -2889,7 +3002,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     const data = await fetchJson("/api/pick", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ camera, pixel, sceneKey: key, ...(proposalId ? { proposalId } : {}) }),
+      body: JSON.stringify({ camera, pixel, sceneKey: key, ...(proposalId ? { proposalId, ...scopeParams(proposalId) } : {}) }),
     });
     if (key !== sceneKey(currentProposalViewId())) throw new Error("Selection view changed. Select again.");
     return data.hit || null;
@@ -2908,7 +3021,15 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
         const hit = await pickAtPixel(pixel, camera);
         if (epoch !== selectionEpoch) return;
         if (!hit) return toast("No object under that point.", true);
-        if (mode === "object") return toggleInstanceSelectionNow(hit.instanceId);
+        if (mode === "object") {
+          await toggleInstanceSelectionNow(hit.instanceId);
+          const p = activeReviewProposal();
+          if (p && !activeItem(p) && state.cameraMode === "orbit") {
+            const match = pendingItems(p).find(i => i.affected.includes(hit.instanceId));
+            if (match) revealReviewRow(p, match);
+          }
+          return;
+        }
         if (!hit.part) return toast("No semantic part here. Use Pin or Area to mark the voxels.", true);
         return togglePartSelection(hit.part.objectId, hit.part.partId, hit.instanceId);
       } catch (err) {
@@ -3205,56 +3326,39 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     drawOverlay();
     requestViewport(false);
   }
-  $("reviewBefore").addEventListener("click", () => {
-    const editCand = activeObjectEditCandidate();
-    if (editCand) {
-      setObjectViewVariant(editCand.objectId, "accepted");
-      return;
-    }
+  function compare(mode) {
+    const candidate = activeObjectEditCandidate();
+    if (candidate) return setObjectViewVariant(candidate.objectId, mode === "before" ? "accepted" : "candidate");
     const p = activeReviewProposal();
-    if (!p) return;
-    snapshotCameraExplicit();
-    vp.mode = "accepted";
-    vp.proposalId = null;
-    renderViewModeButtons();
-    renderReviewPanel();
-    drawOverlay();
-    requestViewport(false);
-  });
-  $("reviewAfter").addEventListener("click", () => {
-    const editCand = activeObjectEditCandidate();
-    if (editCand) {
-      setObjectViewVariant(editCand.objectId, "candidate");
-      return;
-    }
-    const p = activeReviewProposal();
-    if (!p) return;
-    snapshotCameraExplicit();
-    vp.mode = "proposal";
-    vp.proposalId = p.id;
+    if (!p || state.cameraMode === "walk" || activeObjectEditId()) return;
+    if (vp.nav?.framed) snapshotCameraExplicit();
+    state.diff = mode === "diff";
+    vp.mode = mode === "before" ? "accepted" : "proposal";
+    vp.proposalId = mode === "before" ? null : p.id;
     state.reviewProposalId = p.id;
-    state.composerTarget = { type: "proposal", id: p.id };
+    if (mode !== "before" && !peek) state.composerTarget = { type:"proposal", id:p.id };
     renderComposer();
     renderViewModeButtons();
     renderReviewPanel();
     drawOverlay();
     requestViewport(false);
+  }
+  $("reviewBefore").onclick = () => compare("before");
+  $("reviewAfter").onclick = () => compare("after");
+  $("reviewDiff").onclick = () => compare("diff");
+  let peek = null;
+  window.addEventListener("keydown", e => {
+    if (e.code !== "KeyB" || e.repeat || e.altKey || e.ctrlKey || e.metaKey || e.target.closest?.("input,textarea,select,[contenteditable]")) return;
+    if (vp.mode !== "proposal" || !vp.meta || !activeReviewProposal()) return;
+    peek = { key:sceneKey(vp.proposalId), mode:state.diff ? "diff" : "after" };
+    compare("before");
   });
-  $("reviewAcceptAll").addEventListener("click", () => {
-    const p = activeReviewProposal();
-    if (p) reviewBatch(p.id, "accept-all", $("reviewAcceptAll"));
-  });
-  $("reviewRejectAll").addEventListener("click", () => {
-    const p = activeReviewProposal();
-    if (p) reviewBatch(p.id, "reject-all", $("reviewRejectAll"));
-  });
-  $("reviewCommentBtn").addEventListener("click", () => {
-    const p = activeReviewProposal();
-    if (!p) return;
-    state.composerTarget = { type: "proposal", id: p.id };
-    renderComposer();
-    $("chatInput").focus();
-  });
+  function endPeek() {
+    if (peek && vp.mode === "accepted" && peek.key === sceneKey(activeReviewProposal()?.id)) compare(peek.mode);
+    peek = null;
+  }
+  window.addEventListener("keyup", e => { if (e.code === "KeyB") endPeek(); });
+  window.addEventListener("blur", endPeek);
   $("clipRange").addEventListener("input", () => {
     const v = Number($("clipRange").value);
     if (!Number.isFinite(v)) return;
@@ -3279,18 +3383,6 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   function proposalById(id) {
     if (!state.data) return null;
     return state.data.proposals.find((p) => p.id === id) || null;
-  }
-
-  function changeKindLabel(kind) {
-    return {
-      set_groups: "groups",
-      add_object: "new object",
-      replace_object: "replace object",
-      remove_object: "remove object",
-      add_instance: "place instance",
-      move_instance: "move instance",
-      remove_instance: "remove instance",
-    }[kind] || kind;
   }
 
   function planStatusLabel(status) {
@@ -3344,8 +3436,18 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   }
 
   function buildPlanCard(plan, busy) {
-    const card = document.createElement("div");
-    card.className = "plan-card" + (plan.status === "pending_approval" || plan.status === "approved" ? "" : " resolved");
+    const card = document.createElement("details");
+    const step = planNextAction(plan);
+    const index = step?.index ?? plan.steps.length;
+    const compact = document.createElement("summary");
+    compact.innerHTML = '<span>Plan · ' + (index + (step ? 1 : 0)) + '/' + plan.steps.length +
+      ' · ' + esc(plan.status === "pending_approval" ? "Awaiting approval" : planStatusLabel(plan.steps[index]?.status || "done")) +
+      '</span><b>' + esc(plan.subtasks[index]?.title || plan.goal) + '</b><span class="progress">' +
+      plan.steps.map((s,i) => '<i class="' + (i === index ? "current" : esc(s.status)) + '"></i>').join("") + '</span>';
+    card.append(compact);
+    card.open = state.planStepOpen.has(plan.id);
+    card.ontoggle = () => { if (card.open) state.planStepOpen.add(plan.id); else state.planStepOpen.delete(plan.id); };
+    card.className = "plan-card";
     card.dataset.planId = plan.id;
 
     const head = document.createElement("div");
@@ -3366,7 +3468,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       card.appendChild(note);
     }
 
-    const next = plan.status === "approved" ? planNextAction(plan) : null;
+    const next = plan.status === "approved" ? step : null;
     const list = document.createElement("ol");
     list.className = "plan-steps";
     plan.steps.forEach((step, i) => {
@@ -3388,18 +3490,6 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       row.appendChild(num);
       row.appendChild(title);
       row.appendChild(status);
-      if (step.status === "awaiting_review" && step.proposalId) {
-        const prop = proposalById(step.proposalId);
-        if (prop && prop.status === "pending") {
-          const btn = document.createElement("button");
-          btn.type = "button";
-          btn.className = "review-step";
-          btn.textContent = "Review proposal";
-          btn.disabled = busy;
-          btn.addEventListener("click", () => selectReviewProposal(prop, true));
-          row.appendChild(btn);
-        }
-      }
       li.appendChild(row);
 
       const detail = document.createElement("details");
@@ -3439,7 +3529,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       list.appendChild(li);
     });
     card.appendChild(list);
-
+    const dock = $("planActions");
     if (plan.status === "pending_approval") {
       const actions = document.createElement("div");
       actions.className = "plan-actions";
@@ -3468,7 +3558,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       actions.appendChild(approve);
       actions.appendChild(reject);
       actions.appendChild(request);
-      card.appendChild(actions);
+      dock.appendChild(actions);
     } else if (plan.status === "approved") {
       const actions = document.createElement("div");
       actions.className = "plan-actions";
@@ -3479,20 +3569,13 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
           hint.innerHTML = `<span class="spinner"></span>Step ${next.index + 1} is running…`;
           actions.appendChild(hint);
         } else if (next.kind === "review") {
-          const prop = plan.steps[next.index].proposalId ? proposalById(plan.steps[next.index].proposalId) : null;
-          if (prop && prop.status === "pending") {
+          const prop = proposalById(plan.steps[next.index].proposalId);
+          if (prop && (prop.id !== activeReviewProposal()?.id || state.cameraMode === "walk")) {
             const btn = document.createElement("button");
-            btn.type = "button";
-            btn.className = "primary";
-            btn.textContent = `Review step ${next.index + 1} proposal`;
-            btn.disabled = busy;
-            btn.addEventListener("click", () => selectReviewProposal(prop, true));
-            actions.appendChild(btn);
+            btn.textContent = "Review step " + (next.index + 1);
+            btn.onclick = () => selectReviewProposal(prop, true);
+            actions.append(btn);
           }
-          const hint = document.createElement("span");
-          hint.className = "plan-hint";
-          hint.textContent = `Accept or reject step ${next.index + 1}'s proposal in the viewport before the next step can run.`;
-          actions.appendChild(hint);
         } else if (next.kind === "run") {
           const btn = document.createElement("button");
           btn.type = "button";
@@ -3521,14 +3604,16 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       cancel.textContent = "Cancel plan";
       cancel.disabled = busy;
       cancel.addEventListener("click", () => void planAction(plan.id, "cancel", {}, cancel));
-      actions.appendChild(cancel);
-      card.appendChild(actions);
+      if (next?.kind !== "review" || next.index < plan.steps.length-1) actions.appendChild(cancel);
+      dock.appendChild(actions);
     }
     return card;
   }
 
   function renderPlans() {
+    $("planActions").replaceChildren();
     const panel = $("plansPanel");
+    const scrollTop = panel.scrollTop;
     const d = state.data;
     if (!d || state.chatTab !== "scene" || !Array.isArray(d.plans) || d.plans.length === 0) {
       panel.hidden = true;
@@ -3544,7 +3629,16 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       panel.innerHTML = "";
       return;
     }
-    for (const plan of active) panel.appendChild(buildPlanCard(plan, busy));
+    for (const plan of active) {
+      const card = buildPlanCard(plan, busy);
+      if (active.length > 1) {
+        const name = document.createElement("strong");
+        name.textContent = clipText(plan.goal, 34);
+        $("planActions").lastChild?.prepend(name);
+      }
+      panel.appendChild(card);
+    }
+    panel.scrollTop = scrollTop;
   }
 
   function renderEditModeChrome() {
@@ -3652,7 +3746,8 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
 
   function focusSelection() {
     if (state.chatTab !== "scene") return;
-    const parts = state.selections.filter(g => g.proposalId === currentProposalViewId() && g.boundsMetres).map(g => g.boundsMetres);
+    const parts = state.selections.filter(g => g.proposalId === currentProposalViewId())
+      .flatMap(g => g.boundsMetres ? [g.boundsMetres] : (g.placements || []).map(p => p.bounds));
     if (!parts.length) return toast("Select something in this view to focus.", false);
     if (state.cameraMode === "walk") exitWalkMode();
     frameBounds({
@@ -3867,7 +3962,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       head.innerHTML =
         `<strong>${m.role === "user" ? "You" : "Ash"}</strong><span>${fmtTime(m.createdAt)}</span>` +
         (m.error ? '<span class="badge conflict">error</span>' : "") +
-        (m.revisesProposalId ? `<span class="badge">review comment on ${esc(m.revisesProposalId)}</span>` : "") +
+        (m.revisesProposalId ? `<span class="badge">Review · ${esc(proposalById(m.revisesProposalId)?.reviewItems.find(i => m.reviewChangeIds?.includes(i.id))?.title || m.revisesProposalId)}</span>` : "") +
         (m.planSubtaskId ? `<span class="badge">plan step ${(m.planStepIndex ?? 0) + 1}</span>` : "") +
         (m.planId && !m.planSubtaskId ? `<span class="badge">plan</span>` : "") +
         (m.revisesPlanId ? `<span class="badge">plan changes on ${esc(m.revisesPlanId)}</span>` : "");
@@ -3938,7 +4033,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
 
       if (m.role === "assistant") {
         const p = m.proposalId ? proposalById(m.proposalId) : recovered.get(m.runId);
-        if (p) div.appendChild(renderProposalCard(p, busy));
+        if (p) div.appendChild(renderProposalCard(p));
       }
       container.appendChild(div);
     }
@@ -3970,225 +4065,147 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     container.scrollTop = container.scrollHeight;
   }
 
-  function groupChanges(p) {
-    const groups = [];
-    const byObject = new Map();
-    const batches = new Map();
-    // A definition and its initial placements must be reviewed together.
-    for (const c of p.changes) {
-      if (c.kind !== "add_object") continue;
-      const g = { objectChange: c, instanceChanges: [], changes: [c] };
-      byObject.set(c.lock.id, g);
-      groups.push(g);
-    }
-    for (const c of p.changes) {
-      if (c.kind === "add_object") continue;
-      const id = (c.instance || c.baseInstance)?.objectId;
-      if (c.kind === "add_instance" && byObject.has(id)) {
-        const g = byObject.get(id);
-        g.instanceChanges.push(c);
-        g.changes.push(c);
-      } else if (id) {
-        // Existing models have independent placements. Keep single decisions available.
-        const key = c.kind + ":" + id;
-        let g = batches.get(key);
-        if (!g) {
-          g = { change: c, model: id, changes: [] };
-          batches.set(key, g);
-          groups.push(g);
-        }
-        g.changes.push(c);
-        g.batch = g.changes.length > 1;
-      } else groups.push({ change: c, changes: [c] });
-    }
-    return groups;
-  }
-
-  function focusPlacementChange(change, proposal) {
-    const inst = change.instance || change.baseInstance;
-    const model = (change.instance && proposal.changes.find(c => c.object?.id === inst.objectId)?.object)
-      || state.data.world.objects.find(o => o.id === inst.objectId);
-    if (!model) return;
-    const min = inst.origin.map(n => n * state.data.world.metersPerUnit);
-    const rotated = inst.yaw === 90 || inst.yaw === 270;
-    const size = rotated ? [model.d, model.w, model.h] : [model.w, model.d, model.h];
-    frameBounds({ min, max: min.map((v, i) => v + size[i] / model.density) });
-  }
-
-  function groupStatus(changes) {
-    if (changes.some((c) => c.status === "pending")) return "pending";
-    const statuses = changes.map((c) => c.status);
-    if (statuses.every((x) => x === "accepted")) return "accepted";
-    if (statuses.every((x) => x === "rejected")) return "rejected";
-    return "partial";
-  }
-
-  function renderProposalCard(p, busy) {
-    const card = document.createElement("div");
+  function renderProposalCard(p) {
+    const pending = p.status === "pending";
+    const card = document.createElement(pending ? "div" : "details");
     card.className = "proposal";
-    const allPending = p.changes.filter((c) => c.status === "pending");
-    const status = groupStatus(p.changes);
-    const head = document.createElement("div");
+    const head = document.createElement(pending ? "button" : "summary");
     head.className = "proposal-head";
-    head.innerHTML = `<strong>${p.recoveredFromRunId ? "Recovered proposal" : "Proposal"}</strong><span class="badge ${esc(status)}">${esc(status)}</span><span class="pid">${esc(p.id)}</span>`;
-    if (allPending.length > 0) {
-      const reviewBtn = document.createElement("button");
-      reviewBtn.type = "button";
-      reviewBtn.className = "review-in-viewport";
-      reviewBtn.textContent = "Review in viewport";
-      reviewBtn.title = "Switch the viewport to the After view and open the review panel";
-      reviewBtn.disabled = busy;
-      reviewBtn.addEventListener("click", () => selectReviewProposal(p, true));
-      head.appendChild(reviewBtn);
+    head.innerHTML = '<strong>' + (p.recoveredFromRunId ? "Recovered proposal" : "Proposal") +
+      '</strong><span class="badge ' + esc(p.status) + '">' + esc(p.status) + '</span>';
+    head.title = p.id;
+    if (pending) {
+      head.dataset.review = p.id + "/";
+      head.append("All changes (" + pendingItems(p).length + ")");
+      head.onclick = () => selectReviewProposal(p, true);
     }
-    card.appendChild(head);
-    const summary = document.createElement("div");
+    card.append(head);
+    const summary = document.createElement("details");
     summary.className = "proposal-summary";
-    summary.innerHTML = renderText(p.summary || "");
-    card.appendChild(summary);
-
-    const changesWrap = document.createElement("div");
-    changesWrap.className = "changes";
-    for (const g of groupChanges(p)) {
-      const box = document.createElement("div");
-      const gStatus = groupStatus(g.changes);
-      box.className = "change " + gStatus + (g.changes.length > 1 ? " grouped" : "");
-      const pendingInGroup = g.changes.filter((c) => c.status === "pending");
-
-      const chHead = document.createElement("div");
-      chHead.className = "change-head";
-      let kindLabel;
-      let ids;
-      if (g.objectChange && g.instanceChanges.length > 0) {
-        kindLabel = g.instanceChanges.length === 1 ? "new object + placement" : `new object + ${g.instanceChanges.length} placements`;
-        ids = g.objectChange.id;
-      } else if (g.batch) {
-        kindLabel = changeKindLabel(g.change.kind) + " × " + g.changes.length;
-        ids = g.model;
-      } else if (g.objectChange) {
-        kindLabel = "new object";
-        ids = g.objectChange.id;
+    summary.innerHTML = "<summary>Design notes</summary>" + renderText(p.summary || "");
+    card.append(summary);
+    for (const item of p.reviewItems) {
+      const changes = itemChanges(p, item);
+      const row = document.createElement("div");
+      row.className = "review-item " + item.status;
+      const button = document.createElement("button");
+      button.className = "item-link";
+      const model = changes.find(c => c.lock.type === "object");
+      const image = model?.previews?.after || model?.previews?.before;
+      if (image) button.innerHTML = '<img loading="lazy" alt="" src="/' + esc(image) + '">';
+      else button.innerHTML = '<span class="item-symbol">' + (item.status === "accepted" ? "✓" : item.status === "rejected" ? "×" : "◇") + '</span>';
+      button.innerHTML += '<span><b>' + esc(item.title) + '</b><small>' + esc(item.detail) + '</small></span>';
+      if (item.status === "pending") {
+        button.dataset.review = p.id + "/" + item.id;
+        button.title = "Inspect this change in the scene";
+        button.onclick = () => selectReviewProposal(p, true, item);
       } else {
-        kindLabel = changeKindLabel(g.change.kind);
-        ids = g.change.id;
+        button.disabled = true;
+        button.append(item.status);
       }
-      chHead.innerHTML =
-        `<span class="kind">${esc(kindLabel)}</span><span class="cid">${esc(ids)}</span>` +
-        `<span class="status badge ${esc(gStatus)}">${esc(gStatus)}</span>`;
-      box.appendChild(chHead);
-
-      const chSummary = document.createElement("div");
-      chSummary.className = "change-summary";
-      chSummary.textContent = g.batch
-        ? g.model + " · " + pendingInGroup.length + " pending"
-        : (g.objectChange || g.change).summary;
-      box.appendChild(chSummary);
-      const subchanges = g.batch ? g.changes : g.instanceChanges || [];
-      let container = box;
-      if (subchanges.length > 3) {
-        container = document.createElement("details");
-        const summary = document.createElement("summary");
-        summary.textContent = subchanges.length + " placements";
-        container.appendChild(summary);
-        box.appendChild(container);
-      }
-      for (const ic of subchanges) {
-        const subline = document.createElement("div");
-        subline.className = "subchange";
-        subline.textContent = "↳ " + ic.summary + (ic.status !== gStatus && ic.status !== "pending" ? ` (${ic.status})` : "");
-        container.appendChild(subline);
-      }
-
-      for (const c of g.changes.filter((x) => x.conflict)) {
-        const note = document.createElement("div");
-        note.className = "conflict-note";
-        note.textContent = "Conflict" + (g.changes.length > 1 ? ` (${c.id})` : "") + ": " + c.conflict;
-        box.appendChild(note);
-      }
-      if (pendingInGroup.length > 0) {
-        const actions = document.createElement("div");
-        actions.className = "actions";
-        const acceptBtn = document.createElement("button");
-        acceptBtn.type = "button";
-        acceptBtn.className = "accept";
-        acceptBtn.textContent = g.changes.length > 1 ? `Accept (${pendingInGroup.length})` : "Accept";
-        acceptBtn.disabled = busy;
-        acceptBtn.addEventListener("click", () => reviewChanges(p.id, pendingInGroup.map((c) => c.id), "accept", acceptBtn));
-        const rejectBtn = document.createElement("button");
-        rejectBtn.type = "button";
-        rejectBtn.className = "reject";
-        rejectBtn.textContent = g.batch ? "Reject (" + pendingInGroup.length + ")" : "Reject";
-        rejectBtn.disabled = busy;
-        rejectBtn.addEventListener("click", () => reviewChanges(p.id, pendingInGroup.map((c) => c.id), "reject", rejectBtn));
-        actions.appendChild(acceptBtn);
-        actions.appendChild(rejectBtn);
-        box.appendChild(actions);
-      } else {
-        const decided = g.changes.map((c) => c.decision && c.decision.at).filter(Boolean).sort().pop();
-        if (decided) {
-          const dec = document.createElement("div");
-          dec.className = "decision-note";
-          const label = gStatus === "accepted" ? "Accepted" : gStatus === "rejected" ? "Rejected" : "Decided";
-          dec.textContent = label + " · " + fmtTime(decided);
-          box.appendChild(dec);
+      row.append(button);
+      const ops = document.createElement("details");
+      const unplaced = model && !item.affected.length && item.status === "pending";
+      if (unplaced) ops.open = true;
+      ops.innerHTML = "<summary>" + changes.length + (changes.length === 1 ? " operation" : " operations") + "</summary>";
+      for (const c of changes) {
+        const line = document.createElement("div");
+        line.textContent = c.summary;
+        ops.append(line);
+        if (c.conflict) {
+          const note = document.createElement("div");
+          note.className = "conflict-note";
+          note.textContent = c.conflict;
+          row.append(note);
+        }
+        if (c.lock.type !== "object") continue;
+        for (const side of ["before","after"]) {
+          const url = c.previews?.[side];
+          if (!url) continue;
+          const preview = document.createElement("button");
+          preview.textContent = "Model · " + side;
+          if (unplaced) {
+            preview.className = "model-preview";
+            const img = document.createElement("img");
+            img.alt = c.lock.id;
+            img.src = "/" + url;
+            preview.prepend(img);
+          }
+          preview.onclick = () => openLightbox("/" + url, c.summary);
+          ops.append(preview);
         }
       }
-      changesWrap.appendChild(box);
-    }
-    card.appendChild(changesWrap);
-
-    if (allPending.length > 0) {
-      const foot = document.createElement("div");
-      foot.className = "proposal-actions";
-      const acceptAll = document.createElement("button");
-      acceptAll.type = "button";
-      acceptAll.className = "accept";
-      acceptAll.textContent = `Accept all remaining (${allPending.length})`;
-      acceptAll.disabled = busy;
-      acceptAll.addEventListener("click", () => reviewBatch(p.id, "accept-all", acceptAll));
-      const rejectAll = document.createElement("button");
-      rejectAll.type = "button";
-      rejectAll.className = "reject";
-      rejectAll.textContent = "Reject all remaining";
-      rejectAll.disabled = busy;
-      rejectAll.addEventListener("click", () => reviewBatch(p.id, "reject-all", rejectAll));
-      foot.appendChild(acceptAll);
-      foot.appendChild(rejectAll);
-      card.appendChild(foot);
+      if (item.affected.length > 1) {
+        const list = document.createElement("div");
+        list.textContent = "Placements · " + item.affected.join(", ");
+        ops.append(list);
+      }
+      row.append(ops);
+      card.append(row);
     }
     return card;
   }
 
-  async function reviewChanges(proposalId, changeIds, action, btn) {
-    btn.disabled = true;
-    try {
-      const endpoint = action === "accept" ? "accept-changes" : "reject-changes";
-      const result = await fetchJson(`/api/proposals/${encodeURIComponent(proposalId)}/${endpoint}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ changeIds }),
-      });
-      if (!result.ok) toast(result.error || "Could not " + action + " the changes.", true);
-      await refreshState();
-    } catch (err) {
-      toast(err.message || String(err), true);
+  function renderDecisionDock() {
+    const dock = $("reviewActions");
+    dock.replaceChildren();
+    const p = activeReviewProposal();
+    if (!p || activeObjectEditId() || state.cameraMode === "walk") return;
+    const item = activeItem(p);
+    const busy = !!state.data.activeRun;
+    const label = document.createElement("strong");
+    label.textContent = item?.title || "All remaining changes (" + pendingItems(p).length + ")";
+    label.title = label.textContent;
+    dock.append(label);
+    for (const action of ["accept", "reject"]) {
+      const btn = document.createElement("button");
+      btn.className = action;
+      btn.textContent = (action === "accept" ? "Accept" : "Reject") + (item ? "" : " all");
+      btn.disabled = busy || state.deciding;
+      btn.onclick = e => { if (e.detail <= 1) void decide(p, item, action); };
+      dock.append(btn);
+    }
+    if (state.composerTarget?.id !== p.id) {
+      const comment = document.createElement("button");
+      comment.textContent = "Comment";
+      comment.onclick = () => {
+        state.composerTarget = {type:"proposal", id:p.id};
+        renderComposer();
+        $("chatInput").focus();
+      };
+      dock.append(comment);
     }
   }
 
-  async function reviewBatch(proposalId, action, btn) {
-    btn.disabled = true;
+  async function decide(p, item, action) {
+    if (state.deciding) return;
+    state.deciding = true;
+    renderDecisionDock();
+    const endpoint = action + (item ? "-changes" : "-all");
+    const key = sceneKey(p.id);
+    const others = pendingItems(p);
+    const next = others[(others.indexOf(item) + 1) % others.length];
     try {
-      const result = await fetchJson(`/api/proposals/${encodeURIComponent(proposalId)}/${action}`, { method: "POST" });
+      const result = await fetchJson(`/api/proposals/${encodeURIComponent(p.id)}/${endpoint}`, {
+        method:"POST", headers:{ "Content-Type":"application/json" },
+        body:JSON.stringify({ sceneKey:key, ...(item ? { reviewId:item.id, changeIds:item.changeIds } : {}) }),
+      });
       if (!result.ok) toast(result.error || "Could not " + action, true);
-      await refreshState();
+      await refreshState(result.ok && item && key === sceneKey(state.reviewProposalId)
+        ? {proposalId:p.id, reviewId:item.id, nextId:next.id} : undefined);
     } catch (err) {
       toast(err.message || String(err), true);
+      await refreshState();
+    } finally {
+      state.deciding = false;
+      renderDecisionDock();
     }
   }
 
   // ---------------------------------------------------------------- composer
 
   function renderComposer() {
+    renderDecisionDock();
     const chips = $("composerChips");
     chips.innerHTML = "";
     if (state.chatTab !== "scene") {
@@ -4205,7 +4222,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
           const p = proposalById(t.id);
           chip.title = p?.summary || `Comment on proposal ${t.id}`;
           chip.innerHTML =
-            `<span class="target-tag">Comment on proposal ${esc(t.id)}${p?.summary ? " · " + esc(friendlyText(p.summary, 42)) : ""}</span>` +
+            `<span class="target-tag">Comment · ${esc(activeItem(p)?.title || "Entire proposal")}</span>` +
             `<button type="button" title="Clear target and chat normally">×</button>`;
         } else {
           const plan = (state.data?.plans || []).find((x) => x.id === t.id);
@@ -4248,6 +4265,18 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
           `<span><b>${esc(label)}</b> · ${esc(clipText(g.summary || "", 80))}</span>` +
           `<button type="button" title="Remove selection">×</button>`;
         chip.querySelector("button").addEventListener("click", () => removeSelection(idx));
+        const p = activeReviewProposal();
+        if (p && !activeItem(p) && g.kind === "instances" && g.raw.instanceIds.length === 1) {
+          const linked = pendingItems(p).filter(i => i.affected.includes(g.raw.instanceIds[0]));
+          if (linked.length === 1) {
+            const inspect = document.createElement("button");
+            inspect.className = "inspect-item";
+            inspect.textContent = "Inspect";
+            inspect.title = "Focus and review " + linked[0].title;
+            inspect.onclick = () => selectReviewProposal(p, true, linked[0]);
+            chip.insertBefore(inspect, chip.lastElementChild);
+          }
+        }
         chips.appendChild(chip);
       });
     }
@@ -4374,6 +4403,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     const viewport = cameraForSelection();
     const message = {
       text: finalText, referenceIds, selections, modelRefs,
+      ...(target?.type === "proposal" ? scopeParams(target.id) : {}),
       ...(viewport && (vp.mode === "accepted" || (target?.type === "proposal" && target.id === vp.proposalId))
         ? { viewport, sceneKey: vp.meta.sceneKey, view: vp.mode } : {}),
     };

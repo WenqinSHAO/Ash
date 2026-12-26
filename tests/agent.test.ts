@@ -6,6 +6,7 @@ import path from "node:path";
 import { parseColor } from "../src/core/color.ts";
 import { encodePng, makeImage } from "../src/core/png.ts";
 import { renderWorld } from "../src/core/render.ts";
+import { reviewGroups, reviewItems } from "../src/agent/review-items.ts";
 import { buildPreviewWorld, type ProposalRecord } from "../src/agent/changes.ts";
 import type { AgentClient, ModelMessage, ModelReply, SearchItem } from "../src/agent/deepseek.ts";
 import { runAgentTurn, type ActivityEntry } from "../src/agent/harness.ts";
@@ -1189,6 +1190,7 @@ test("organization goes through preview, group locks, revision, review, undo and
   assert.equal(store.loadCurrentWorld().groups,undefined);
   const after = buildPreviewWorld(store.loadCurrentWorld(),p,m => store.loadObjectVersion(m),true);
   assert.deepEqual(after.groups,[group]);
+  assert.equal(reviewGroups(p).length,1);
   const change = p.changes.find(c => c.kind === "set_groups")!;
   assert.equal(acceptChange(store,p.id,change.id).ok,false);
   const attempt = await runAgentTurn({ store, userText:"Regroup", client:new ScriptedClient([
@@ -1211,6 +1213,7 @@ test("organization goes through preview, group locks, revision, review, undo and
     { name:"submit_proposal", args:{ summary:"Remove it" } },"Ready",
   ])});
   const pending = loadProposal(store,removal.proposalId!);
+  assert.equal(reviewGroups(pending).length,1);
   const deleted = buildPreviewWorld(store.loadCurrentWorld(),pending,m => store.loadObjectVersion(m),true);
   assert.equal(deleted.instances.length,0);
   assert.ok(acceptAllRemaining(store,pending.id).ok);
@@ -1291,4 +1294,39 @@ test("budget exhaustion cannot promise unsubmitted work or turn questions into p
   assert.equal(read.run.status,"ok");
   assert.equal(read.answer,"Empty.");
   assert.equal(store.listProposals().length,0);
+});
+
+test("review items keep swaps together and leave unrelated shared-model moves independent", async () => {
+  const store = tempStore();
+  const model = 'const s=stack({w:2,d:1,h:1});s.box([0,0,0],[1,0,0],"#ff0000");return s;';
+  const base = await runAgentTurn({store,userText:"Furnish",client:new ScriptedClient([
+    {name:"run_script",args:{name:"lamp",code:model}},
+    {name:"edit_scene",args:{ops:["old","a","b"].map((id,i) => ({op:"place",id,objectId:"lamp",at:[i,0,0]}))}},
+    {name:"submit_proposal",args:{summary:"Three lights"}}, "Done",
+  ])});
+  assert.ok(acceptAllRemaining(store,base.proposalId!).ok);
+  const edit = await runAgentTurn({store,userText:"Swap and move",client:new ScriptedClient([
+    {name:"run_script",args:{name:"pendant",code:model}},
+    {name:"edit_scene",args:{ops:[
+      {op:"remove",instanceId:"old"}, {op:"place",objectId:"pendant",id:"new",at:[0,0,1]},
+      {op:"move",instanceId:"a",at:[1,0.2,0]}, {op:"move",instanceId:"b",at:[2,0.4,0]},
+    ]}},
+    {name:"submit_proposal",args:{summary:"Swap",replacements:[{from:"absent",to:"new"}]}},
+    {name:"submit_proposal",args:{summary:"Swap",replacements:[{from:"old",to:"new"}]}}, "Done",
+  ])});
+  assert.match(edit.run.toolCalls[2].error!,/unique removed instance/);
+  const p = loadProposal(store,edit.proposalId!);
+  const world = store.loadCurrentWorld();
+  const items = reviewItems(p,world);
+  assert.equal(items.length,3);
+  assert.equal(reviewGroups({...p,changes:p.changes.map(c => ({...c,replaces:undefined}))}).length,4);
+  const swap = items.find(i => i.affected.includes("new"))!;
+  assert.equal(swap.changeIds.length,3);
+  assert.match(items.find(i => i.affected.includes("a"))!.detail,/Y \+20 cm/);
+  assert.ok(acceptChanges(store,p.id,swap.changeIds).ok);
+  assert.deepEqual(store.loadCurrentWorld().instances.map(i => i.id),["a","b","new"]);
+  assert.deepEqual(store.loadCurrentWorld().instances[0],world.instances.find(i => i.id === "a"));
+  assert.ok(rejectAllRemaining(store,p.id).ok);
+  store.undo();
+  assert.deepEqual(store.loadCurrentWorld().instances,world.instances);
 });

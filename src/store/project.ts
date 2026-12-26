@@ -51,6 +51,7 @@ export interface ChatMessage {
   selections?: SelectionGroup[];
   /** Set when the user's message is a review comment on a pending proposal. */
   revisesProposalId?: string;
+  reviewChangeIds?: string[];
   /** Set when the assistant message created a plan for user validation. */
   planId?: string;
   /** Set on messages produced by executing one plan step. */
@@ -82,6 +83,7 @@ export interface RunRecord {
     selection?: { instanceId?: string; objectId?: string };
     selections?: SelectionGroup[];
     revisesProposalId?: string;
+    reviewChangeIds?: string[];
     planId?: string;
     subtaskId?: string;
     revisesPlanId?: string;

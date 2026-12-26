@@ -29,6 +29,8 @@ import {
 import { pickWithSelectionCamera, resolveSelection, validateSelectionCameraMetres, type SelectionGroup } from "../agent/selection.ts";
 import type { CameraSpec, Vec3 } from "../core/camera.ts";
 import { instanceScale, rotatedDims, type ObjectVersion, type World } from "../core/model.ts";
+import { encodePng } from "../core/png.ts";
+import { reviewGroups, reviewItems } from "../agent/review-items.ts";
 import { ViewportRenderer } from "./viewport.ts";
 import { groupSummaries } from "../core/groups.ts";
 import { instanceBoundsMetres } from "../core/spatial.ts";
@@ -273,7 +275,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       },
       revision: { snapshotId: store.snapshotId(), current: info.currentRevision, max: info.maxRevision, revisions: store.listRevisions() },
       world: { metersPerUnit: mpu, objects, instances, maxHeightM, groupCount: world.groups?.length ?? 0 },
-      proposals,
+      proposals: proposals.map(p => ({ ...p, reviewItems: reviewItems(p, world) })),
       plans,
       objectEdits,
       chat: chat.messages,
@@ -287,16 +289,29 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
     };
   }
 
-  function sceneKey(proposalId?: string | null): string {
+  function itemId(value: unknown): string | undefined {
+    if (value == null) return undefined;
+    if (typeof value !== "string" || !/^c[0-9]+$/.test(value)) throw new HttpError(400, "Invalid review item");
+    return value;
+  }
+
+  function scopedProposal(p: ProposalRecord, item?: string): ProposalRecord {
+    if (!item) return p;
+    const changes = reviewGroups(p).find(group => group[0].id === item && group[0].status === "pending");
+    if (!changes) throw new HttpError(409, "Review item no longer pending. Refresh the scene.");
+    return { ...p, changes };
+  }
+
+  function sceneKey(proposalId?: string | null, item?: string): string {
     const base = store.snapshotId();
     if (!proposalId) return base;
     const proposal = store.getProposal(proposalId) as ProposalRecord | null;
     if (!proposal) throw new HttpError(404, "proposal not found");
-    return base + "|" + proposalId + "|" + proposal.changes.filter((c) => c.status === "pending").length;
+    return base + "|" + proposalId + "|" + proposal.changes.filter((c) => c.status === "pending").length + (item ? "|" + item : "");
   }
 
-  function checkFrame(key: unknown, proposalId?: string): void {
-    if (key !== undefined && key !== sceneKey(proposalId)) {
+  function checkFrame(key: unknown, proposalId?: string, item?: string): void {
+    if (key !== undefined && key !== sceneKey(proposalId, item)) {
       throw new HttpError(409, "The scene changed. Refresh and select again.");
     }
   }
@@ -312,16 +327,13 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
     if (w < 64 || w > 1024 || h < 64 || h > 1024) throw new HttpError(400, "size must be 64..1024 per side");
     const accepted = store.loadCurrentWorld();
     let world: World;
+    const item = itemId(url.searchParams.get("reviewId"));
     let proposalId: string | null = null;
     let objectId: string | null = null;
     let variant: string | null = null;
     if (view === "proposal") {
       proposalId = url.searchParams.get("proposalId") ?? "";
-      const raw = store.getProposal(proposalId);
-      if (!raw) throw new HttpError(404, "proposal not found");
-      const proposal = raw as unknown as ProposalRecord;
-      if (!Array.isArray(proposal.changes)) proposal.changes = [];
-      world = buildPreviewWorld(accepted, proposal, (meta) => store.loadObjectVersion(meta));
+      world = previewWorldFor(proposalId, item, accepted);
     } else if (view === "object") {
       objectId = url.searchParams.get("objectId") ?? "";
       variant = url.searchParams.get("variant") ?? "accepted";
@@ -346,11 +358,13 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
     } else {
       world = accepted;
     }
-    if (view !== "object" && world.instances.length === 0) {
+    const diff = view === "proposal" && url.searchParams.get("diff") === "1";
+    if (world.instances.length === 0 && !(diff && accepted.instances.length) &&
+        !(url.searchParams.has("center") && url.searchParams.has("scale"))) {
       throw new HttpError(400, "No placed geometry yet — ask the agent to build and place something first.");
     }
     const mpu = world.metersPerUnit ?? 1;
-    const key = sceneKey(proposalId);
+    const key = sceneKey(proposalId, item);
     const object = objectId ? world.objects[objectId] : undefined;
     const renderKey = JSON.stringify([projectDir, key, objectId, variant, object?.hash, object?.density]);
     const projection = url.searchParams.get("projection") ?? "orthographic";
@@ -424,10 +438,15 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       camera.scale = scalePerM * mpu;
     }
     const clip: [number, number] | undefined = clipM ? [clipM[0] / mpu, clipM[1] / mpu] : undefined;
+    if (!world.instances.length && !(diff && accepted.instances.length) && center && scalePerM) {
+      return { png: encodePng({width:w, height:h, pixels:new Uint32Array(w*h)}),
+        meta: { sceneKey:key, view, proposalId, width:w, height:h, yaw:yaw ?? 45,
+          elevation:elevation ?? 35, scale:scalePerM, center, opaquePixels:0, ms:0, clipMetres:clipM } };
+    }
     const t0 = performance.now();
     let img;
     try {
-      img = await viewportRenderer.render(renderKey, world, { camera, size: [w, h], clip, exactFit: true });
+      img = await viewportRenderer.render(renderKey, world, { camera, size: [w, h], clip, exactFit: true }, diff ? accepted : undefined);
     } catch (e) {
       throw new HttpError(400, e instanceof Error ? e.message : String(e));
     }
@@ -451,13 +470,16 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
     return { png, meta };
   }
 
-  function previewWorldFor(proposalId: string): World {
+  function previewWorldFor(proposalId: string, item?: string, accepted = store.loadCurrentWorld()): World {
     const raw = store.getProposal(proposalId);
     if (!raw) throw new HttpError(404, "proposal not found");
     const proposal = raw as unknown as ProposalRecord;
     if (!Array.isArray(proposal.changes)) proposal.changes = [];
-    const accepted = store.loadCurrentWorld();
-    return buildPreviewWorld(accepted, proposal, (meta) => store.loadObjectVersion(meta));
+    try {
+      return buildPreviewWorld(accepted, scopedProposal(proposal, item), meta => store.loadObjectVersion(meta), true);
+    } catch (e) {
+      throw new HttpError(409, e instanceof Error ? e.message : "Cannot preview change.");
+    }
   }
 
   function proposalStatusMap(): Map<string, string> {
@@ -469,7 +491,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
   function messageContext(body: Record<string, unknown>, proposalId?: string) {
     let viewport;
     if (body.viewport !== undefined) {
-      checkFrame(body.sceneKey, body.view === "proposal" ? proposalId : undefined);
+      checkFrame(body.sceneKey, body.view === "proposal" ? proposalId : undefined, itemId(body.reviewId));
       try {
         viewport = validateSelectionCameraMetres(body.viewport);
       } catch (e) {
@@ -505,13 +527,13 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       }
       if (body.selections.length > 0) {
         const world = store.loadCurrentWorld();
-        const preview = proposalId ? previewWorldFor(proposalId) : world;
+        const preview = proposalId ? previewWorldFor(proposalId, itemId(body.reviewId), world) : world;
         const rev = store.info().currentRevision;
         for (let i = 0; i < body.selections.length; i++) {
           try {
             const seed = body.selections[i] as Record<string, unknown>;
             const after = proposalId && seed?.view !== "accepted";
-            checkFrame(seed?.sceneKey, after ? proposalId : undefined);
+            checkFrame(seed?.sceneKey, after ? proposalId : undefined, itemId(body.reviewId));
             const group = resolveSelection(after ? preview : world, seed, i + 1, rev);
             selectionGroups.push(after ? { ...group, view: "proposal", proposalId } : group);
           } catch (e) {
@@ -872,13 +894,14 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         const id = url.searchParams.get("proposalId");
         const offset = intParam(url, "offset", 0);
         if (!id || offset < 0 || !Number.isSafeInteger(offset)) throw new HttpError(400, "Expected proposalId and nonnegative offset");
-        const key = sceneKey(id);
+        const item = itemId(url.searchParams.get("reviewId"));
+        const key = sceneKey(id, item);
         const proposal = store.getProposal(id) as ProposalRecord;
         if (proposal.status !== "pending") throw new HttpError(409, "Proposal is no longer pending.");
         const base = store.loadCurrentWorld();
         let draft: World;
         try {
-          draft = buildPreviewWorld(base, proposal, meta => store.loadObjectVersion(meta), true);
+          draft = buildPreviewWorld(base, scopedProposal(proposal, item), meta => store.loadObjectVersion(meta), true);
         } catch (e) {
           throw new HttpError(409, e instanceof Error ? e.message : "Cannot apply all pending changes.");
         }
@@ -894,8 +917,9 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       }
       if (url.pathname === "/api/groups") {
         const id = url.searchParams.get("proposalId") || undefined;
-        const key = sceneKey(id);
-        const snapshot = id ? previewWorldFor(id) : store.loadCurrentWorld();
+        const item = itemId(url.searchParams.get("reviewId"));
+        const key = sceneKey(id, item);
+        const snapshot = id ? previewWorldFor(id, item) : store.loadCurrentWorld();
         sendJson(res, 200, { sceneKey: key, groups: groupSummaries(snapshot) });
         return;
       }
@@ -1032,8 +1056,9 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
     if (url.pathname === "/api/select") {
       const body = await readJsonBody(req);
       const proposalId = typeof body.proposalId === "string" && body.proposalId.trim() ? body.proposalId.trim() : undefined;
-      checkFrame(body.sceneKey, proposalId);
-      const world = proposalId ? previewWorldFor(proposalId) : store.loadCurrentWorld();
+      const item = itemId(body.reviewId);
+      checkFrame(body.sceneKey, proposalId, item);
+      const world = proposalId ? previewWorldFor(proposalId, item) : store.loadCurrentWorld();
       const index = typeof body.index === "number" && Number.isInteger(body.index) && body.index >= 1 ? body.index : 1;
       const seed = body.seed !== undefined ? body.seed : body;
       try {
@@ -1062,8 +1087,9 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       if (!Number.isFinite(px) || !Number.isFinite(py)) throw new HttpError(400, "pixel must be numbers");
       if (px < 0 || py < 0 || px >= camera.width || py >= camera.height) throw new HttpError(400, "pixel is outside the image");
       const proposalId = typeof body.proposalId === "string" && body.proposalId.trim() ? body.proposalId.trim() : undefined;
-      checkFrame(body.sceneKey, proposalId);
-      const world = proposalId ? previewWorldFor(proposalId) : store.loadCurrentWorld();
+      const item = itemId(body.reviewId);
+      checkFrame(body.sceneKey, proposalId, item);
+      const world = proposalId ? previewWorldFor(proposalId, item) : store.loadCurrentWorld();
       if (world.instances.length === 0) {
         sendJson(res, 200, { ok: true, hit: null });
         return;
@@ -1468,6 +1494,8 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       const text = typeof body.text === "string" ? body.text.trim() : "";
       if (!text) throw new HttpError(400, "Write a comment first.");
       if (text.length > 4000) throw new HttpError(400, "Comment is too long (max 4000 characters).");
+      const item = itemId(body.reviewId);
+      const reviewChangeIds = item ? scopedProposal(proposal, item).changes.map(c => c.id) : undefined;
       const { selectionGroups: commentSelections, modelRefs, refIds, viewport } = messageContext(body, proposalId);
       const runId = newId("run");
       const client = makeClient();
@@ -1479,7 +1507,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         userText: text,
         referenceIds: refIds,
         viewport, modelRefs,
-        revisingProposalId: proposalId,
+        revisingProposalId: proposalId, reviewChangeIds,
         ...(commentSelections.length ? { selections: commentSelections } : {}),
         client,
         webEnabled,
@@ -1544,6 +1572,17 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       }
       const note = typeof body.note === "string" && body.note.trim() ? body.note.trim().slice(0, 500) : undefined;
       const [, proposalId, action] = multi;
+      if (body.reviewId !== undefined) {
+        const p = store.getProposal(proposalId) as ProposalRecord | null;
+        if (!p) throw new HttpError(404, "Proposal not found");
+        const item = itemId(body.reviewId);
+        if (!item || !body.sceneKey) throw new HttpError(400, "A scoped decision needs its review item and scene key.");
+        checkFrame(body.sceneKey, proposalId, item);
+        const expected = scopedProposal(p, item).changes;
+        if (expected.length !== ids.length || expected.some(c => !ids.includes(c.id))) {
+          throw new HttpError(409, "Decision does not match the displayed review item.");
+        }
+      }
       const result =
         action === "accept-changes"
           ? acceptChanges(store, proposalId, ids as string[], note ? { note } : {})
@@ -1555,6 +1594,8 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
     if (batch) {
       if (activeRun) throw new HttpError(409, "Wait for the agent to finish before reviewing changes.");
       const [, proposalId, action] = batch;
+      const body = await mutationBody(req);
+      checkFrame(body.sceneKey, proposalId);
       const result = action === "accept-all" ? acceptAllRemaining(store, proposalId) : rejectAllRemaining(store, proposalId);
       sendJson(res, 200, result);
       return;

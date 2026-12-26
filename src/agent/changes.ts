@@ -42,6 +42,9 @@ export interface ProposalChange {
   baseInstance?: Instance;
   /** For add/move_instance: the proposed instance. */
   instance?: Instance;
+  /** Paired removal when this placement replaces another instance. */
+  replaces?: string;
+  voxelDelta?: { added: number; removed: number; recolored: number };
   previews: { before?: string; after?: string };
   decision?: { at: string; note?: string; scope?: "groupChange" | "batch" };
   conflict?: string;

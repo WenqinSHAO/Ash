@@ -87,6 +87,7 @@ export interface SelectionGroup {
   raw: SelectionSeed;
   summary: string;
   boundsMetres?: AABB;
+  placements?: { id: string; bounds: AABB }[];
   hits?: SelectionHit[];
   pin?: {
     instanceId: string;
@@ -326,19 +327,19 @@ export function resolveSelection(world: World, seedInput: unknown, index: number
 
   if (kind === "instances") {
     const instanceIds = stringList(seedInput.instanceIds, "instances selection");
-    const boxes: AABB[] = [];
+    const placements = [];
     for (const id of instanceIds) {
       const inst = world.instances.find((i) => i.id === id);
       if (!inst) throw new Error(`selected instance "${id}" does not exist in the accepted world`);
       const obj = world.objects[inst.objectId];
-      if (obj) boxes.push(instanceBoundsMetres(obj, inst, world));
+      if (obj) placements.push({ id, bounds: instanceBoundsMetres(obj, inst, world) });
     }
-    const boundsMetres = unionAABBs(boxes);
+    const boundsMetres = unionAABBs(placements.map(p => p.bounds));
     const raw: SelectionSeed = { kind: "instances", instanceIds, ...(labelInput ? { label: labelInput } : {}) };
     const defaultLabel = instanceIds.length === 1 ? instanceIds[0] : `${instanceIds[0]} +${instanceIds.length - 1}`;
     return {
       ...base,
-      kind: "instances",
+      kind: "instances", placements,
       label: labelInput ?? defaultLabel.slice(0, 80),
       raw,
       summary: `Instances: ${instanceIds.join(", ")}`,
@@ -352,10 +353,13 @@ export function resolveSelection(world: World, seedInput: unknown, index: number
       if (!world.objects[id]) throw new Error(`selected object "${id}" does not exist in the accepted world`);
     }
     const raw: SelectionSeed = { kind: "object", objectIds, ...(labelInput ? { label: labelInput } : {}) };
+    const placements = world.instances.filter(i => objectIds.includes(i.objectId)).map(i => ({
+      id: i.id, bounds: instanceBoundsMetres(world.objects[i.objectId], i, world),
+    }));
     const defaultLabel = objectIds.length === 1 ? objectIds[0] : `${objectIds[0]} +${objectIds.length - 1}`;
     return {
       ...base,
-      kind: "object",
+      kind: "object", placements,
       label: labelInput ?? defaultLabel.slice(0, 80),
       raw,
       summary: `Objects: ${objectIds.join(", ")}`,
