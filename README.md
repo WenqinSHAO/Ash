@@ -99,6 +99,28 @@ can carry forward the previous request, photos and current revision marks.
   a clear floor after editing, Ash preserves the camera and switches to Fly.
   When the first proposal has no accepted floor, use Fly to inspect it.
 
+### Move, copy or delete a placement
+
+Select **one** placement with **Object** in the viewport or click its row in
+**Scene**. Outside proposal review, the bottom of the viewport offers
+**Move**, **Copy** and **Delete**. These edits work locally without an agent
+turn. Each committed edit creates a revision you can Undo and Redo.
+
+- Choose **Move** or **Copy**. Drag on the canvas to slide the outline at the
+  current height. Shift-drag to lift or lower. Enter exact X, Y and Z offsets
+  in centimetres for precise placement. X increases east, Y south and Z up.
+  The original stays visible until you apply the edit. The preview is a
+  bounding box. Dragging uses the current camera scale and does not snap to
+  surfaces.
+- Click **Move** or **Copy** again to commit. A copy shares the source model
+  and orientation and has its own identity. Collection memberships and
+  individual lamp switches stay with the original.
+- **Delete** removes only the selected placement from the scene and its
+  collections. Confirm the displayed name. The library model stays available.
+- **Esc** or **Cancel** discards the preview. New geometry warnings, incomplete
+  checks and edits that replace redo history require another click to apply.
+  Moving a platform leaves objects on it in their original positions.
+
 ### Light and atmosphere
 
 - In **Walk** or **Fly**, look towards the horizon and open **☀ Light**.

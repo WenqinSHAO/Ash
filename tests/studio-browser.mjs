@@ -154,6 +154,7 @@ try {
   await until("vpStats.innerText.endsWith(' · lit')");
   await run("clock.value='17.75'; clock.dispatchEvent(new Event('input')); cloudCover.value=62; cloudCover.dispatchEvent(new Event('input'))");
   await until("clockValue.textContent==='17:45' && cloudValue.textContent==='62%' && !cloudControl.hidden && vpCanvas.width===480 && performance.getEntriesByType('resource').some(e=>e.name.includes('w=480') && e.name.includes('17.75') && e.name.includes('0.62'))");
+  assert.ok(await run("placementTools.hidden"));
   // Pick at the centre of the lamp from the aligned perspective camera.
   const point = await run("(() => {const r=vpCanvas.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()");
   for (const type of ["mousePressed","mouseReleased"]) {
@@ -378,8 +379,65 @@ try {
   assert.equal(app.store.loadSceneLight().lighting.environment.hour,12);
   await run("document.querySelectorAll('.light-preview')[1].click()");
   await until("!lightTools.hidden && clockValue.textContent==='12:00' && bounceValue.textContent==='100%' && ceilings.checked && vpStats.innerText.includes('128 lights')");
+  // Direct edits only in the accepted scene. Cancel preserves geometry.
+  const current = app.store.info().currentRevision;
+  await click('[data-tab="instances"]');
+  await click(last);
+  await until("!placementTools.hidden && placementLabel.textContent==='post-127'");
+  await click("#placementActions [data-action=delete]");
+  await run("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))");
+  assert.ok(await run("placementDraft.hidden"));
+  await click("#placementActions [data-action=copy]");
+  assert.ok(await run("placementApply.disabled"));
+  await run("deltaY.value='50'; deltaY.dispatchEvent(new Event('input'))");
+  assert.equal(app.store.info().currentRevision,current);
+  await click("#placementApply");
+  await until("!placementTools.hidden && placementLabel.textContent.startsWith('street-lamp#copy')");
+  const copy = await run("placementLabel.textContent");
+  const find = id=>app.store.loadCurrentWorld().instances.find(i=>i.id===id);
+  assert.deepEqual(find(copy).origin,[63500,500,0]);
+  assert.deepEqual(find("post-127").origin,[63500,0,0]);
+  await click("#frameSelection");
+  await until("vpCanvas.width===800 && vpStats.innerText.includes('800×600')");
+  await sleep(450);
+  await click("#placementActions [data-action=move]");
+  const centre = await run("(()=>{const r=vpCanvas.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()");
+  async function dragOffset(dx,dy,modifiers=0) {
+    await send("Input.dispatchMouseEvent",{type:"mousePressed",...centre,button:"left",buttons:1,clickCount:1,modifiers});
+    for (const type of ["mouseMoved","mouseReleased"]) {
+      await send("Input.dispatchMouseEvent",{type,x:centre.x+dx,y:centre.y+dy,button:"left",buttons:type==="mouseMoved"?1:0,clickCount:1,modifiers});
+    }
+  }
+  await dragOffset(55,0);
+  assert.ok(await run("Number(deltaX.value)!==0 || Number(deltaY.value)!==0"));
+  await dragOffset(0,-35,8);
+  assert.ok(await run("Number(deltaZ.value)>0"));
+  if (process.env.ASH_VIEW_TEST_SHOTS) {
+    const shot = await send("Page.captureScreenshot",{format:"png"});
+    fs.writeFileSync(path.join(process.env.ASH_VIEW_TEST_SHOTS,"placement.png"),Buffer.from(shot.data,"base64"));
+  }
+  await run("deltaX.value='0';deltaY.value='-50';deltaZ.value='0';deltaY.dispatchEvent(new Event('input'))");
+  await click("#placementApply");
+  await until("placementHint.classList.contains('warn') && !placementApply.disabled");
+  assert.equal(app.store.info().currentRevision,current+1);
+  await run("deltaY.value='10';deltaY.dispatchEvent(new Event('input'))");
+  assert.ok(await run("!placementHint.classList.contains('warn')"));
+  await click("#placementApply");
+  await until("!placementTools.hidden && placementDraft.hidden && placementLabel.textContent==="+JSON.stringify(copy));
+  assert.deepEqual(find(copy).origin,[63500,600,0]);
+  await click("#placementActions [data-action=delete]");
+  await click("#placementApply");
+  await until("placementTools.hidden");
+  assert.equal(find(copy),undefined);
+  assert.equal(app.store.info().currentRevision,current+3);
+  assert.ok(find("post-127"));
+  await click("#undoBtn");
+  await waitFor(()=>find(copy),"undo direct deletion");
+  await until("!redoBtn.disabled");
+  await click("#redoBtn");
+  await waitFor(()=>!find(copy),"redo direct deletion");
   assert.deepEqual(errors,[]);
-  console.log("Studio passed · brief, plan, Walk/Fly, time of day, opaque and transparent sky exports, lighting, lamp, fixture batch, agent lighting preview, stable stats, smoothing, bookmarks, overlay, PNG, scoped comment, picks, separate outlines, item comparison, accept, reject, step progression");
+  console.log("Studio passed · move, copy, delete, drag, undo, redo, brief, plan, Walk/Fly, time of day, opaque and transparent sky exports, lighting, lamp, fixture batch, agent lighting preview, stable stats, smoothing, bookmarks, overlay, PNG, scoped comment, picks, separate outlines, item comparison, accept, reject, step progression");
 } finally {
   ws?.close();
   chrome.kill();

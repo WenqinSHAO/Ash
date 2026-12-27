@@ -32,6 +32,7 @@ import { resolvePerspectiveCamera, type CameraSpec, type Vec3 } from "../core/ca
 import { instanceScale, rotatedDims, type ObjectVersion, type World } from "../core/model.ts";
 import { encodePng, withCameraMetadata } from "../core/png.ts";
 import { reviewGroups, reviewItems } from "../agent/review-items.ts";
+import { editPlacement } from "./placements.ts";
 import { ViewportRenderer } from "./viewport.ts";
 import { groupSummaries } from "../core/groups.ts";
 import { compositeSky } from "../core/sky.ts";
@@ -1343,6 +1344,29 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
           if (activeRun && activeRun.id === runId) activeRun = null;
         });
       sendJson(res, 200, { ok: true, runId });
+      return;
+    }
+
+    if (url.pathname === "/api/placement") {
+      const body = await mutationBody(req);
+      if (body.projectId!==path.basename(projectDir) || body.snapshotId!==store.snapshotId()) {
+        throw new HttpError(409,"The scene changed. Select again.");
+      }
+      if (store.listProposals().some(p=>p.status==="pending")) {
+        throw new HttpError(409,"Finish proposal review before editing placements.");
+      }
+      const world = store.loadCurrentWorld();
+      let edit;
+      try { edit = editPlacement(world,body); }
+      catch (err) { throw new HttpError(400,err instanceof Error ? err.message : "Invalid placement."); }
+      const info = store.info();
+      if (info.currentRevision<info.maxRevision) edit.warnings.unshift("This edit replaces redo history");
+      if (edit.warnings.length && body.confirmWarnings!==true) {
+        sendJson(res,200,{ok:false,warnings:edit.warnings});
+        return;
+      }
+      const revision = store.addRevision(edit.world,{reason:edit.reason});
+      sendJson(res,200,{ok:true,revision,selected:edit.selected,snapshotId:store.snapshotId()});
       return;
     }
 

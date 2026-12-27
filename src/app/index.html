@@ -416,6 +416,19 @@
   #reviewNav button { font-size:17px; line-height:16px; }
   #reviewScope { min-width:0; flex:1; color:var(--amber); font-weight:600; }
   #reviewSummary { max-width:100%; color:#ddd1be; }
+  #placementTools {
+    position:absolute; bottom:6px; left:50%; transform:translateX(-50%); z-index:2;
+    width:max-content; max-width:calc(100% - 12px); padding:6px 8px; border:1px solid #605442;
+    background:#21201df7; box-shadow:0 3px 0 #111; color:var(--text); font:11px var(--mono);
+  }
+  #placementTools [hidden] { display:none; }
+  #placementLabel { color:var(--amber); display:inline-block; max-width:20ch; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; vertical-align:middle; }
+  #placementTools button { font-size:11px; padding:4px 7px; }
+  #placementActions [data-action=delete],#placementHint.warn { color:#ffa699; }
+  #placementDelta { display:inline-flex; gap:5px; flex-wrap:wrap; align-items:center; }
+  #placementDelta input { width:59px; background:var(--bg); color:var(--text); border:1px solid var(--line); font:11px var(--mono); padding:4px; }
+  #placementHint { display:block; margin:4px 0; color:var(--muted); overflow-wrap:anywhere; }
+  #vpCanvas.placing { cursor:move; }
   #eyeWarning { position:absolute; top:6px; left:6px; background:#141414e6; color:var(--amber); padding:4px 8px; pointer-events:none; }
   #diffLegend { position:absolute; left:6px; bottom:6px; background:#141414e6; padding:5px 8px; pointer-events:none; font:11px var(--mono); color:var(--muted); }
   #diffLegend span:nth-child(1) { color:#5debb6; }
@@ -703,6 +716,24 @@
           <img id="viewPhoto" hidden alt="" />
           <button id="hidePhoto" type="button" hidden title="Remove photo overlay"></button>
           <canvas id="vpOverlay" width="800" height="600"></canvas>
+          <div id="placementTools" hidden>
+            <strong id="placementLabel"></strong>
+            <span id="placementActions">
+              <button data-action="move">Move</button>
+              <button data-action="copy" title="Place another instance of this model">Copy</button>
+              <button data-action="delete">Delete</button>
+            </span>
+            <div id="placementDraft" hidden>
+              <span id="placementHint" aria-live="polite"></span>
+              <span id="placementDelta">
+                <label>X <input id="deltaX" type="number" step="1" /></label>
+                <label>Y <input id="deltaY" type="number" step="1" /></label>
+                <label>Z <input id="deltaZ" type="number" step="1" /></label>
+              </span>
+              <button class="primary" id="placementApply"></button>
+              <button id="placementCancel">Cancel</button>
+            </div>
+          </div>
           <div id="eyeWarning" hidden>Camera inside geometry · use Fly to move out</div>
           <div id="diffLegend" hidden><span>+ New</span> <span>− Gone</span> <span>◆ Changed</span> · visible pixels · hold B for Before</div>
           <div id="vpMessage">Nothing here yet.<br />Describe what you want to build in the chat — attach reference images if you have them.</div>
@@ -984,6 +1015,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   });
   window.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
+      if (placementEdit) cancelPlacement();
       $("lightbox").classList.remove("on");
       const dlg = $("projectDialog");
       if (dlg && !dlg.hidden) dlg.hidden = true;
@@ -3391,6 +3423,133 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
 
   const canvasEl = $("vpCanvas");
 
+  // Direct editing always targets one accepted placement. Dragging only
+  // redraws a wireframe on the overlay, without requests or geometry edits.
+  let placementEdit, placementSaving = false;
+  const deltaInputs = ["deltaX","deltaY","deltaZ"].map($);
+  function placementTarget() {
+    if (!state.data || state.chatTab!=="scene" || vp.mode!=="accepted" ||
+        state.data.activeRun || state.selections.length!==1 || activeReviewProposal()) return;
+    const g = state.selections[0];
+    if (g.sceneKey!==state.data.revision.snapshotId || g.raw?.kind!=="instances" || g.raw.instanceIds.length!==1) return;
+    return state.data.world.instances.find(i=>i.id===g.raw.instanceIds[0]);
+  }
+  function renderPlacementTools() {
+    const target = placementTarget();
+    if (placementEdit && (placementEdit.target.id!==target?.id || placementEdit.snapshotId!==state.data.revision.snapshotId)) placementEdit = null;
+    $("placementTools").hidden = !target;
+    canvasEl.classList.toggle("placing", !!placementEdit && placementEdit.action!=="delete");
+    if (!target) return;
+    const edit = placementEdit;
+    $("placementLabel").textContent = target.id;
+    $("placementLabel").title = target.id;
+    $("placementActions").hidden = !!edit;
+    $("placementDraft").hidden = !edit;
+    if (!edit) return;
+    const deleting = edit.action==="delete";
+    $("placementDelta").hidden = deleting;
+    const warning = edit.warnings?.length;
+    $("placementHint").textContent = warning ? edit.warnings.slice(0,2).join(" · ")+(warning>2 ? " +"+(warning-2) : "") :
+      deleting ? "Remove this placement? The model stays in the library." :
+      "Drag to slide · Shift-drag to lift · offsets in cm";
+    $("placementHint").classList.toggle("warn", !!warning);
+    const verb = {move:"Move",copy:"Copy",delete:"Delete"}[edit.action];
+    $("placementApply").textContent = verb+(warning ? " anyway" : "");
+    $("placementApply").disabled = placementSaving || (!deleting &&
+      (!edit.delta.every(Number.isFinite) || !edit.delta.some(v=>v!==0)));
+    $("placementCancel").disabled = placementSaving;
+    for (const input of deltaInputs) input.disabled = placementSaving;
+  }
+  function cancelPlacement() {
+    if (placementSaving) return;
+    placementEdit = null;
+    renderPlacementTools();
+    drawOverlay();
+  }
+  $("placementCancel").onclick = cancelPlacement;
+  for (const button of $("placementActions").querySelectorAll("button")) button.onclick = () => {
+    const target = placementTarget();
+    if (!target || placementSaving) return;
+    selectionEpoch++;
+    placementEdit = {target,action:button.dataset.action,delta:[0,0,0],
+      snapshotId:state.data.revision.snapshotId,projectId:state.data.project.id};
+    deltaInputs.forEach(input=>input.value="0");
+    renderPlacementTools();
+    drawOverlay();
+  };
+  function updatePlacementOffset() {
+    if (!placementEdit || placementSaving) return;
+    placementEdit.delta = deltaInputs.map(input=>input.valueAsNumber/100);
+    placementEdit.warnings = null;
+    renderPlacementTools();
+    drawOverlay();
+  }
+  deltaInputs.forEach(input=>input.oninput=updatePlacementOffset);
+  $("placementApply").onclick = async () => {
+    const edit = placementEdit;
+    if (!edit || placementSaving || edit.target.id!==placementTarget()?.id) return;
+    placementSaving = true;
+    renderPlacementTools();
+    try {
+      const result = await fetchJson("/api/placement",{method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({projectId:edit.projectId,snapshotId:edit.snapshotId,instanceId:edit.target.id,
+          action:edit.action,deltaMetres:edit.delta,confirmWarnings:!!edit.warnings})});
+      if (!result.ok) { edit.warnings = result.warnings; return; }
+      placementEdit = null;
+      selectionEpoch++;
+      await refreshState();
+      if (state.data.revision.snapshotId!==result.snapshotId) return;
+      toast(edit.action==="delete" ? "Placement deleted · Undo to restore" : "Placed "+result.selected+" · Undo available");
+      if (result.selected && !state.selections.length) await toggleInstanceSelection(result.selected);
+    } catch (err) {
+      toast(err.message,true);
+    } finally {
+      placementSaving = false;
+      renderPlacementTools();
+    }
+  };
+
+  function startPlacementDrag(e) {
+    const edit = placementEdit;
+    if (!edit || e.button!==0) return false;
+    if (placementSaving || edit.action==="delete" || !settledCamera()) return true;
+    const meta = vp.meta;
+    const perspective = meta.projection==="perspective";
+    const b = perspective ? perspectiveBasisJS(meta.yaw,meta.pitch) : basis(meta.yaw,meta.elevation);
+    const start = edit.delta.map(v=>Number.isFinite(v) ? v : 0);
+    const anchor = edit.target.centreMetres.map((v,k)=>v+start[k]);
+    const depth = perspective ? b.forward.reduce((d,v,k)=>d+v*(anchor[k]-meta.eyeMetres[k]),0) : 0;
+    const scale = perspective ? meta.height/(2*Math.tan(meta.fov*Math.PI/360)*Math.max(.3,depth)) : meta.scale;
+    const pixelsPerMetre = scale*canvasEl.getBoundingClientRect().height/meta.height;
+    // At low angles a ray-plane intersection explodes near the horizon.
+    // Bound the foreshortening and retain a usable depth axis in front view.
+    const slope = perspective ? Math.atan2(meta.eyeMetres[2]-anchor[2],Math.max(.3,depth)) : meta.elevation*Math.PI/180;
+    const divisor = (slope<0 ? -1 : 1)*Math.max(.35,Math.abs(Math.sin(slope)));
+    edit.drag = {pointer:e.pointerId,x:e.clientX,y:e.clientY,start,right:b.right,pixelsPerMetre,divisor,lift:e.shiftKey};
+    canvasEl.setPointerCapture(e.pointerId);
+    e.preventDefault();
+    return true;
+  }
+  function dragPlacement(e) {
+    const d = placementEdit?.drag;
+    if (!d || d.pointer!==e.pointerId || placementSaving) return;
+    const dx = (e.clientX-d.x)/d.pixelsPerMetre;
+    const dy = (e.clientY-d.y)/d.pixelsPerMetre;
+    const [x,y] = d.right;
+    const change = d.lift ? [0,0,-dy] : [x*dx-y*dy/d.divisor,y*dx+x*dy/d.divisor,0];
+    deltaInputs.forEach((input,k)=>input.value=String(Math.round((d.start[k]+change[k])*100)));
+    updatePlacementOffset();
+  }
+  function drawPlacementPreview(ctx,meta) {
+    const edit = placementEdit;
+    if (!edit || edit.action==="delete" || !edit.delta.every(Number.isFinite) || !edit.delta.some(Boolean)) return;
+    const bounds = instanceSelectionBounds([edit.target.id]);
+    if (!bounds) return;
+    for (const key of ["min","max"]) bounds[key] = bounds[key].map((v,k)=>v+edit.delta[k]);
+    drawSelectionGroup(ctx,{kind:"instances",preview:true,placements:[{bounds,id:edit.action==="copy" ? "Copy" : "Move"}]},1,meta);
+  }
+  canvasEl.addEventListener("lostpointercapture",()=>{ if (placementEdit) placementEdit.drag = null; });
+
   function cameraForSelection() {
     const meta = vp.meta;
     if (!meta || vp.displayKey !== viewportContextKey() || meta.sceneKey !== sceneKey(currentProposalViewId()) || meta.view !== vp.mode ||
@@ -3486,7 +3645,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   }
 
   function drawSelectionGroup(ctx, g, idx, meta) {
-    const color = SELECTION_COLORS[idx % SELECTION_COLORS.length];
+    const color = g.preview ? "#79ffe4" : SELECTION_COLORS[idx % SELECTION_COLORS.length];
     const scaleF = Math.max(0.8, meta.width / 800);
     const lineW = Math.max(1.5, meta.width / 480);
     ctx.save();
@@ -3559,8 +3718,17 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
             ctx.lineTo(pc[0], pc[1]);
             if (!first) first = pa;
           }
+          if (g.preview) {
+            ctx.save();
+            ctx.setLineDash([]);
+            ctx.lineWidth += 2;
+            ctx.strokeStyle = "#132b2c";
+            ctx.stroke();
+            ctx.restore();
+            ctx.setLineDash([]);
+          }
           ctx.stroke();
-          if (first) drawTag(`#${idx + 1} ${inst.id}`, first);
+          if (first) drawTag(g.preview ? inst.id : `#${idx + 1} ${inst.id}`, first);
         }
       }
       if (!matched && b) {
@@ -3599,6 +3767,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   }
 
   function drawOverlay() {
+    renderPlacementTools();
     const overlay = $("vpOverlay");
     if (!overlay) return;
     const ctx = overlay.getContext("2d");
@@ -3622,6 +3791,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       ctx.restore();
     }
     state.selections.forEach((g, idx) => { if (g.sceneKey === meta.sceneKey) drawSelectionGroup(ctx, g, idx, meta); });
+    drawPlacementPreview(ctx,meta);
   }
 
   function currentProposalViewId() {
@@ -3822,6 +3992,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
 
   canvasEl.addEventListener("contextmenu", (e) => e.preventDefault());
   canvasEl.addEventListener("pointerdown", (e) => {
+    if (startPlacementDrag(e)) return;
     if (state.cameraMode === "walk") {
       if (!state.walkPose) return;
       if (e.button !== 0 && e.button !== 2) return;
@@ -3893,6 +4064,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     e.preventDefault();
   });
   canvasEl.addEventListener("pointermove", (e) => {
+    if (placementEdit?.drag) return dragPlacement(e);
     if (state.cameraMode === "walk") {
       if (vp.dragging && vp.dragging.mode === "area" && e.pointerId === vp.dragging.pointerId) {
         const cur = pixelFromEvent(e);
@@ -3954,6 +4126,10 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     requestViewport(true);
   });
   function endVpDrag(e) {
+    if (placementEdit?.drag) {
+      if (!e || e.pointerId===placementEdit.drag.pointer) placementEdit.drag = null;
+      return;
+    }
     if (state.cameraMode === "walk") {
       if (vp.dragging && vp.dragging.mode === "area" && (!e || e.pointerId === undefined || e.pointerId === vp.dragging.pointerId)) {
         const d = vp.dragging;

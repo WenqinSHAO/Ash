@@ -4,6 +4,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { startAppServer } from "../src/app/server.ts";
+import { addObject, placeInstance } from "../src/core/model.ts";
+import { runScript } from "../src/dsl/sandbox.ts";
 import { clearDay } from "../src/core/environment.ts";
 import { parseColor } from "../src/core/color.ts";
 import { encodePng, makeImage } from "../src/core/png.ts";
@@ -117,6 +119,10 @@ test("M1 app server: upload a layout plot, run the mock agent, review, accept, r
     }, 10000, "mock turn to finish");
     assert.equal(done.project.currentRevision, 1, "draft does not touch the accepted world");
     assert.equal(done.world.objects.length, 0);
+    const blocked = await fetch(app.url+"/api/placement",{method:"POST",
+      body:JSON.stringify({projectId:done.project.id,snapshotId:done.revision.snapshotId,action:"delete",instanceId:"x"})});
+    assert.equal(blocked.status,409);
+    assert.match(await blocked.text(),/proposal review/);
     assert.equal(done.chat.length, 2);
     assert.equal(done.chat[0].role, "user");
     assert.deepEqual(done.chat[0].referenceIds, [up.reference.id]);
@@ -1438,5 +1444,55 @@ test("project viewpoints persist separately from scene history and reject invali
     assert.equal((await save({action:"remove",id:views[0].id})).status,200);
     assert.equal((await save({action:"remove",id:views[0].id})).status,404);
     assert.deepEqual((await state()).views,[views[1]]);
+  } finally { await app.close(); }
+});
+
+test("placement edits guard stale snapshots, preserve models and undo collection changes",async()=>{
+  const dir = tempDir();
+  const app = await startAppServer({projectDir:dir,port:0,mock:true});
+  try {
+    const {store} = app;
+    const base = store.loadCurrentWorld();
+    const obj = runScript('const s=stack({w:4,d:2,h:2}); s.box([0,0,0],[3,1,1],"#ddeeff"); return s;',
+      {name:"rack",density:20});
+    addObject(base,obj);
+    placeInstance(base,{id:"rack#1",objectId:obj.id,yaw:90,at:[0,0,0]});
+    placeInstance(base,{id:"rack#2",objectId:obj.id,at:[500,0,0]});
+    base.groups = [{kind:"collection",id:"pair",label:"Pair",instanceIds:["rack#1","rack#2"]}];
+    store.addRevision(base,{reason:"two racks"});
+    const snapshotId = store.snapshotId();
+    const post = (body:Record<string,unknown>)=>fetch(app.url+"/api/placement",{method:"POST",
+      headers:{"Content-Type":"application/json"},body:JSON.stringify({
+        action:"move",instanceId:"rack#1",snapshotId:store.snapshotId(),projectId:path.basename(dir),...body})});
+    for (const deltaMetres of [[],[0,0,0],[1,null,0],[0,0,0,0],[-10001,0,0]]) {
+      assert.equal((await post({deltaMetres})).status,400);
+    }
+    assert.equal((await post({action:"delete",projectId:"another"})).status,409);
+    assert.equal((await post({action:"delete",instanceId:"absent"})).status,400);
+    const collision = await (await post({deltaMetres:[.5,0,0]})).json();
+    assert.equal(collision.ok,false);
+    assert.match(collision.warnings[0],/intersection/);
+    assert.equal(store.snapshotId(),snapshotId);
+    const moved = await (await post({deltaMetres:[-.2,.11,0]})).json();
+    assert.equal(moved.revision,3);
+    assert.deepEqual(store.loadCurrentWorld().instances[0],{...base.instances[0],origin:[-200,110,0]});
+    assert.equal((await post({action:"delete",snapshotId})).status,409);
+    const copy = await (await post({action:"copy",deltaMetres:[0,1,0]})).json();
+    const next = store.loadCurrentWorld();
+    assert.equal(next.instances.length,3);
+    assert.deepEqual(next.instances[2],{...base.instances[0],id:copy.selected,origin:[-200,1110,0]});
+    assert.deepEqual(next.groups,base.groups);
+    assert.equal((await post({action:"delete"})).status,200);
+    const reduced = store.loadCurrentWorld();
+    assert.equal(reduced.instances.length,2);
+    assert.deepEqual(reduced.groups,[{...base.groups[0],instanceIds:["rack#2"]}]);
+    assert.equal(reduced.objects[obj.id].hash,obj.hash);
+    store.undo();
+    assert.deepEqual(store.loadCurrentWorld().groups,base.groups);
+    const branching = await (await post({action:"delete"})).json();
+    assert.match(branching.warnings[0],/redo history/);
+    assert.equal(store.info().currentRevision,4);
+    assert.equal((await (await post({action:"delete",confirmWarnings:true})).json()).revision,5);
+    assert.equal(store.listProposals().length,0);
   } finally { await app.close(); }
 });

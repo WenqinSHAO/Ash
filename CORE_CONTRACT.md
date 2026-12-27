@@ -120,6 +120,19 @@ fixture scenes.
 - Output is PNG plus metadata (view, bounds, opaque coverage). Renders for the
   model are size-capped (480×360 by default, up to 640 px per side).
 
+### Direct placement edits
+
+`POST /api/placement` requires the current project ID, snapshot ID, one
+instance ID and an action (`move`, `copy` or `delete`). Move and copy use
+a world-space `deltaMetres` triple rounded to the project grid. A copy has
+a fresh ID, the same model and yaw and no inherited collection memberships.
+Deletion removes collection references. No action updates the library model.
+A running agent, stale snapshot, wrong project or pending review prevents
+the edit. Geometry issues introduced by the edit, incomplete checks and
+discarding redo history return warnings before any write. The UI resends
+the same edit with `confirmWarnings:true` only after a second action.
+Each successful edit creates one accepted revision without a proposal.
+
 ### Scene lighting and agent control
 
 - `scene_lighting` works on a turn-local preview. `list` groups placements by
