@@ -52,10 +52,10 @@ These are local timings. Repeat with the same pose before and after lighting exp
 
 #### Branch 2 findings · `feature/light-atmosphere`
 
-Unlit remains the default. **Light** changes the current view and saves with its camera. Use Lit / Unlit or the lamp switch for a fixed-camera comparison. Before and After share the settings, with no automatic exposure. Diff and agent renders always use authored colours. There is no scene lighting revision or per-voxel material schema.
+Unlit remains the default. **Light** changes the current view and saves with its camera. Use Lit / Unlit or the lamp switch for a fixed-camera comparison. Before and After share the settings, with no automatic exposure. Diff and default agent renders use authored colours. There is no scene lighting revision or per-voxel material schema.
 
 - In apartment revision 56 the existing `pendant:bulb` part on `kitchen-pendant-black#1` made a useful source. Without visibility rays, the lamp illuminated upper cabinets through its own opaque shade. With them, the light reached the counter and table below. The wall, cutaway and roof fixtures isolate occlusion from other changes. Sky fill is an artistic ambient term and still reaches a closed room.
-- In Saint-Louis revision 10, cast tree shadows separated the canopies from the plaza. On the high flyover, 48% haze washed out the distant blocks. The Outdoors preset uses 24%. The background remains transparent. Voxel faces have hard shadow edges.
+- In Saint-Louis revision 10, cast tree shadows separated the canopies from the plaza. On the high flyover, 48% haze washed out the distant blocks. The initial Outdoors preset used 24% with a transparent background. Voxel faces have hard shadow edges.
 - Each worker reuses up to 150,000 shaded faces on the current snapshot. Changing the clip or light setup clears them. Haze stays per ray. No geometry buffers cross the worker boundary. Warm-cache tests compare with independent renders across projection, cut, quality and lamp changes.
 
 **Pan timings** in ms, median / p95. Each pass uses the Branch 1 camera benchmark protocol with 20 measured frames after warm-up, one sample per pixel, PNG encoding and the eye probe. Each row pair uses the same path. The lamp case uses 53% fill and power 1.6. Day uses the Outdoors preset. These are local worker timings, with cold setup, browser transport and input latency outside the measurement.
@@ -117,6 +117,34 @@ done
   Agent checks use scripted tool calls. Real-model precision and recall on
   unfamiliar models remain open. Track false positives, missed fixtures
   and corrected emitter boxes per distinct model before automating more.
+
+#### Branch 2 follow-up · Sky and time of day
+
+- The studio exposes presets, a clock, sky visibility and cloud cover.
+  Ash gets the same engine plus controls for cloud scale, opacity, seed,
+  stars and palette. A lighting preview can be checked from the supplied
+  camera, tried in chat and saved with a view or as the scene default.
+  Authored colours remain available for modelling and Diff.
+- The clock follows a fixed artistic east-to-west path. Clouds are static
+  at infinity and do not cast shadows. Lamps stay under explicit control.
+  No geometry, weather service or model call is needed to draw the sky.
+- Run `node tests/sky-bench.mjs /tmp/ash-sky` with local Saint-Louis
+  revision 10. The sheet shows 07:00, noon, 17:48 and 22:00 at the same
+  pose. Only the last tile switches on lamps. Also inspect the west-facing
+  sunset and Orbit PNGs. For the timing pass, hold the noon light and
+  camera path constant and vary only sky visibility. Timings include PNG
+  encoding over 20 angles after three warm-up frames. They exclude the
+  eye probe, transport and browser display.
+
+| Pan resolution | Hidden sky, median / p95 ms | Visible sky, median / p95 ms | Geometry pixels in each pass |
+|---|---:|---:|---:|
+| Moving 200 × 150 | 32.5 / 33.9 | 35.6 / 42.1 | 268,322 |
+| Settled 480 × 360 | 157.2 / 178.5 | 186.6 / 224.5 | 1,545,155 |
+
+Local timings vary with load and how much sky is visible. Cloud edits reuse
+cached surface shading. Recheck wide-open views before adding moving clouds
+or atmospheric effects. Scripted checks cover agent preview, independent
+lamp states, camera recall, transparent and opaque PNG pixels, and Diff.
 
 ### 3 · Navigation and physical behaviour
 

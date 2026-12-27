@@ -3,6 +3,7 @@
 // Each opaque pixel of layer z is the unit cube [x,x+1] × [y,y+1] × [z,z+1].
 // The default is one unlit ray per pixel. Presentation passes are opt-in.
 import { LAMP_RADIUS_M, makeShader, resolveLamps, type Source, type Lighting, type RenderItem, type Emitter, type Blocked } from "./lighting.ts";
+import { compositeSky } from "./sky.ts";
 import { multisample, type Sample } from "./sampling.ts";
 
 import {
@@ -556,7 +557,10 @@ function rendererForItems(items: RenderItem[], metres: number) {
   let activeLamps = 0;
   return (options: RenderOptions): RenderResult => {
     const [w,h] = validateSize(options.size);
-    const key = options.lighting ? JSON.stringify([options.lighting,options.clip]) :
+    // Background-only edits (e.g. cloud cover) can reuse cached face lighting.
+    const env = options.lighting?.environment;
+    const surface = env ? {...options.lighting,environment:{hour:env.hour,horizon:env.horizon}} : options.lighting;
+    const key = surface ? JSON.stringify([surface,options.clip]) :
       options.quality === "edges" ? "geometry" : undefined;
     if (key !== previous) {
       const lamps = resolveLamps(items,options.lighting,options.clip);
@@ -763,7 +767,12 @@ export function rendererForSnapshot(world: World) {
       order: i,
     };
   });
-  return rendererForItems(items, world.metersPerUnit ?? 1);
+  const render = rendererForItems(items, world.metersPerUnit ?? 1);
+  return (options: RenderOptions) => {
+    const frame = render(options);
+    compositeSky(frame,frame.meta,options.lighting);
+    return frame;
+  };
 }
 
 // --- picking -----------------------------------------------------------------

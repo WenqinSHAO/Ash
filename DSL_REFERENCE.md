@@ -238,10 +238,10 @@ return s;
 - **Heightmap terrain**: compute a height per `(x, y)` from `fbm2D`, then fill
   each column from `z = 0` up with strata (stone → dirt → top material) using
   `s.set`. Exposed side voxels become cut-away cliffs automatically.
-- **Directional colouring**: there is no renderer lighting; volume is read
-  from colour. Make voxels toward `+x`/`+y` (the front-right, where an iso
-  camera looks from) lighter and toward `-x`/`-y` darker, and make the highest
-  layers of each form lighter.
+- **Authored colour** stays readable in unlit inspections. Use material
+  variation for form and detail. Studio lighting adds shadows, lamps, sky
+  and atmospheric haze. Use the scene lighting controls for time of day
+  and clouds. Keep these out of voxel geometry.
 - **String stamps** for readable details: windows, faces, signs, book spines,
   markings — small, crisp, palette-mapped rows.
 - **Symmetry**: draw one side and call `mirrorX()` / `mirrorY()`.

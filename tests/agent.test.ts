@@ -1483,3 +1483,29 @@ test("requesting steps immediately after failure preserves the original referenc
   assert.equal(plan.request.selections?.[0].id,mark.id);
   assert.match(firstUserText(client.seen[0]),/cube#1/);
 });
+
+test("Ash can inspect a staged sky at the user camera while default renders stay authored", async () => {
+  const store = tempStore();
+  const demo = await runAgentTurn({store,userText:"bedroom",client:new MockDeepSeekClient()});
+  assert.ok(acceptAllRemaining(store,demo.proposalId!).ok);
+  const client = new ScriptedClient([
+    {name:"scene_lighting",args:{action:"adjust",environment:{hour:17.75,clouds:.6,visible:true,seed:9}}},
+    {name:"render_view",args:{camera:"user",appearance:"environment",size:[160,120]}},
+    {name:"render_view",args:{camera:"user",size:[160,120]}}, "Preview ready",
+  ]);
+  const {run,proposalId} = await runAgentTurn({store,client,userText:"Show a cloudy sunset",
+    viewport:{projection:"perspective",eyeMetres:[2,2,10],yaw:0,pitch:15,fov:70,width:160,height:120}});
+  assert.equal(proposalId,undefined);
+  assert.equal(store.loadSceneLight().version,0);
+  assert.equal(run.lightPreview?.environment?.hour,17.75);
+  const world = store.loadCurrentWorld();
+  const perspective = {eye:[2000,2000,10000] as [number,number,number],yaw:0,pitch:15,fov:70,near:30,far:300000};
+  for (const [i,appearance] of ["environment","authored"].entries()) {
+    const call = run.toolCalls[i+1];
+    const meta = JSON.parse(call.resultText!);
+    assert.equal(meta.appearance,appearance);
+    assert.equal(meta.sky,i===0 ? true : undefined);
+    const expected = renderWorld(world,{perspective,size:[160,120],lighting:i===0 ? run.lightPreview : undefined});
+    assert.ok(fs.readFileSync(path.join(store.root,call.renders![0])).equals(encodePng(expected)));
+  }
+});

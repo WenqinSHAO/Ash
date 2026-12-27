@@ -1,3 +1,4 @@
+import { adjustEnvironment } from "../core/environment.ts";
 import { lampsOf, lightTargets, switchFixtures, withLamps, type FixtureRule } from "../core/fixtures.ts";
 import { brightRegions, validateLighting, type Lighting } from "../core/lighting.ts";
 import type { World } from "../core/model.ts";
@@ -36,7 +37,7 @@ export function sceneLighting(world: World, current: Lighting, args: Record<stri
           inferredBoxes:group[0]?.automatic && !rule ? brightRegions(obj) : undefined} : {})};
     });
     const {sky,sun,azimuth,elevation,haze,shadows} = current;
-    return {text:JSON.stringify({sky,sun,azimuth,elevation,haze,shadows,rows,
+    return {text:JSON.stringify({sky,sun,azimuth,elevation,haze,shadows,environment:current.environment ?? null,rows,
       nextOffset:offset+rows.length<ids.length ? offset+rows.length : undefined})};
   }
 
@@ -76,10 +77,19 @@ export function sceneLighting(world: World, current: Lighting, args: Record<stri
       const matched = targets.filter(t=>all===true || t.objectId===objectId || ids.has(t.instanceId));
       if (!matched.length || instanceIds!==undefined && ids.size!==matched.length) throw Error("No matching fixture or unknown placement. List or classify first.");
       preview = switchFixtures(preview,matched,on,power);
-    } else if (!Object.keys(patch).length) throw Error("Provide an environment setting or lamp control");
+    } else if (!Object.keys(patch).length && args.environment === undefined) throw Error("Provide an environment setting or lamp control");
+    if (args.environment !== undefined) {
+      const env = args.environment;
+      if (!env || typeof env !== "object" || Array.isArray(env) || !Object.keys(env).length ||
+          Object.keys(env).some(k=>!["hour","visible","clouds","cloudOpacity","cloudScale","stars","seed","zenith","horizon"].includes(k))) {
+        throw Error("Expected an environment patch with known sky settings");
+      }
+      preview = adjustEnvironment(preview,env);
+    }
+    // Explicit overrides take priority over time-of-day defaults.
     preview = {...preview,...patch};
   } else throw Error("Expected list, classify or adjust");
   preview = validateLighting(preview);
-  return {preview,text:JSON.stringify({preview:true,fixtures:lightTargets(world,preview).length,
+  return {preview,text:JSON.stringify({preview:true,environment:preview.environment,fixtures:lightTargets(world,preview).length,
     enabled:lampsOf(preview).filter(l=>l.on && l.power).length,classified:preview.rules?.length ?? 0})};
 }

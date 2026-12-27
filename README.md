@@ -101,10 +101,18 @@ can carry forward the previous request, photos and current revision marks.
 
 ### Light and atmosphere
 
-- Click **☀ Light** above the viewport. **Daylight** starts with a clear
-  interior view. **Outdoors** adds distance haze for larger scenes. **Dusk**
-  lowers the sun and sky fill. Adjust direction and height to move the
-  shadows. **Unlit** shows the original colours. **Lit** recalls your setup.
+- In **Walk** or **Fly**, look towards the horizon and open **☀ Light**.
+  Try **Daylight**, **Outdoors**, **Dusk** or **Night**. Drag **Time of day**
+  to move the sun and change the colour of the sky and distant haze.
+  The clock leaves lamps alone. **Unlit** shows the original colours.
+  **Lit** recalls your setup.
+- **Show sky** controls the background. Adjust **Cloud cover** in Walk
+  or Fly. The sky stays in the same direction as you move. Orbit gets a
+  gradient. Top and isolated models keep a transparent background.
+- Open **Fine lighting controls** to change the shadows. **Sky fill**
+  brightens even a shaded face. **Sun strength** controls direct light
+  from the chosen direction. Moving the clock resets fill, sun and haze.
+  Daylight starts without haze for interiors.
 - For a lamp, select a bulb with **Part** on a placed model, then click
   **Use …** in Light. In the apartment kitchen, try the pendant's
   `pendant:bulb` part and lower Sky fill to about 53%. Toggle the lamp
@@ -124,7 +132,9 @@ can carry forward the previous request, photos and current revision marks.
 - **Ask Ash** drafts an editable request to review the fixtures by model.
   Send it to ask the agent to identify missing bulbs, refine emission
   regions or exclude false positives. You can also ask in scene chat,
-  “Turn on every street lamp at dusk and set their power to 1.2.”
+  “Show me dusk with thin streaks of cloud. Turn on the street lamps
+  at power 1.2 and check the result from here.” Ash can tune cloud scale
+  and opacity, stars, horizon and overhead colours, and inspect its preview.
   Click **Preview lighting** on the reply to try the result, or **Undo
   lighting preview** to return to the previous settings.
 - **Light → Save for scene** stores the light setup, model rules and
@@ -133,8 +143,11 @@ can carry forward the previous request, photos and current revision marks.
   start unlit. Saving a scene default leaves camera bookmarks independent.
 - **Views → Save current view** remembers the lighting, lamp and edge
   smoothing with the camera. These are display settings. They leave the
-  scene, agent images, picks and proposal Diff unchanged. Before and After
-  share a light setup. A missing or clipped source stops contributing.
+  scene, picks and proposal Diff unchanged. Before and After share a
+  light setup. A missing or clipped source stops contributing.
+- PNG captures include the visible sky. Check **Transparent PNG background**
+  under Light to omit the backdrop while retaining surface lighting and haze.
+  The saved view stays unchanged.
 - **Smooth edges when still** adds samples after movement stops. It can
   reveal thin details where a centre-ray pick still misses. **Sample entire
   PNG at 2×** traces four rays per output pixel on export, keeping the
@@ -161,7 +174,7 @@ Project data lives in the `--project` folder (created if missing): `project.json
 ### M1 in the box
 
 - **Local app** (`src/app/`) — the studio combines a scene and model browser, interactive viewport, plan progress, chat and a single composer for new requests and review comments. Select a proposal item to frame its edits and inspect or check them in isolation. Object editing has a separate sandboxed tab.
-- **Agent tools** (`src/agent/`) — `run_script` (density chosen per object; replaces or creates objects), `render_view` (draft/base/object PNGs returned to the model; `selection` frames the camera on a selection), `inspect_object` (stats + ASCII layer slices), `inspect_selection` (exact voxel bounds of a selection + optional ASCII slice restricted to selected voxels), `read_object_script` (read a generated object's script before precise edits), `annotate_parts` / `list_parts` (semantic parts: rooms, walls, doors, windows… as exact local voxel boxes, stored by object hash), `propose_object_edit` (Object-edit tab only: candidate summary + suggested name/id for saving as a new object), `plan_tasks` (adaptive: propose a user-validated step-by-step plan for genuinely large/multi-part work; saves pending plan without executing), `edit_scene` (atomic place/move/remove in metres), `read_reference`, `add_reference` (shows a web image to the user), `web_search`, `web_fetch`, `submit_proposal`.
+- **Agent tools** (`src/agent/`) — `scene_lighting` (preview sky, time and fixtures), `run_script` (density chosen per object; replaces or creates objects), `render_view` (draft/base/object PNGs returned to the model; `selection` frames the camera on a selection), `inspect_object` (stats + ASCII layer slices), `inspect_selection` (exact voxel bounds of a selection + optional ASCII slice restricted to selected voxels), `read_object_script` (read a generated object's script before precise edits), `annotate_parts` / `list_parts` (semantic parts: rooms, walls, doors, windows… as exact local voxel boxes, stored by object hash), `propose_object_edit` (Object-edit tab only: candidate summary + suggested name/id for saving as a new object), `plan_tasks` (adaptive: propose a user-validated step-by-step plan for genuinely large/multi-part work; saves pending plan without executing), `edit_scene` (atomic place/move/remove in metres), `read_reference`, `add_reference` (shows a web image to the user), `web_search`, `web_fetch`, `submit_proposal`.
 - **Thin DeepSeek harness** — streaming Chat Completions, images both ways (uploaded refs in, renders out), one turn at a time, 20-minute turn / 5-minute idle limits, budgets (16 scripts, 12 renders, 6 new references, 64 scene tool calls plus one reserved submission attempt, 48 object-edit tool calls, 48 model steps), full run records. **Adaptive plan mode / subtasks**: plan mode is not always on — small edits, questions and reference lookups go straight to direct tool use; for genuinely large or multi-part requests the lead calls `plan_tasks` to propose a plan (goal + 1–12 ordered subtasks, instructions up to 6000 chars, reference ids named in an instruction auto-attached when that step runs) and stops so the **user validates the plan** beside the composer and can approve (starts step 1), reject, or request changes (revised plan supersedes the old one). Each approved step runs as its own focused turn from the current accepted world and produces its own proposal; the user accepts/rejects each step's proposal before the next step can run (retry/skip/cancel available). Completed/rejected/cancelled plans leave the plan panel (summarized in History); step messages stay in chat with plan-step badges. No manual chunking by the user, and nothing is accepted all at once. `--mock` swaps in a scripted client for keyless demos/tests.
 - **Review engine** — draft overlay per turn, typed diff vs the frozen base, target locks, retryable out-of-order accepts, per-change/batch accept/reject, conflicts, one revision per accepted change/batch, undo/redo, previews generated automatically.
 - **Object library & sandboxed editing**: clicking a model in Models opens a sidebar **Inspector card** (thumbnail preview, stats, placements list with jump-to-placement, semantic part tree) without disturbing the viewport/chat; **Place in scene** adds a `Model · id` chip to the Scene composer, switches to Scene with tab highlighting synced, selects the model's existing placements as an instance selection group (reusing normal instance selection — highlighted/overlaid in the viewport and selected in the sidebar) and frames the camera on them, and lets you mark pins/areas and say where/how (the agent resolves placement and batch instructions like “all chairs like this”) and **Edit object** enters the full isolated Object-edit view (per-model `Object · id` chat tab, sandboxed candidate; `propose_object_edit` returns a summary and an agent-proposed name/id). Candidate review uses the viewport Before/After on the isolated model with save choices: update the model & all its placements (new object version), save as a new object using the agent’s proposed name/id (original and placements untouched), or discard.

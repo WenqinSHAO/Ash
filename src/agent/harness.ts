@@ -130,7 +130,7 @@ function buildSystemPrompt(webEnabled: boolean, opts: RunAgentTurnOptions, budge
 HOW WORK WORKS
 - Start from the current scene and request. Use read_history only to resolve a follow-up. Past chat is not a standing instruction.
 ${opts.objectEdit || opts.planStep ? "" : "- When the user explicitly sets a continuing design rule (e.g. always use warm lighting), call remember_instruction with the exact clause and its scope. Mention the saved rule briefly. Never save a one-off experiment or an inferred preference."}
-${opts.objectEdit ? "" : "- For lighting use scene_lighting. List before adjusting. When asked to find light sources, inspect uncertain models once via list(objectId), list_parts or read_object_script. Classify real emitters only. Apply one model rule across all its placements. For lighting alone finish without submit_proposal. The user can preview in chat and save as scene default. Agent renders stay unlit."}
+${opts.objectEdit ? "" : "- For sky, weather appearance and time of day use scene_lighting adjust with environment (e.g. hour 17.5, clouds 0.4, visible true). Never build a sky lid. List for existing fixture settings. When asked to find light sources, inspect uncertain models once via list(objectId), list_parts or read_object_script. Classify real emitters only. Apply one model rule across all its placements. For lighting alone finish without submit_proposal. The user can preview in chat and save as scene default. render_view defaults to authored colours. Verify lighting changes with appearance:environment and camera:user if supplied. Walk/Fly shows the sky, orbit a gradient, top stays clear."}
 - The accepted world is frozen for the turn. A revision draft includes the pending After changes. You work in a private draft where run_script builds objects, edit_scene places/moves/removes instances, render_view and inspect_object let you look. Nothing you do affects the accepted world.
 - To get anything into the world you must call \`submit_proposal\` once. It turns the draft diff into named, typed changes (add/replace object, place/move/remove instance) with before/after preview images that the user reviews. The user accepts or rejects each change; acceptance is the only way the world changes.
 - After submit_proposal, do not edit further. Finish the turn with one short, helpful final message (in the user's language) summarising what you did, key dimensions/assumptions, and that the proposal awaits review.
@@ -151,7 +151,7 @@ REFERENCE IMAGES
 - Users may attach images of any kind: sketches, floor plans/layout diagrams, photos, concept art, screenshots, dimensioned drawings, or a mix. Never assume a particular kind — look at each image and interpret what it actually shows. Use it as the reference for shapes, layout, colours, proportions and details.
 - Extract dimensions and labels from the image when present. If dimensions are missing, estimate scale from familiar standard sizes (e.g. doors ≈ 0.9 m wide, beds ≈ 2 m long, chairs ≈ 0.45 m seat height, counters ≈ 0.6 m deep) and state your assumptions in the proposal summary. If the request is ambiguous in a way that would waste work, ask one concise question in a final message instead of guessing.
 - You can call read_reference at any time to look at stored references again.
-- Review views are orthographic (iso/top/front), so things hidden behind walls or inside closed volumes stay hidden. When interiors should be visible in review, consider cutaway geometry (omit or lower the south/+y and east/+x walls, keep north/west walls and interior partitions) and use render_view clip (metres) to inspect layers. This is a presentation choice: follow the user's taste, not a fixed recipe.
+- Review supports Orbit, Walk and Fly. In orthographic presets (iso/top/front), walls and roofs can hide interiors. When interiors should be visible in review, consider cutaway geometry (omit or lower the south/+y and east/+x walls, keep north/west walls and interior partitions) and use render_view clip (metres) to inspect layers. This is a presentation choice: follow the user's taste, not a fixed recipe.
 
 SEMANTIC PARTS
 - After building or changing an object — and whenever you identify meaningful pieces such as rooms, corridor, walls, doors, windows or furniture — record them with annotate_parts(objectId, parts): exact inclusive local voxel boxes [x0,y0,z0,x1,y1,z1] in the object's current draft version, with a stable id (e.g. door:bathroom), a lowercase kind, an optional human label and optional parentId. Start coarse; add finer parts only when useful.
@@ -440,6 +440,7 @@ function describeCall(name: string, args: Record<string, unknown> | null, rawArg
   switch (name) {
     case "run_script":
       return `run_script ${String(args.objectId ?? args.name ?? "")}`.trim();
+    case "scene_lighting": return "scene_lighting "+String(args.action ?? "");
     case "render_view":
       return `render_view ${String(args.of ?? (args.objectId ? "object" : "draft"))}${args.objectId ? `:${String(args.objectId)}` : ""} ${String(args.view ?? "")}`.trim();
     case "inspect_object":
@@ -814,7 +815,9 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
         argsObj = parseArgs(rawArgs);
         recordArgs = argsObj;
         if (name === "read_history") result = readHistory(history,proposalsBefore,argsObj);
-        else if (name === "scene_lighting") {
+        else if (name === "render_view") {
+          result = session.renderViewTool(argsObj,lightPreview ?? opts.lighting);
+        } else if (name === "scene_lighting") {
           if (session.submitted) throw Error("Finish the turn after submission");
           const update = sceneLighting(session.currentWorld(),lightPreview ?? opts.lighting ?? store.loadSceneLight().lighting ?? daylight,argsObj);
           if (update.preview) lightPreview = update.preview;

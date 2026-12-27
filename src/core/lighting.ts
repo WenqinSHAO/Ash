@@ -3,6 +3,8 @@ import { cameraBasis, type Vec3 } from "./camera.ts";
 import { blue, green, red, rgba } from "./color.ts";
 import { localToWorldOffset, type AABB, type ObjectVersion, type Yaw } from "./model.ts";
 import { lampsOf, anchorKey, type FixtureRule } from "./fixtures.ts";
+import { environmentSettings, type Environment } from "./environment.ts";
+import { skyPalette } from "./sky.ts";
 import type { PartBox } from "./semantic.ts";
 
 export const LAMP_RADIUS_M = 5;
@@ -16,6 +18,7 @@ export interface Lamp {
   power: number;
 }
 export interface Lighting {
+  environment?: Environment;
   sky: number;
   sun: number;
   azimuth: number;
@@ -35,12 +38,13 @@ export function validateLighting(value: unknown): Lighting {
     return typeof s === "string" && s.length > 0 && s.length <= 160 && !/[\x00-\x1f]/.test(s);
   }
   if (!value || typeof value !== "object") throw Error("Expected lighting settings");
-  const {sky,sun,azimuth,elevation,haze,shadows,lamp,lamps,rules} = value as Lighting;
+  const {sky,sun,azimuth,elevation,haze,shadows,lamp,lamps,rules,environment} = value as Lighting;
   if (!range(sky,0,1.5) || !range(sun,0,1.5) || !range(azimuth,0,360) ||
       !range(elevation,5,90) || !range(haze,0,1) || typeof shadows !== "boolean") {
     throw Error("Invalid sky, sun or haze settings");
   }
   const settings: Lighting = {sky,sun,azimuth,elevation,haze,shadows};
+  if (environment !== undefined) settings.environment = environmentSettings(environment);
   if (lamps !== undefined && (!Array.isArray(lamps) || lamps.length>1024 || lamp !== undefined)) {
     throw Error("Expected at most 1024 light anchors");
   }
@@ -214,6 +218,10 @@ const byte = (n: number) => Math.min(255,Math.round(n));
 // keep surfaces stable in motion. Haze is evaluated per ray after the cache.
 export function makeShader(items: RenderItem[], metres: number, light: Lighting | undefined,
     lamps: Source[], blocked?: Blocked) {
+  const palette = light?.environment && skyPalette(light.environment);
+  const horizon = palette?.horizon ?? rgba(184,207,224);
+  const warmSun = palette?.warmth ?? 0;
+  const night = palette?.night ?? 0;
   const nearby = lamps.length > 4 ? nearbySources(lamps,metres) : () => lamps;
   const sun = cameraBasis(light?.azimuth ?? 0,light?.elevation ?? 45).forward.map(n => -n) as Vec3;
   const cache = light ? items.map(() => new Map<number,number>()) : [];
@@ -247,9 +255,9 @@ export function makeShader(items: RenderItem[], metres: number, light: Lighting 
       }
     }
     const lit = rgba(
-      byte(red(color)*(sky*.97+direct*1.08+warm)+glow*210),
-      byte(green(color)*(sky+direct+warm*.68)+glow*145),
-      byte(blue(color)*(sky*1.06+direct*.84+warm*.36)+glow*64));
+      byte(red(color)*(sky*(.97-.26*night)+direct*(1.08+.28*warmSun)+warm)+glow*210),
+      byte(green(color)*(sky*(1-.12*night)+direct*(1-.13*warmSun)+warm*.68)+glow*145),
+      byte(blue(color)*(sky*(1.06+.29*night)+direct*(.84-.35*warmSun)+warm*.36)+glow*64));
     // Bound a long walk across a large city. Start filling near the new
     // viewpoint after saturation so the cache cannot freeze on old streets.
     if (entries >= 150_000) {
@@ -278,6 +286,6 @@ export function makeShader(items: RenderItem[], metres: number, light: Lighting 
     const c = shade(item,hit,p,axis,sign);
     if (!light.haze) return c;
     const fog = 1-Math.exp(-depth*light.haze/160);
-    return rgba(byte(red(c)*(1-fog)+184*fog),byte(green(c)*(1-fog)+207*fog),byte(blue(c)*(1-fog)+224*fog));
+    return rgba(byte(red(c)*(1-fog)+red(horizon)*fog),byte(green(c)*(1-fog)+green(horizon)*fog),byte(blue(c)*(1-fog)+blue(horizon)*fog));
   };
 }

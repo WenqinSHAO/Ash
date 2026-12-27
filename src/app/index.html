@@ -499,6 +499,11 @@
   #lightTools section { border-top:1px solid var(--line); padding:12px 0; }
   #lightTools .row { display:flex; gap:5px; align-items:center; flex-wrap:wrap; }
   #lightTools .row button { flex:1; }
+  #lightTools summary { cursor:pointer; padding:10px 0 2px; color:var(--text); }
+  #lightTools .sky-times { display:grid; grid-template-columns:repeat(4,1fr); gap:3px; }
+  .sky-times button { padding:5px 1px; min-width:0; font-size:11px; }
+  .sky-times button::before { content:""; display:block; height:6px; margin:0 4px 5px; background:var(--sky-color); }
+  #lightTools #clock { background:linear-gradient(to right,#1a2348,#635d87 20%,#ffc677 26%,#69addc 45%,#69addc 60%,#ffb475 74%,#654575 80%,#1a2348); height:8px; appearance:none; cursor:pointer; }
   #lightTools input { accent-color:var(--accent); }
   #lightTools label { display:block; margin-top:9px; }
   #lightTools input[type=range] { width:100%; margin:5px 0 0; }
@@ -578,9 +583,26 @@
         <div class="row"><button id="saveSceneLight">Save for scene</button><button id="restoreSceneLight">Restore scene</button></div>
         <p id="ruleInfo" hidden></p>
         <section>
-          <div class="row"><button id="daylight">Daylight</button><button id="outdoor">Outdoors</button><button id="dusk">Dusk</button></div>
-          <div id="lightSliders"></div>
-          <label><input id="shadows" type="checkbox" /> Cast shadows</label>
+          <div class="sky-times">
+            <button id="daylight" style="--sky-color:#b4d8ee" title="Noon without haze">Daylight</button>
+            <button id="outdoor" style="--sky-color:#639bd4" title="Afternoon with distance haze">Outdoors</button>
+            <button id="dusk" style="--sky-color:#ffa56e">Dusk</button>
+            <button id="night" style="--sky-color:#515d9d">Night</button>
+          </div>
+          <label>Time of day <output id="clockValue"></output>
+            <input id="clock" type="range" min="0" max="24" step="0.25" /></label>
+          <div id="skyTools">
+            <label><input id="showSky" type="checkbox" /> Show sky</label>
+            <label id="cloudControl">Cloud cover <output id="cloudValue"></output>
+              <input id="cloudCover" type="range" min="0" max="100" /></label>
+            <p id="skyHint">Walk and Fly show clouds. Orbit uses a gradient. Top stays clear.</p>
+          </div>
+          <details>
+            <summary>Fine lighting controls</summary>
+            <div id="lightSliders"></div>
+            <label><input id="shadows" type="checkbox" /> Cast shadows</label>
+            <p>Moving the clock resets sun, sky fill and haze. Lamp switches stay as set.</p>
+          </details>
         </section>
         <section id="lampSection">
           <div class="hist-section">Warm lights</div>
@@ -597,6 +619,7 @@
         <section>
           <div class="hist-section">Detail</div>
           <label><input id="smoothEdges" type="checkbox" /> Smooth edges when still</label>
+          <label><input id="transparentPng" type="checkbox" /> Transparent PNG background</label>
           <label><input id="smoothPng" type="checkbox" /> Sample entire PNG at 2×</label>
           <p>Extra samples take longer. Moving views stay at native resolution.</p>
         </section>
@@ -736,6 +759,7 @@
 <div id="lightbox"><img id="lightboxImg" alt="" /></div>
 
 <script type="module">
+import { adjustEnvironment, clearDay } from "/environment.js";
 import { daylight, lightTargets, lampsOf, withLamps, switchFixtures, anchorKey } from "/fixtures.js";
 import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   navFloorHeight, bodyCollides as navBodyCollides, findWalkStart as navFindWalkStart,
@@ -777,7 +801,8 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
 
   let pendingReveal = "", fixtureFilter = false, fixtureModel = "", currentLamp = "";
   let savingLight = false, previousLook, lightEpoch = 0;
-  let light = {...daylight}, lit = false, smooth = false;
+  const defaultLook = {...adjustEnvironment(daylight,{hour:12}),haze:0};
+  let light = structuredClone(defaultLook), lit = false, smooth = false;
 
   const state = {
     data: null,
@@ -1060,7 +1085,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     if (!prev || prev.project.id !== data.project.id) {
       $("briefDialog").close();
       lightEpoch++;
-      light = structuredClone(data.sceneLight.lighting ?? daylight);
+      light = structuredClone(data.sceneLight.lighting ?? defaultLook);
       lit = data.sceneLight.enabled;
       smooth = fixtureFilter = false;
       currentLamp = fixtureModel = pendingReveal = "";
@@ -2330,12 +2355,25 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   };
   $("unlit").onclick = () => changeLight(false);
   $("lit").onclick = () => changeLight(true);
-  for (const [id,values] of Object.entries({
-    daylight, outdoor:{...daylight,haze:.24},
-    dusk:{...daylight,sky:.5,sun:.65,azimuth:255,elevation:14,haze:.15},
-  })) {
-    $(id).onclick = () => { Object.assign(light,values); changeLight(true); };
+  for (const [id,hour] of Object.entries({daylight:12,outdoor:14,dusk:17.75,night:22})) {
+    $(id).onclick = () => {
+      light = adjustEnvironment({...light,environment:undefined,shadows:true},{hour});
+      if (id==="daylight") light.haze = 0;
+      changeLight(true);
+    };
   }
+  $("clock").oninput = e => {
+    light = adjustEnvironment(light,{hour:Number(e.target.value)});
+    changeLight(true,true);
+  };
+  $("showSky").onchange = e => {
+    light = adjustEnvironment(light,{visible:e.target.checked});
+    changeLight(true);
+  };
+  $("cloudCover").oninput = e => {
+    light = adjustEnvironment(light,{clouds:Number(e.target.value)/100,visible:true});
+    changeLight(true,true);
+  };
   $("shadows").onchange = e => { light.shadows = e.target.checked; changeLight(true); };
   $("smoothEdges").onchange = e => { smooth = e.target.checked; changeLight(lit); };
 
@@ -2388,11 +2426,12 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   };
   $("restoreSceneLight").onclick = () => {
     const saved = state.data.sceneLight;
-    light = structuredClone(saved.lighting ?? daylight);
+    light = structuredClone(saved.lighting ?? defaultLook);
     changeLight(saved.enabled);
   };
   async function tryLighting(runId) {
     const project = state.data.project.id;
+    const previousSky = light.environment;
     try {
       if (previousLook?.runId === runId) {
         light = previousLook.light;
@@ -2407,7 +2446,10 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       }
       if (state.diff) compare("after");
       changeLight(lit);
-      showFixtures(true);
+      if (JSON.stringify(light.environment) !== JSON.stringify(previousSky)) {
+        state.tab = "light";
+        renderSidebar();
+      } else showFixtures(true);
       renderChat();
     } catch (e) { toast(e.message,true); }
   }
@@ -2419,13 +2461,24 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     $("lightButton").classList.toggle("active",lit && !diff);
     if (!open) return;
     $("lightHelp").textContent = diff ? "Diff stays unlit. Switch to Before or After to see these settings."
-      : "Save the look with a camera in Views. Diff always uses authored colours.";
+      : "Save as the scene default or with a camera in Views.";
     $("unlit").classList.toggle("active",!lit);
     $("lit").classList.toggle("active",lit);
     for (const [name,,,,step] of lightFields) {
       $(name).value = light[name];
-      $(name+"Value").textContent = step === 1 ? light[name]+"°" : Math.round(light[name]*100)+"%";
+      $(name+"Value").textContent = step === 1 ? Math.round(light[name]*10)/10+"°" : Math.round(light[name]*100)+"%";
     }
+    const env = light.environment ?? clearDay;
+    const minutes = Math.round(env.hour*60);
+    $("clock").value = env.hour;
+    $("clockValue").textContent = String(Math.floor(minutes/60)).padStart(2,"0")+":"+String(minutes%60).padStart(2,"0");
+    $("clock").setAttribute("aria-valuetext",$("clockValue").textContent);
+    $("skyTools").hidden = vp.mode === "object";
+    $("showSky").checked = !!light.environment?.visible;
+    $("cloudCover").value = Math.round(env.clouds*100);
+    $("cloudValue").textContent = $("cloudCover").value+"%";
+    $("cloudControl").hidden = state.cameraMode !== "walk" || !light.environment?.visible;
+    $("skyHint").hidden = state.cameraMode === "walk";
     $("shadows").checked = light.shadows;
     $("smoothEdges").checked = smooth;
     $("lampSection").hidden = vp.mode === "object";
@@ -2549,7 +2602,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     state.walkLooking = null;
     vp.meta = null;
     lit = !!v.lighting;
-    light = structuredClone(v.lighting ?? daylight);
+    light = structuredClone(v.lighting ?? defaultLook);
     smooth = !!v.quality;
     pairedRef = v.referenceId || "";
     $("viewOpacity").value = Math.round((v.opacity ?? 0.45)*100);
@@ -2581,6 +2634,11 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     if (c.projection !== "perspective") {
       q.set("scale",String(c.scalePxPerM * 1024/c.width));
       q.set("center",c.centerMetres.join(","));
+    }
+    if ($("transparentPng").checked && q.has("lighting")) {
+      const setup = JSON.parse(q.get("lighting"));
+      if (setup.environment) setup.environment.visible = false;
+      q.set("lighting",JSON.stringify(setup));
     }
     if ($("smoothPng").checked && !vp.meta.diff) q.set("quality","full");
     q.set("capture","1");

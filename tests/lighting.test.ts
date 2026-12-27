@@ -1,3 +1,6 @@
+import { cameraBasis, type Vec3 } from "../src/core/camera.ts";
+import { adjustEnvironment, clearDay } from "../src/core/environment.ts";
+import { skyPalette, skySampler } from "../src/core/sky.ts";
 import { sceneLighting } from "../src/agent/lighting.ts";
 import { fixtures, lampsOf, switchFixtures } from "../src/core/fixtures.ts";
 import { brightRegions } from "../src/core/lighting.ts";
@@ -204,4 +207,77 @@ test("agent classifies one model, targets repeated placements and refuses invali
   obj.hash = "changed";
   assert.equal(renderWorld(w,{...floorView,lighting:lit}).meta.activeLamps,0);
   assert.equal(fixtures(w,lit.rules).length,0);
+});
+
+test("time sets the sun and fill, keeps lamp choices and accepts finer agent adjustments", () => {
+  const w = room();
+  const base = {...sun,lamp};
+  const day = adjustEnvironment(base,{hour:12});
+  const night = adjustEnvironment(day,{hour:22});
+  assert.equal(day.azimuth,0);
+  assert.equal(night.sun,0);
+  assert.ok(night.sky < day.sky);
+  assert.equal(night.lamp,lamp);
+  assert.equal(validateLighting(base).environment,undefined);
+  assert.deepEqual(skyPalette({...clearDay,hour:24}),skyPalette({...clearDay,hour:0}));
+  const environment = {hour:17.75,clouds:.8,horizon:"#ffddee",cloudScale:2};
+  const dusk = sceneLighting(w,night,{action:"adjust",environment,sun:.2,haze:0}).preview!;
+  assert.equal(dusk.sun,.2);
+  assert.equal(dusk.haze,0);
+  assert.ok(dusk.elevation < day.elevation);
+  assert.equal(dusk.lamp?.on,true);
+  assert.equal(skyPalette(dusk.environment!).horizon,rgba(255,221,238));
+  const list = JSON.parse(sceneLighting(w,dusk,{action:"list"}).text);
+  assert.deepEqual(list.environment,{...clearDay,...environment});
+  for (const patch of [{hour:25},{hour:-1},{visible:"yes"},{seed:1.5},{stars:3},{cloudOpacity:-1},
+      {cloudScale:0},{clouds:null},{zenith:"#abcd"}]) {
+    assert.throws(()=>validateLighting({...sun,environment:{...clearDay,...patch}}));
+    assert.throws(()=>sceneLighting(w,day,{action:"adjust",environment:patch}));
+  }
+  assert.throws(()=>sceneLighting(w,day,{action:"adjust",environment:{rain:true}}));
+});
+
+test("perspective sky follows direction across positions, aligns with the sun and wraps at the west seam", () => {
+  const render = rendererForSnapshot(room());
+  const lighting = adjustEnvironment(sun,{hour:6,clouds:0});
+  const sample = skySampler(lighting,lighting.environment!);
+  const east = cameraBasis(90,lighting.elevation).forward.map(v=>-v) as Vec3;
+  assert.ok(red(sample.direction(east))>red(sample.direction([-east[0],0,east[2]])));
+  const cloudy = adjustEnvironment(lighting,{clouds:.65});
+  const skyAt = skySampler(cloudy,cloudy.environment!);
+  assert.equal(skyAt.direction([-.8,0,.6]),skyAt.direction([-.8,-0,.6]));
+  function view(x:number,light:Lighting,yaw=30) {
+    const frame = render({size:[96,64],lighting:light,
+      perspective:{eye:[x,0,3500],yaw,pitch:35,fov:55,near:1,far:300000}});
+    assert.equal(frame.meta.opaquePixels,0);
+    return frame.pixels;
+  }
+  const a = view(0,cloudy);
+  assert.ok(a.every(c=>alpha(c)===255));
+  assert.deepEqual(a,view(40000,cloudy));
+  assert.notDeepEqual(a,view(0,cloudy,90));
+  assert.notDeepEqual(a,view(0,adjustEnvironment(cloudy,{seed:999})));
+  assert.deepEqual(view(0,lighting),view(0,adjustEnvironment(cloudy,{cloudOpacity:0})));
+  const night = adjustEnvironment(lighting,{hour:22,stars:1});
+  assert.notDeepEqual(view(0,night),view(0,adjustEnvironment(night,{stars:0})));
+});
+
+test("sky fills uncovered samples only, leaving geometry, Diff, top and isolated backgrounds intact", () => {
+  const w = room();
+  const render = rendererForSnapshot(w);
+  const lighting = adjustEnvironment(sun,{hour:17.75});
+  const hidden = adjustEnvironment(lighting,{visible:false});
+  const opts: RenderOptions = {size:[64,48],camera:"iso",quality:"full"};
+  const a = render({...opts,lighting:hidden});
+  const b = render({...opts,lighting});
+  assert.deepEqual(a.meta,b.meta);
+  assert.ok(a.meta.opaquePixels>0 && a.meta.opaquePixels<a.pixels.length);
+  assert.ok(a.pixels.some(c=>alpha(c)>0 && alpha(c)<255));
+  assert.ok(b.pixels.every(c=>alpha(c)===255));
+  assert.notEqual(b.pixels[0],b.pixels.at(-1));
+  assert.equal(b.pixels[0],b.pixels[63]);
+  a.pixels.forEach((c,i)=>{if (alpha(c)===255) assert.equal(b.pixels[i],c);});
+  assert.deepEqual(render({...opts,lighting,camera:"top"}),render({...opts,lighting:hidden,camera:"top"}));
+  assert.deepEqual(renderObject(w.objects.floor,{...opts,lighting}),renderObject(w.objects.floor,{...opts,lighting:hidden}));
+  assert.deepEqual(renderComparison(w,w,{...opts,lighting}),renderComparison(w,w,opts));
 });

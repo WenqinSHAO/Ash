@@ -1,3 +1,5 @@
+import { daylight } from "../core/fixtures.ts";
+import type { Lighting } from "../core/lighting.ts";
 // One turn's working draft and tool runtime. Everything the agent edits lives
 // here, against a frozen base world; only submit_proposal turns the draft diff
 // into reviewable changes. Nothing in this file touches committed state.
@@ -322,7 +324,10 @@ export class TurnSession {
 
   // --- render_view ----------------------------------------------------------
 
-  renderViewTool(args: Record<string, unknown>): ToolResult {
+  renderViewTool(args: Record<string, unknown>, setup?: Lighting): ToolResult {
+    const appearance = args.appearance ?? "authored";
+    if (appearance !== "authored" && appearance !== "environment") return err("Choose authored or environment appearance.");
+    const lighting = appearance === "environment" ? setup ?? this.store.loadSceneLight().lighting ?? daylight : undefined;
     if (this.renderCount >= this.budgets.maxRenders) {
       return err(`Render budget reached (${this.budgets.maxRenders} per turn). Continue with what you have and submit.`);
     }
@@ -378,12 +383,12 @@ export class TurnSession {
         const scale = Math.min(size[0] / cam.width, size[1] / cam.height);
         size = [Math.max(1, Math.round(cam.width * scale)), Math.max(1, Math.round(cam.height * scale))];
         if (cam.projection === "perspective") {
-          result = renderWorld(world, { size, perspective: {
+          result = renderWorld(world, { lighting, size, perspective: {
             eye: cam.eyeMetres.map(v => this.fromMetres(v)) as [number, number, number],
             yaw: cam.yaw, pitch: cam.pitch, fov: cam.fov, near: this.fromMetres(0.03), far: this.fromMetres(300),
           } });
         } else {
-          result = renderWorld(world, { size, camera: {
+          result = renderWorld(world, { lighting, size, camera: {
             yaw: cam.yaw, elevation: cam.elevation,
             target: cam.centerMetres.map(v => this.fromMetres(v)) as [number, number, number],
             scale: cam.scalePxPerM * this.mpu * size[0] / cam.width,
@@ -409,6 +414,7 @@ export class TurnSession {
         if (elevation !== undefined) camera.elevation = elevation;
         if (target !== undefined) camera.target = target;
         result = renderObject(obj, {
+          lighting,
           camera: camera as { preset?: "iso"; yaw?: number; elevation?: number; target?: [number, number, number] },
           size,
           clip,
@@ -492,6 +498,7 @@ export class TurnSession {
           if (target !== undefined) camera.target = target;
         }
         result = renderWorld(world, {
+          lighting,
           camera: camera as { preset?: "iso"; yaw?: number; elevation?: number; target?: [number, number, number]; scale?: number },
           size,
           clip,
@@ -519,6 +526,9 @@ export class TurnSession {
       width: result.width,
       height: result.height,
       ...metaText,
+      appearance,
+      ...(lighting ? {hour:lighting.environment?.hour,activeLamps:result.meta.activeLamps ?? 0,
+        sky:!!lighting.environment?.visible && of!=="object" && result.meta.elevation!==90} : {}),
       saved: rel,
     };
     return ok(JSON.stringify(meta), dataUrl);

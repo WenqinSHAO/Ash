@@ -66,8 +66,8 @@ fixture scenes.
   grow when needed to limit index memory. The app uses a persistent worker
   for interactive rendering and PNG encoding. Camera changes reuse its snapshot.
 - Default output preserves authored colour, with a transparent background
-  unless a backdrop is requested. Picks always use pixel centres. Agent
-  renders, thumbnails and visible-pixel Diff use the unlit, single-ray path.
+  unless a backdrop is requested. Picks always use pixel centres. Thumbnails,
+  visible-pixel Diff and default agent renders use the unlit, single-ray path.
 - Optional `lighting` belongs to a project default or saved view. Sky fill,
   banded directional sun and warm point lights use world face normals. Sun
   angles follow the orbit camera convention. Shadow rays respect the same
@@ -79,6 +79,14 @@ fixture scenes.
   around the source. Elevated sources can reach up to 15 m. These are
   artistic approximations. Light and haze use metres in metric worlds. Orbit haze starts at
   the front of the projected scene bounds. Perspective uses eye distance.
+- Optional `lighting.environment` defines a deterministic directional sky.
+  Walk and Fly sample it by world ray direction. Orbit gets a gradient.
+  Top and isolated models stay clear. The compositor fills uncovered
+  sample weight after geometry rendering, leaving `opaquePixels`, picks and
+  Diff independent of sky visibility. Setting `visible:false` preserves
+  the time-dependent surface tint and haze colour for transparent PNGs.
+  Older lighting records without an environment retain their original
+  colours and transparent backgrounds.
 - Optional `quality` uses subpixel rays. `edges` refines a diagonal pair
   where colours disagree or depth, face or instance changes. `full` uses
   a 2 × 2 grid everywhere. Fractional output alpha represents sample
@@ -113,6 +121,18 @@ fixture scenes.
   model's anchor definitions. `adjust` accepts environment settings or
   switches and power for exactly one of `all:true`, `objectId` or
   `instanceIds`. No geometry proposal is needed for display settings.
+- `adjust` accepts a partial `environment`. Decimal `hour` (0–24) sets
+  ambient fill, direct strength, angle and haze. Explicit settings in
+  the same call take precedence. Lamp switches stay independent. The
+  remaining controls are `visible`, `clouds`, `cloudOpacity`, `stars`
+  (each intensity 0–1), `cloudScale` (0.25–4), integer `seed` (0–65535)
+  and optional `zenith` and `horizon` colours (#RRGGBB). The horizon
+  colour also tints distance haze.
+- `render_view` defaults to `appearance:"authored"`. Opt into
+  `appearance:"environment"` to inspect the staged preview, falling back
+  to the supplied studio setup, saved settings or baseline daylight.
+  Use `camera:"user"` with a supplied Walk or Fly viewport to check sky
+  direction and framing. Both modes share the existing render budget.
 - The result is stored on the run. Chat retrieves it on demand for review.
   Only explicit saves write scene defaults or bookmarks. Scene saves
   check the project, snapshot and lighting version. The render endpoint

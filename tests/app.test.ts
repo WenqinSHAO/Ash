@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { startAppServer } from "../src/app/server.ts";
+import { clearDay } from "../src/core/environment.ts";
 import { parseColor } from "../src/core/color.ts";
 import { encodePng, makeImage } from "../src/core/png.ts";
 import type { AgentClient, ModelMessage, ModelReply } from "../src/agent/deepseek.ts";
@@ -1289,10 +1290,12 @@ test("M1 app server: list, create and open projects", async () => {
     assert.equal(list1.root, root);
     assert.deepEqual(list1.projects.map((p: { id: string; current: boolean }) => [p.id, p.current]), [["first", true]]);
 
-    const lighting = {sky:.7,sun:.3,azimuth:210,elevation:40,haze:.2,shadows:true};
+    const lighting = {sky:.7,sun:.3,azimuth:210,elevation:40,haze:.2,shadows:true,environment:{...clearDay,hour:15,zenith:"#1122bb"}};
     const snapshotId = app.store.snapshotId();
     const save = {lighting,version:0,enabled:true,snapshotId,projectId:"first"};
     assert.equal((await post("/api/scene-light",{...save,lighting:{...lighting,sky:-1}})).status,400);
+    const invalid = {...lighting,environment:{...clearDay,cloudScale:0}};
+    assert.equal((await post("/api/scene-light",{...save,lighting:invalid})).status,400);
     assert.equal((await post("/api/scene-light",{...save,snapshotId:"stale"})).status,409);
     assert.equal((await post("/api/scene-light",save)).status,200);
     assert.equal((await post("/api/scene-light",save)).status,409);

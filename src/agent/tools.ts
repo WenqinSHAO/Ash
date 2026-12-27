@@ -49,6 +49,15 @@ export function buildToolSchemas(webEnabled: boolean, planningOnly = false): Ope
         sky:{type:"number",minimum:0,maximum:1.5},sun:{type:"number",minimum:0,maximum:1.5},
         azimuth:{type:"number",minimum:0,maximum:360},elevation:{type:"number",minimum:5,maximum:90},
         shadows:{type:"boolean"},haze:{type:"number",minimum:0,maximum:1},
+        environment:{type:"object",additionalProperties:false,
+          description:"World sky. Hour sets fill, sun angle and strength, and haze before explicit overrides. Keep lamps independent. Clouds control coverage. Colours use #RRGGBB.",
+          properties:{
+            hour:{type:"number",minimum:0,maximum:24},visible:{type:"boolean"},
+            clouds:{type:"number",minimum:0,maximum:1},cloudOpacity:{type:"number",minimum:0,maximum:1},
+            cloudScale:{type:"number",minimum:.25,maximum:4},stars:{type:"number",minimum:0,maximum:1},
+            seed:{type:"integer",minimum:0,maximum:65535},zenith:{type:"string"},horizon:{type:"string"},
+          }},
+
         rules:{type:"array",maxItems:32,items:{type:"object",additionalProperties:false,required:["objectId"],properties:{
           objectId:{type:"string"},exclude:{type:"boolean"},parts:{type:"array",items:{type:"string"}},
           boxes:{type:"array",items:{type:"array",minItems:6,maxItems:6,items:{type:"integer",minimum:0}}},
@@ -135,6 +144,7 @@ export function buildToolSchemas(webEnabled: boolean, planningOnly = false): Ope
         type: "object",
         additionalProperties: false,
         properties: {
+          appearance: {type:"string",enum:["authored","environment"],description:"Default authored is unlit. Environment renders the current lighting preview, including sky in Walk/Fly, gradient in orbit, transparent top and isolated objects."},
           camera: { type: "string", enum: ["user"], description: "Use the supplied viewport framing, including Walk/Fly perspective, for draft or base. Omit view, target and selection." },
           of: { type: "string", enum: ["draft", "base", "object"] },
           objectId: { type: "string" },

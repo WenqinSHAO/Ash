@@ -1,6 +1,7 @@
 // Optional browser smoke test. Uses a fresh Chrome profile and a disposable project.
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { inflateSync } from "node:zlib";
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
@@ -150,6 +151,8 @@ try {
   await click("#lightButton");
   await click("#daylight");
   await until("vpStats.innerText.endsWith(' · lit')");
+  await run("clock.value='17.75'; clock.dispatchEvent(new Event('input')); cloudCover.value=62; cloudCover.dispatchEvent(new Event('input'))");
+  await until("clockValue.textContent==='17:45' && cloudValue.textContent==='62%' && !cloudControl.hidden && vpCanvas.width===480 && performance.getEntriesByType('resource').some(e=>e.name.includes('w=480') && e.name.includes('17.75') && e.name.includes('0.62'))");
   // Pick at the centre of the lamp from the aligned perspective camera.
   const point = await run("(() => {const r=vpCanvas.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()");
   for (const type of ["mousePressed","mouseReleased"]) {
@@ -173,6 +176,9 @@ try {
   const saved = app.store.listViews()[0];
   assert.ok(models.includes(saved.lighting.lamp.instanceId));
   assert.equal(saved.lighting.shadows,true);
+  assert.equal(saved.lighting.environment.hour,17.75);
+  assert.equal(saved.lighting.environment.clouds,.62);
+  assert.equal(saved.lighting.environment.visible,true);
   assert.equal(saved.quality,"edges");
   assert.equal(saved.mode,"walk");
   assert.equal(saved.camera.fov,61);
@@ -250,6 +256,29 @@ try {
   assert.equal(shot.quality,"full");
   assert.equal(shot.view,"proposal");
   assert.ok(shot.sceneKey.endsWith("|"+itemId));
+  function hasClearPixel(bytes) {
+    // Ash emits a single IDAT chunk with no row filters.
+    const start = 45+bytes.readUInt32BE(33);
+    assert.equal(bytes.toString("ascii",start+4,start+8),"IDAT");
+    const raw = inflateSync(bytes.subarray(start+8,start+8+bytes.readUInt32BE(start)));
+    for (let y=0;y<768;y++) for (let x=0;x<1024;x++) {
+      if (!raw[y*4097+x*4+4]) return true;
+    }
+    return false;
+  }
+  assert.equal(hasClearPixel(png),false);
+  fs.renameSync(path.join(tmp,download),path.join(tmp,"first-shot.bin"));
+  await click("#lightButton");
+  await click("#transparentPng");
+  await click('[data-tab="views"]');
+  await click("#capturePng");
+  const second = await waitFor(()=>fs.readdirSync(tmp).find(f=>f.endsWith(".png")),"transparent PNG");
+  const clearPng = fs.readFileSync(path.join(tmp,second));
+  const clearShot = JSON.parse(clearPng.toString("utf8",49,41+clearPng.readUInt32BE(33)));
+  assert.equal(clearShot.lighting.environment.visible,false);
+  assert.equal(clearShot.lighting.environment.hour,17.75);
+  assert.equal(hasClearPixel(clearPng),true);
+  assert.equal(app.store.listViews()[0].lighting.environment.visible,true);
   await click("#reviewActions .accept");
   await until("reviewScope.options.length===2 && reviewScope.value && reviewActions.querySelector('.reject:enabled') !== null");
   assert.equal(app.store.loadCurrentWorld().instances.length,2);
@@ -337,8 +366,19 @@ try {
   assert.equal(app.store.loadSceneLight().version,1);
   await click(".light-preview");
   await until("vpStats.innerText.includes('128 lights')");
+  turns.push([
+    ["scene_lighting",{action:"adjust",environment:{hour:22,clouds:.2,stars:.85}}],
+    ["render_view",{camera:"user",appearance:"environment",size:[160,120]}],
+  ]);
+  await run("chatInput.value='Preview a starry night'; chatInput.dispatchEvent(new Event('input')); sendBtn.click()");
+  await until("document.querySelectorAll('.light-preview').length===2");
+  await run("document.querySelectorAll('.light-preview')[1].click()");
+  await until("!lightTools.hidden && clockValue.textContent==='22:00' && showSky.checked && cloudValue.textContent==='20%'");
+  assert.equal(app.store.loadSceneLight().lighting.environment.hour,12);
+  await run("document.querySelectorAll('.light-preview')[1].click()");
+  await until("!lightTools.hidden && clockValue.textContent==='12:00' && vpStats.innerText.includes('128 lights')");
   assert.deepEqual(errors,[]);
-  console.log("Studio passed · brief, plan, Walk/Fly, lighting, lamp, fixture batch, agent lighting preview, stable stats, smoothing, bookmarks, overlay, PNG, scoped comment, picks, separate outlines, item comparison, accept, reject, step progression");
+  console.log("Studio passed · brief, plan, Walk/Fly, time of day, opaque and transparent sky exports, lighting, lamp, fixture batch, agent lighting preview, stable stats, smoothing, bookmarks, overlay, PNG, scoped comment, picks, separate outlines, item comparison, accept, reject, step progression");
 } finally {
   ws?.close();
   chrome.kill();

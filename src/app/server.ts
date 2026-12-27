@@ -34,6 +34,7 @@ import { encodePng, withCameraMetadata } from "../core/png.ts";
 import { reviewGroups, reviewItems } from "../agent/review-items.ts";
 import { ViewportRenderer } from "./viewport.ts";
 import { groupSummaries } from "../core/groups.ts";
+import { compositeSky } from "../core/sky.ts";
 import { validateLighting, type Lighting } from "../core/lighting.ts";
 import { WALK_PRESETS } from "../core/walk.ts";
 import { instanceBoundsMetres, probe } from "../core/spatial.ts";
@@ -199,6 +200,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
   const model = mock ? "mock-apartment" : configuredDeepSeekModel();
   const visionCapable = mock ? true : modelSupportsVision(model);
   const webEnabled = webToolsEnabledFromEnv();
+  const environmentModule = stripTypeScriptTypes(fs.readFileSync(path.join(HERE, "../core/environment.ts"), "utf8"));
   const fixturesModule = stripTypeScriptTypes(fs.readFileSync(path.join(HERE, "../core/fixtures.ts"), "utf8"));
   const walkModule = stripTypeScriptTypes(fs.readFileSync(path.join(HERE, "../core/walk.ts"), "utf8"));
   const indexHtml = fs.readFileSync(INDEX_HTML_PATH, "utf8");
@@ -392,7 +394,13 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       try { light = JSON.parse(url.searchParams.get("lighting")!); }
       catch { throw new HttpError(400, "Invalid lighting JSON"); }
     }
-    const style = diff ? {} : presentation(light, url.searchParams.get("quality") ?? undefined);
+    const style = presentation(diff ? undefined : light, diff ? undefined : url.searchParams.get("quality") ?? undefined);
+    if (view === "object" && style.lighting?.environment) style.lighting.environment.visible = false;
+    function emptyFrame(elevation: number, perspective?: {yaw:number;pitch:number;fov:number}) {
+      const frame = {width:w, height:h, pixels:new Uint32Array(w*h)};
+      compositeSky(frame,{elevation,perspective},style.lighting);
+      return encodePng(frame);
+    }
     const mpu = world.metersPerUnit ?? 1;
     const key = sceneKey(proposalId, item);
     const object = objectId ? world.objects[objectId] : undefined;
@@ -422,7 +430,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       try {
         if (!world.instances.length && !(diff && accepted.instances.length)) {
           const cam = resolvePerspectiveCamera(perspective);
-          return { png: encodePng({width:w, height:h, pixels:new Uint32Array(w*h)}),
+          return { png: emptyFrame(0,cam),
             meta:{ ...style, view, proposalId, sceneKey:key, projection:"perspective", eyeMetres:eyeM,
               yaw:cam.yaw, pitch:cam.pitch, fov:cam.fov, nearMetres:nearM, farMetres:farM,
               width:w, height:h, opaquePixels:0, ms:0, diff } };
@@ -475,7 +483,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
     }
     const clip: [number, number] | undefined = clipM ? [clipM[0] / mpu, clipM[1] / mpu] : undefined;
     if (!world.instances.length && !(diff && accepted.instances.length) && center && scalePerM) {
-      return { png: encodePng({width:w, height:h, pixels:new Uint32Array(w*h)}),
+      return { png: emptyFrame(elevation ?? 35),
         meta: { ...style, sceneKey:key, view, proposalId, width:w, height:h, yaw:yaw ?? 45,
           elevation:elevation ?? 35, scale:scalePerM, center, opaquePixels:0, ms:0, clipMetres:clipM } };
     }
@@ -939,9 +947,9 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         sendJson(res,200,{lighting:run.lightPreview});
         return;
       }
-      if (url.pathname === "/walk.js" || url.pathname === "/fixtures.js") {
+      if (url.pathname === "/walk.js" || url.pathname === "/fixtures.js" || url.pathname === "/environment.js") {
         res.writeHead(200, { "Content-Type": "text/javascript", "Cache-Control": "no-store" });
-        res.end(url.pathname === "/walk.js" ? walkModule : fixturesModule);
+        res.end(url.pathname === "/walk.js" ? walkModule : url.pathname === "/fixtures.js" ? fixturesModule : environmentModule);
         return;
       }
       if (url.pathname === "/api/checks") {
@@ -1627,6 +1635,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       const item = itemId(body.reviewId);
       const reviewChangeIds = item ? scopedProposal(proposal, item).changes.map(c => c.id) : undefined;
       const { selectionGroups: commentSelections, modelRefs, refIds, viewport } = messageContext(body, proposalId);
+      const {lighting} = presentation(body.lighting,undefined);
       const runId = newId("run");
       const client = makeClient();
       activeRun = { id: runId, startedAt: new Date().toISOString(), request: `Revise ${proposalId}: ${text.slice(0, 240)}`, activity: [] };
@@ -1636,7 +1645,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         runId,
         userText: text,
         referenceIds: refIds,
-        viewport, modelRefs,
+        viewport, modelRefs, lighting,
         revisingProposalId: proposalId, reviewChangeIds,
         ...(commentSelections.length ? { selections: commentSelections } : {}),
         client,
