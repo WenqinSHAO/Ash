@@ -429,6 +429,15 @@
   #placementDelta input { width:59px; background:var(--bg); color:var(--text); border:1px solid var(--line); font:11px var(--mono); padding:4px; }
   #placementHint { display:block; margin:4px 0; color:var(--muted); overflow-wrap:anywhere; }
   #vpCanvas.placing { cursor:move; }
+  #vpCanvas.lifting { cursor:ns-resize; }
+  #heightHandle {
+    position:absolute; transform:translate(-50%,-50%); pointer-events:none; user-select:none;
+    color:#79ffe4; background:#132b2c; border:1px solid currentColor; border-radius:3px;
+    font:bold 17px/23px var(--mono); width:23px; text-align:center;
+  }
+  #heightHandle::after {
+    content:""; position:absolute; left:50%; top:100%; height:9px; border-left:2px solid currentColor;
+  }
   #eyeWarning { position:absolute; top:6px; left:6px; background:#141414e6; color:var(--amber); padding:4px 8px; pointer-events:none; }
   #diffLegend { position:absolute; left:6px; bottom:6px; background:#141414e6; padding:5px 8px; pointer-events:none; font:11px var(--mono); color:var(--muted); }
   #diffLegend span:nth-child(1) { color:#5debb6; }
@@ -716,6 +725,7 @@
           <img id="viewPhoto" hidden alt="" />
           <button id="hidePhoto" type="button" hidden title="Remove photo overlay"></button>
           <canvas id="vpOverlay" width="800" height="600"></canvas>
+          <span id="heightHandle" hidden aria-hidden="true">↕</span>
           <div id="placementTools" hidden>
             <strong id="placementLabel"></strong>
             <span id="placementActions">
@@ -3438,7 +3448,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     const target = placementTarget();
     if (placementEdit && (placementEdit.target.id!==target?.id || placementEdit.snapshotId!==state.data.revision.snapshotId)) placementEdit = null;
     $("placementTools").hidden = !target;
-    canvasEl.classList.toggle("placing", !!placementEdit && placementEdit.action!=="delete");
+    if (!placementEdit) placementCursor();
     if (!target) return;
     const edit = placementEdit;
     $("placementLabel").textContent = target.id;
@@ -3451,7 +3461,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     const warning = edit.warnings?.length;
     $("placementHint").textContent = warning ? edit.warnings.slice(0,2).join(" · ")+(warning>2 ? " +"+(warning-2) : "") :
       deleting ? "Remove this placement? The model stays in the library." :
-      "Drag to slide · Shift-drag to lift · offsets in cm";
+      "Drag box to slide · ↕ or Shift-drag to lift · drag outside to "+(state.cameraMode==="walk" ? "look" : "orbit")+" · cm";
     $("placementHint").classList.toggle("warn", !!warning);
     const verb = {move:"Move",copy:"Copy",delete:"Delete"}[edit.action];
     $("placementApply").textContent = verb+(warning ? " anyway" : "");
@@ -3509,10 +3519,61 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     }
   };
 
+  function previewBounds() {
+    const edit = placementEdit;
+    if (!edit || edit.action==="delete" || !edit.delta.every(Number.isFinite)) return;
+    const {originMetres,footprintMetres,heightMetres} = edit.target;
+    const min = originMetres.map((v,k)=>v+edit.delta[k]);
+    return {min,max:[min[0]+footprintMetres[0],min[1]+footprintMetres[1],min[2]+heightMetres]};
+  }
+
+  // Intersect the pointer ray with the translated box. A screen rectangle
+  // would also grab empty corners of its silhouette when viewed diagonally.
+  function placementHit(e) {
+    const bounds = previewBounds();
+    const meta = vp.meta;
+    if (!bounds || !meta || placementSaving || e.altKey || !cameraForSelection()) return;
+    const handle = $("heightHandle");
+    if (!handle.hidden) {
+      const r = handle.getBoundingClientRect();
+      if (e.clientX>=r.left && e.clientX<=r.right && e.clientY>=r.top && e.clientY<=r.bottom) return "lift";
+    }
+    const rect = canvasEl.getBoundingClientRect();
+    const x = ((e.clientX-rect.left)/rect.width-.5)*meta.width;
+    const y = (.5-(e.clientY-rect.top)/rect.height)*meta.height;
+    const perspective = meta.projection==="perspective";
+    const b = perspective ? perspectiveBasisJS(meta.yaw,meta.pitch) : basis(meta.yaw,meta.elevation);
+    const scale = perspective ? meta.height/(2*Math.tan(meta.fov*Math.PI/360)) : meta.scale;
+    let near = perspective ? meta.nearMetres ?? .03 : -Infinity;
+    let far = perspective ? meta.farMetres ?? Infinity : Infinity;
+    for (let k=0;k<3;k++) {
+      const offset = (x*b.right[k]+y*b.up[k])/scale;
+      const origin = perspective ? meta.eyeMetres[k] : meta.center[k]+offset;
+      const dir = b.forward[k]+(perspective ? offset : 0);
+      if (Math.abs(dir)<1e-10) {
+        if (origin<bounds.min[k] || origin>bounds.max[k]) return;
+      } else {
+        const a = (bounds.min[k]-origin)/dir, c = (bounds.max[k]-origin)/dir;
+        near = Math.max(near,Math.min(a,c));
+        far = Math.min(far,Math.max(a,c));
+        if (near>far) return;
+      }
+    }
+    return e.shiftKey ? "lift" : "slide";
+  }
+
+  function placementCursor(hit) {
+    canvasEl.classList.toggle("placing",hit==="slide");
+    canvasEl.classList.toggle("lifting",hit==="lift");
+  }
+
   function startPlacementDrag(e) {
     const edit = placementEdit;
     if (!edit || e.button!==0) return false;
-    if (placementSaving || edit.action==="delete" || !settledCamera()) return true;
+    const hit = placementHit(e);
+    if (!hit) return false;
+    if (!settledCamera()) return true;
+    placementCursor(hit);
     const meta = vp.meta;
     const perspective = meta.projection==="perspective";
     const b = perspective ? perspectiveBasisJS(meta.yaw,meta.pitch) : basis(meta.yaw,meta.elevation);
@@ -3525,7 +3586,12 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     // Bound the foreshortening and retain a usable depth axis in front view.
     const slope = perspective ? Math.atan2(meta.eyeMetres[2]-anchor[2],Math.max(.3,depth)) : meta.elevation*Math.PI/180;
     const divisor = (slope<0 ? -1 : 1)*Math.max(.35,Math.abs(Math.sin(slope)));
-    edit.drag = {pointer:e.pointerId,x:e.clientX,y:e.clientY,start,right:b.right,pixelsPerMetre,divisor,lift:e.shiftKey};
+    const lift = hit==="lift";
+    // In a side view keep the handle under the pointer. From directly
+    // above, use screen distance because the height axis projects to a point.
+    const verticalScale = Math.abs(b.up[2])>.35 ? Math.abs(b.up[2]) : 1;
+    edit.drag = {pointer:e.pointerId,x:e.clientX,y:e.clientY,start,right:b.right,
+      pixelsPerMetre:lift ? pixelsPerMetre*verticalScale : pixelsPerMetre,divisor,lift};
     canvasEl.setPointerCapture(e.pointerId);
     e.preventDefault();
     return true;
@@ -3541,14 +3607,29 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     updatePlacementOffset();
   }
   function drawPlacementPreview(ctx,meta) {
-    const edit = placementEdit;
-    if (!edit || edit.action==="delete" || !edit.delta.every(Number.isFinite) || !edit.delta.some(Boolean)) return;
-    const bounds = instanceSelectionBounds([edit.target.id]);
+    const bounds = previewBounds();
     if (!bounds) return;
-    for (const key of ["min","max"]) bounds[key] = bounds[key].map((v,k)=>v+edit.delta[k]);
-    drawSelectionGroup(ctx,{kind:"instances",preview:true,placements:[{bounds,id:edit.action==="copy" ? "Copy" : "Move"}]},1,meta);
+    drawSelectionGroup(ctx,{kind:"instances",preview:true,placements:[{bounds,id:placementEdit.action==="copy" ? "Copy" : "Move"}]},1,meta);
+    // Keep the lift target a fixed size in CSS pixels at both render resolutions.
+    const top = projectMetres([(bounds.min[0]+bounds.max[0])/2,(bounds.min[1]+bounds.max[1])/2,bounds.max[2]],meta);
+    if (!top) return;
+    const handle = $("heightHandle");
+    const x = top[0]*canvasEl.clientWidth/meta.width;
+    let highest = top[1];
+    for (const x of [bounds.min[0],bounds.max[0]]) for (const y of [bounds.min[1],bounds.max[1]]) {
+      const corner = projectMetres([x,y,bounds.max[2]],meta);
+      if (corner) highest = Math.min(highest,corner[1]);
+    }
+    const y = highest*canvasEl.clientHeight/meta.height;
+    if (x<0 || x>canvasEl.clientWidth || y<0 || y>canvasEl.clientHeight) return;
+    handle.style.left = x+"px";
+    handle.style.top = Math.max(13,y-21)+"px";
+    handle.hidden = false;
   }
-  canvasEl.addEventListener("lostpointercapture",()=>{ if (placementEdit) placementEdit.drag = null; });
+  canvasEl.addEventListener("lostpointercapture",e=>{
+    if (placementEdit?.drag?.pointer===e.pointerId) placementEdit.drag = null;
+  });
+  canvasEl.addEventListener("pointerleave",()=>placementCursor());
 
   function cameraForSelection() {
     const meta = vp.meta;
@@ -3767,6 +3848,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   }
 
   function drawOverlay() {
+    $("heightHandle").hidden = true;
     renderPlacementTools();
     const overlay = $("vpOverlay");
     if (!overlay) return;
@@ -3790,7 +3872,9 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       ctx.strokeRect(x, y, w, h);
       ctx.restore();
     }
-    state.selections.forEach((g, idx) => { if (g.sceneKey === meta.sceneKey) drawSelectionGroup(ctx, g, idx, meta); });
+    if (!previewBounds() || placementEdit.delta.some(Boolean)) {
+      state.selections.forEach((g, idx) => { if (g.sceneKey === meta.sceneKey) drawSelectionGroup(ctx, g, idx, meta); });
+    }
     drawPlacementPreview(ctx,meta);
   }
 
@@ -3992,11 +4076,12 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
 
   canvasEl.addEventListener("contextmenu", (e) => e.preventDefault());
   canvasEl.addEventListener("pointerdown", (e) => {
-    if (startPlacementDrag(e)) return;
+    if (placementEdit?.drag || startPlacementDrag(e)) return;
+    placementCursor();
     if (state.cameraMode === "walk") {
       if (!state.walkPose) return;
       if (e.button !== 0 && e.button !== 2) return;
-      if (state.selectMode === "area" && e.button === 0 && !e.shiftKey) {
+      if (!placementEdit && state.selectMode === "area" && e.button === 0 && !e.shiftKey) {
         const pStart = pixelFromEvent(e);
         if (!pStart) return;
         vp.dragging = {
@@ -4029,7 +4114,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     }
     if (!vp.nav || !vp.meta) return;
     if (e.button !== 0 && e.button !== 1 && e.button !== 2) return;
-    if (state.selectMode === "area" && e.button === 0 && !e.shiftKey) {
+    if (!placementEdit && state.selectMode === "area" && e.button === 0 && !e.shiftKey) {
       if (vp.mode !== "accepted" && vp.mode !== "proposal") return;
       const pStart = pixelFromEvent(e);
       if (!pStart) return;
@@ -4065,6 +4150,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   });
   canvasEl.addEventListener("pointermove", (e) => {
     if (placementEdit?.drag) return dragPlacement(e);
+    if (placementEdit && !vp.dragging && !state.walkLooking) placementCursor(placementHit(e));
     if (state.cameraMode === "walk") {
       if (vp.dragging && vp.dragging.mode === "area" && e.pointerId === vp.dragging.pointerId) {
         const cur = pixelFromEvent(e);
@@ -4082,7 +4168,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
         look.x = e.clientX;
         look.y = e.clientY;
         state.walkPose.yaw = (((state.walkPose.yaw - dx * 0.22) % 360) + 360) % 360;
-        state.walkPose.pitch = clamp(state.walkPose.pitch - dy * 0.22, -85, 85);
+        state.walkPose.pitch = clamp(state.walkPose.pitch - dy * 0.22, -90, 90);
         requestViewport(true);
         scheduleWalkSettle(160);
       }
@@ -4127,7 +4213,10 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   });
   function endVpDrag(e) {
     if (placementEdit?.drag) {
-      if (!e || e.pointerId===placementEdit.drag.pointer) placementEdit.drag = null;
+      if (!e || e.pointerId===placementEdit.drag.pointer) {
+        placementEdit.drag = null;
+        placementCursor(e && placementHit(e));
+      }
       return;
     }
     if (state.cameraMode === "walk") {
@@ -4159,7 +4248,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
         if (
           e &&
           e.type === "pointerup" &&
-          !look.moved &&
+          !placementEdit && !look.moved &&
           look.startPx &&
           (state.selectMode === "object" || state.selectMode === "part" || state.selectMode === "pin")
         ) {
@@ -4198,7 +4287,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       }
       return;
     }
-    if (e && e.type === "pointerup" && !d.moved && (state.selectMode === "object" || state.selectMode === "part" || state.selectMode === "pin")) {
+    if (e && e.type === "pointerup" && !placementEdit && !d.moved && (state.selectMode === "object" || state.selectMode === "part" || state.selectMode === "pin")) {
       clearTimeout(vp.settleTimer);
       void handleViewportClick(d);
       return;
@@ -4213,6 +4302,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   canvasEl.addEventListener("wheel", (e) => {
     if (state.cameraMode === "walk" || !vp.nav?.center || !vp.meta?.scale) return;
     e.preventDefault();
+    if (placementEdit?.drag) return;
     const meta = vp.meta;
     const rect = canvasEl.getBoundingClientRect();
     const W = meta.width, H = meta.height;
@@ -4700,8 +4790,11 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     if (state.cameraMode === "walk") {
       const eye = walkEyeMetres();
       const [x,y,z] = bounds.min.map((v,i) => (v+bounds.max[i])/2 - eye[i]);
-      state.walkPose.yaw = (Math.atan2(-x,-y)*180/Math.PI + 360)%360;
-      state.walkPose.pitch = clamp(Math.atan2(z,Math.hypot(x,y))*180/Math.PI,-85,85);
+      // Preserve heading directly overhead. A pitch cap would leave small
+      // targets off-centre when looking almost straight down at the preview.
+      const distance = Math.hypot(x,y);
+      if (distance>1e-6) state.walkPose.yaw = (Math.atan2(-x,-y)*180/Math.PI + 360)%360;
+      state.walkPose.pitch = Math.atan2(z,distance)*180/Math.PI;
       requestViewport(false);
       return;
     }
@@ -4712,7 +4805,8 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
 
   function focusSelection() {
     if (state.chatTab !== "scene") return;
-    const parts = state.selections.filter(g => g.proposalId === currentProposalViewId())
+    const preview = previewBounds();
+    const parts = preview ? [preview] : state.selections.filter(g => g.proposalId === currentProposalViewId())
       .flatMap(g => g.boundsMetres ? [g.boundsMetres] : (g.placements || []).map(p => p.bounds));
     if (!parts.length) return toast("Select something in this view to focus.", false);
     frameBounds({

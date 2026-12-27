@@ -106,12 +106,15 @@ Select **one** placement with **Object** in the viewport or click its row in
 **Move**, **Copy** and **Delete**. These edits work locally without an agent
 turn. Each committed edit creates a revision you can Undo and Redo.
 
-- Choose **Move** or **Copy**. Drag on the canvas to slide the outline at the
-  current height. Shift-drag to lift or lower. Enter exact X, Y and Z offsets
-  in centimetres for precise placement. X increases east, Y south and Z up.
-  The original stays visible until you apply the edit. The preview is a
-  bounding box. Dragging uses the current camera scale and does not snap to
-  surfaces.
+- Choose **Move** or **Copy**. Drag inside the turquoise preview box to
+  slide it at its current height. Drag the **↕** handle or Shift-drag the box
+  to lift or lower it. Enter exact X, Y and Z offsets in centimetres for
+  precise placement. X increases east, Y south and Z up. The original
+  stays visible until you apply the edit. There is no surface snapping.
+- Drag outside the box to orbit or look around. The gesture follows where
+  you started the drag, even when crossing the box. In Orbit, Shift-drag
+  outside to pan. Alt-drag rotates even over a large box. **Focus** or
+  **F** frames the preview. Switch views to check alignment before applying.
 - Click **Move** or **Copy** again to commit. A copy shares the source model
   and orientation and has its own identity. Collection memberships and
   individual lamp switches stay with the original.

@@ -402,20 +402,71 @@ try {
   await sleep(450);
   await click("#placementActions [data-action=move]");
   const centre = await run("(()=>{const r=vpCanvas.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()");
-  async function dragOffset(dx,dy,modifiers=0) {
-    await send("Input.dispatchMouseEvent",{type:"mousePressed",...centre,button:"left",buttons:1,clickCount:1,modifiers});
+  async function dragOffset(dx,dy,modifiers=0,start=centre) {
+    await send("Input.dispatchMouseEvent",{type:"mousePressed",...start,button:"left",buttons:1,clickCount:1,modifiers});
     for (const type of ["mouseMoved","mouseReleased"]) {
-      await send("Input.dispatchMouseEvent",{type,x:centre.x+dx,y:centre.y+dy,button:"left",buttons:type==="mouseMoved"?1:0,clickCount:1,modifiers});
+      await send("Input.dispatchMouseEvent",{type,x:start.x+dx,y:start.y+dy,button:"left",buttons:type==="mouseMoved"?1:0,clickCount:1,modifiers});
     }
   }
+  const offsets = ()=>run("[deltaX.valueAsNumber,deltaY.valueAsNumber,deltaZ.valueAsNumber]");
+  const poseText = "vpStats.innerText.split(' · ')[2]";
+  const originalPose = await run(poseText);
   await dragOffset(55,0);
-  assert.ok(await run("Number(deltaX.value)!==0 || Number(deltaY.value)!==0"));
-  await dragOffset(0,-35,8);
-  assert.ok(await run("Number(deltaZ.value)>0"));
+  const moved = await offsets();
+  assert.ok(moved[0]!==0 || moved[1]!==0);
+  assert.equal(moved[2],0);
+  assert.equal(await run(poseText),originalPose);
+  await dragOffset(0,-25,8,{x:centre.x+55,y:centre.y});
+  const lifted = await offsets();
+  assert.ok(lifted[2]>0);
+  assert.deepEqual(lifted.slice(0,2),moved.slice(0,2));
+  // Orbit from the original box after moving clear of it. Dragging back
+  // across the destination must keep the original gesture captured.
+  await dragOffset(85,30);
+  await until("vpCanvas.width===800 && "+poseText+"!=="+JSON.stringify(originalPose));
+  assert.deepEqual(await offsets(),lifted);
+  assert.equal(app.store.info().currentRevision,current+1);
+  const rotated = await run(poseText);
+  const handle = await run("(()=>{const r=heightHandle.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()");
+  assert.ok(handle.x>0);
+  await dragOffset(0,-16,0,handle);
+  const raised = await offsets();
+  assert.ok(raised[2]>lifted[2]);
+  assert.deepEqual(raised.slice(0,2),moved.slice(0,2));
+  assert.equal(await run(poseText),rotated);
   if (process.env.ASH_VIEW_TEST_SHOTS) {
     const shot = await send("Page.captureScreenshot",{format:"png"});
     fs.writeFileSync(path.join(process.env.ASH_VIEW_TEST_SHOTS,"placement.png"),Buffer.from(shot.data,"base64"));
   }
+  // Perspective navigation must preserve the edit. F looks at the moved
+  // preview, even if the original placement is outside the visible frame.
+  await camera("fly");
+  await until("vpStats.innerText.includes('accepted world · fly') && vpCanvas.width===480");
+  assert.deepEqual(await offsets(),raised);
+  const flyYaw = "vpStats.innerText.split(' · ')[4]";
+  const prevYaw = await run(flyYaw);
+  const outside = await run("(()=>{const r=vpCanvas.getBoundingClientRect();return {x:r.x+32,y:r.y+38}})()");
+  await dragOffset(42,0,0,outside);
+  await until("vpCanvas.width===480 && "+flyYaw+"!=="+JSON.stringify(prevYaw));
+  assert.deepEqual(await offsets(),raised);
+  await click("#frameSelection");
+  await until("!heightHandle.hidden && vpCanvas.width===480");
+  await sleep(350);
+  const flyCentre = await run("(()=>{const r=vpCanvas.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()");
+  await send("Input.dispatchMouseEvent",{type:"mouseMoved",...flyCentre});
+  assert.ok(await run("vpCanvas.classList.contains('placing')"));
+  if (process.env.ASH_VIEW_TEST_SHOTS) {
+    const shot = await send("Page.captureScreenshot",{format:"png"});
+    fs.writeFileSync(path.join(process.env.ASH_VIEW_TEST_SHOTS,"fly-placement.png"),Buffer.from(shot.data,"base64"));
+  }
+  await dragOffset(12,0,0,flyCentre);
+  const shifted = await offsets();
+  assert.notDeepEqual(shifted.slice(0,2),raised.slice(0,2));
+  assert.equal(shifted[2],raised[2]);
+  await camera("orbit");
+  await until("vpCanvas.width===800 && vpStats.innerText.includes('800×600')");
+  assert.deepEqual(await offsets(),shifted);
+  assert.equal(app.store.info().currentRevision,current+1);
   await run("deltaX.value='0';deltaY.value='-50';deltaZ.value='0';deltaY.dispatchEvent(new Event('input'))");
   await click("#placementApply");
   await until("placementHint.classList.contains('warn') && !placementApply.disabled");
