@@ -133,6 +133,23 @@ discarding redo history return warnings before any write. The UI resends
 the same edit with `confirmWarnings:true` only after a second action.
 Each successful edit creates one accepted revision without a proposal.
 
+`POST /api/placement/preview` accepts the same guarded move or copy and
+never writes. It returns grid-rounded offsets, contact patches in world
+metres and current issues. Intersections use one occupied witness per
+pair. Duplicates use the coincident box centre. Losing support under a
+different object marks that object's base centre. Contact uses the moving
+model's occupied outer faces against the neighbour's exposed voxels and
+the ground at Z = 0. The output caps patches at 256 (`truncated`) and
+checks at 400,000 candidate face cells plus the usual validation limits.
+
+Optional `snapMetres` is capped at 0.03. A lift considers only bottom
+support. A slide (`slide:true`) can also align side faces. The closest
+landing takes priority unless already supported. A single grid-representable
+correction must pass a complete check without introducing issues or
+leaving any on the moving object. The client discards superseded previews,
+shows the corrected offset and submits it explicitly to the normal edit
+route. Preview responses never confirm warnings.
+
 ### Scene lighting and agent control
 
 - `scene_lighting` works on a turn-local preview. `list` groups placements by

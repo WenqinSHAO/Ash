@@ -416,7 +416,22 @@ try {
   assert.ok(moved[0]!==0 || moved[1]!==0);
   assert.equal(moved[2],0);
   assert.equal(await run(poseText),originalPose);
-  await dragOffset(0,-25,8,{x:centre.x+55,y:centre.y});
+  await until("placementFeedback.textContent.includes('On ground')");
+  const movedCentre = {x:centre.x+55,y:centre.y};
+  await dragOffset(0,-5,8,movedCentre);
+  await until("placementFeedback.textContent.includes('Snapped') && !placementApply.disabled");
+  assert.deepEqual(await offsets(),moved);
+  if (process.env.ASH_VIEW_TEST_SHOTS) {
+    const shot = await send("Page.captureScreenshot",{format:"png"});
+    fs.writeFileSync(path.join(process.env.ASH_VIEW_TEST_SHOTS,"contact.png"),Buffer.from(shot.data,"base64"));
+  }
+  await click("#placementSnap");
+  await until("placementFeedback.textContent.includes('Unsupported')");
+  assert.ok((await offsets())[2]>0);
+  await click("#placementSnap");
+  await until("placementFeedback.textContent.includes('Snapped')");
+  assert.deepEqual(await offsets(),moved);
+  await dragOffset(0,-25,8,movedCentre);
   const lifted = await offsets();
   assert.ok(lifted[2]>0);
   assert.deepEqual(lifted.slice(0,2),moved.slice(0,2));
@@ -434,6 +449,7 @@ try {
   assert.ok(raised[2]>lifted[2]);
   assert.deepEqual(raised.slice(0,2),moved.slice(0,2));
   assert.equal(await run(poseText),rotated);
+  await until("placementFeedback.textContent.includes('Unsupported')");
   if (process.env.ASH_VIEW_TEST_SHOTS) {
     const shot = await send("Page.captureScreenshot",{format:"png"});
     fs.writeFileSync(path.join(process.env.ASH_VIEW_TEST_SHOTS,"placement.png"),Buffer.from(shot.data,"base64"));
@@ -467,7 +483,15 @@ try {
   await until("vpCanvas.width===800 && vpStats.innerText.includes('800×600')");
   assert.deepEqual(await offsets(),shifted);
   assert.equal(app.store.info().currentRevision,current+1);
-  await run("deltaX.value='0';deltaY.value='-50';deltaZ.value='0';deltaY.dispatchEvent(new Event('input'))");
+  await run("deltaX.value='0';deltaY.value='-49';deltaZ.value='0';deltaY.dispatchEvent(new Event('input'))");
+  await until("placementFeedback.textContent.includes('Collision') && placementFeedback.textContent.includes('post-127')");
+  assert.equal(await run("placementApply.textContent"),"Move");
+  if (process.env.ASH_VIEW_TEST_SHOTS) {
+    const shot = await send("Page.captureScreenshot",{format:"png"});
+    fs.writeFileSync(path.join(process.env.ASH_VIEW_TEST_SHOTS,"collision.png"),Buffer.from(shot.data,"base64"));
+  }
+  await run("deltaZ.value='1';deltaY.value='-50';deltaZ.dispatchEvent(new Event('input'));deltaZ.value='0';deltaZ.dispatchEvent(new Event('input'))");
+  await until("placementFeedback.textContent.includes('Duplicate')");
   await click("#placementApply");
   await until("placementHint.classList.contains('warn') && !placementApply.disabled");
   assert.equal(app.store.info().currentRevision,current+1);
@@ -488,7 +512,7 @@ try {
   await click("#redoBtn");
   await waitFor(()=>!find(copy),"redo direct deletion");
   assert.deepEqual(errors,[]);
-  console.log("Studio passed · move, copy, delete, drag, undo, redo, brief, plan, Walk/Fly, time of day, opaque and transparent sky exports, lighting, lamp, fixture batch, agent lighting preview, stable stats, smoothing, bookmarks, overlay, PNG, scoped comment, picks, separate outlines, item comparison, accept, reject, step progression");
+  console.log("Studio passed · move, copy, delete, drag, snap, contacts, collisions, undo, redo, brief, plan, Walk/Fly, time of day, opaque and transparent sky exports, lighting, lamp, fixture batch, agent lighting preview, stable stats, smoothing, bookmarks, overlay, PNG, scoped comment, picks, separate outlines, item comparison, accept, reject, step progression");
 } finally {
   ws?.close();
   chrome.kill();

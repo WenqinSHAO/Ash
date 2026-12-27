@@ -110,7 +110,16 @@ turn. Each committed edit creates a revision you can Undo and Redo.
   slide it at its current height. Drag the **↕** handle or Shift-drag the box
   to lift or lower it. Enter exact X, Y and Z offsets in centimetres for
   precise placement. X increases east, Y south and Z up. The original
-  stays visible until you apply the edit. There is no surface snapping.
+  stays visible until you apply the edit.
+- Pause for 150 ms to see the contact check. Green patches show touching
+  voxel faces. Amber marks the feet or base of a floating object. A red ×
+  marks a collision, duplicate or keep-clear violation. The placement bar
+  identifies the problem. A single supported foot counts as contact, so
+  check the green patches before trusting an overhang.
+- **Snap** gently lands the preview on a nearby surface or brings it flush
+  against a neighbour while sliding. It makes one adjustment per pause,
+  up to 3 cm and less when zoomed in. Uncheck **Snap** to get the raw drag
+  position back. Typing an offset always bypasses snapping.
 - Drag outside the box to orbit or look around. The gesture follows where
   you started the drag, even when crossing the box. In Orbit, Shift-drag
   outside to pan. Alt-drag rotates even over a large box. **Focus** or

@@ -1461,7 +1461,7 @@ test("placement edits guard stale snapshots, preserve models and undo collection
     base.groups = [{kind:"collection",id:"pair",label:"Pair",instanceIds:["rack#1","rack#2"]}];
     store.addRevision(base,{reason:"two racks"});
     const snapshotId = store.snapshotId();
-    const post = (body:Record<string,unknown>)=>fetch(app.url+"/api/placement",{method:"POST",
+    const post = (body:Record<string,unknown>,suffix="")=>fetch(app.url+"/api/placement"+suffix,{method:"POST",
       headers:{"Content-Type":"application/json"},body:JSON.stringify({
         action:"move",instanceId:"rack#1",snapshotId:store.snapshotId(),projectId:path.basename(dir),...body})});
     for (const deltaMetres of [[],[0,0,0],[1,null,0],[0,0,0,0],[-10001,0,0]]) {
@@ -1469,6 +1469,19 @@ test("placement edits guard stale snapshots, preserve models and undo collection
     }
     assert.equal((await post({action:"delete",projectId:"another"})).status,409);
     assert.equal((await post({action:"delete",instanceId:"absent"})).status,400);
+    const preview = (body:Record<string,unknown>)=>post({...body,confirmWarnings:true},"/preview");
+    assert.equal((await preview({action:"delete"})).status,400);
+    assert.equal((await preview({snapshotId:"stale",deltaMetres:[0,1,0]})).status,409);
+    const landing = await (await preview({action:"copy",deltaMetres:[.5,0,.11],snapMetres:.02})).json();
+    assert.equal(landing.snapped,true);
+    assert.deepEqual(landing.supports,["rack#2"]);
+    assert.deepEqual(landing.deltaMetres,[.5,0,.1]);
+    const conflict = await (await preview({deltaMetres:[.5,0,0]})).json();
+    assert.equal(conflict.issues[0].kind,"intersection");
+    assert.equal(conflict.issues[0].other,"rack#2");
+    assert.ok(conflict.issues[0].point[0]>.5);
+    assert.equal(store.snapshotId(),snapshotId);
+    assert.equal(store.loadCurrentWorld().instances.length,2);
     const collision = await (await post({deltaMetres:[.5,0,0]})).json();
     assert.equal(collision.ok,false);
     assert.match(collision.warnings[0],/intersection/);

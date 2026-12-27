@@ -426,7 +426,11 @@
   #placementTools button { font-size:11px; padding:4px 7px; }
   #placementActions [data-action=delete],#placementHint.warn { color:#ffa699; }
   #placementDelta { display:inline-flex; gap:5px; flex-wrap:wrap; align-items:center; }
-  #placementDelta input { width:59px; background:var(--bg); color:var(--text); border:1px solid var(--line); font:11px var(--mono); padding:4px; }
+  #placementFeedback { display:inline-block; max-width:32ch; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; vertical-align:middle; color:#88efac; }
+  #placementFeedback[data-tone=warn] { color:#ffca71; }
+  #placementFeedback[data-tone=error] { color:#ff968a; }
+  #placementDelta input[type=checkbox] { margin:0; vertical-align:middle; accent-color:#88efac; }
+  #placementDelta input[type=number] { width:59px; background:var(--bg); color:var(--text); border:1px solid var(--line); font:11px var(--mono); padding:4px; }
   #placementHint { display:block; margin:4px 0; color:var(--muted); overflow-wrap:anywhere; }
   #vpCanvas.placing { cursor:move; }
   #vpCanvas.lifting { cursor:ns-resize; }
@@ -728,6 +732,7 @@
           <span id="heightHandle" hidden aria-hidden="true">↕</span>
           <div id="placementTools" hidden>
             <strong id="placementLabel"></strong>
+            <span id="placementFeedback" role="status"></span>
             <span id="placementActions">
               <button data-action="move">Move</button>
               <button data-action="copy" title="Place another instance of this model">Copy</button>
@@ -739,6 +744,7 @@
                 <label>X <input id="deltaX" type="number" step="1" /></label>
                 <label>Y <input id="deltaY" type="number" step="1" /></label>
                 <label>Z <input id="deltaZ" type="number" step="1" /></label>
+                <label title="Attract to nearby surfaces when dragging. Typed offsets stay exact."><input type="checkbox" id="placementSnap" checked /> Snap</label>
               </span>
               <button class="primary" id="placementApply"></button>
               <button id="placementCancel">Cancel</button>
@@ -3434,7 +3440,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   const canvasEl = $("vpCanvas");
 
   // Direct editing always targets one accepted placement. Dragging only
-  // redraws a wireframe on the overlay, without requests or geometry edits.
+  // redraws a wireframe until the pointer pauses for a contact check.
   let placementEdit, placementSaving = false;
   const deltaInputs = ["deltaX","deltaY","deltaZ"].map($);
   function placementTarget() {
@@ -3446,7 +3452,10 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   }
   function renderPlacementTools() {
     const target = placementTarget();
-    if (placementEdit && (placementEdit.target.id!==target?.id || placementEdit.snapshotId!==state.data.revision.snapshotId)) placementEdit = null;
+    if (placementEdit && (placementEdit.target.id!==target?.id || placementEdit.snapshotId!==state.data.revision.snapshotId)) {
+      stopPreview(placementEdit);
+      placementEdit = null;
+    }
     $("placementTools").hidden = !target;
     if (!placementEdit) placementCursor();
     if (!target) return;
@@ -3455,8 +3464,14 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     $("placementLabel").title = target.id;
     $("placementActions").hidden = !!edit;
     $("placementDraft").hidden = !edit;
+    const feedback = $("placementFeedback");
+    feedback.hidden = !edit;
     if (!edit) return;
     const deleting = edit.action==="delete";
+    const [message,tone] = placementStatus(edit);
+    if (feedback.textContent!==message) feedback.textContent = feedback.title = message;
+    feedback.dataset.tone = tone;
+    $("placementSnap").disabled = placementSaving;
     $("placementDelta").hidden = deleting;
     const warning = edit.warnings?.length;
     $("placementHint").textContent = warning ? edit.warnings.slice(0,2).join(" · ")+(warning>2 ? " +"+(warning-2) : "") :
@@ -3465,13 +3480,14 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     $("placementHint").classList.toggle("warn", !!warning);
     const verb = {move:"Move",copy:"Copy",delete:"Delete"}[edit.action];
     $("placementApply").textContent = verb+(warning ? " anyway" : "");
-    $("placementApply").disabled = placementSaving || (!deleting &&
+    $("placementApply").disabled = placementSaving || edit.magnetPending || (!deleting &&
       (!edit.delta.every(Number.isFinite) || !edit.delta.some(v=>v!==0)));
     $("placementCancel").disabled = placementSaving;
     for (const input of deltaInputs) input.disabled = placementSaving;
   }
   function cancelPlacement() {
     if (placementSaving) return;
+    if (placementEdit) stopPreview(placementEdit);
     placementEdit = null;
     renderPlacementTools();
     drawOverlay();
@@ -3487,17 +3503,81 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     renderPlacementTools();
     drawOverlay();
   };
-  function updatePlacementOffset() {
-    if (!placementEdit || placementSaving) return;
-    placementEdit.delta = deltaInputs.map(input=>input.valueAsNumber/100);
-    placementEdit.warnings = null;
-    renderPlacementTools();
+  function placementStatus(edit) {
+    const p = edit.preview;
+    if (edit.failed) return ["Preview unavailable","warn"];
+    if (!p) return [edit.magnetPending ? "Checking…" : "",""];
+    const problem = p.issues.find(f=>f.kind!=="unsupported") || p.issues[0];
+    const label = {intersection:"Collision",duplicate:"Duplicate",keep_clear:"Keep clear",unsupported:"Unsupported"};
+    const parts = [];
+    if (p.snapped) parts.push("Snapped");
+    if (problem) parts.push(label[problem.kind]+(problem.other ? " · "+problem.other : ""));
+    if (!p.complete) parts.push("Partial check");
+    if (p.supports.length) parts.push("On "+p.supports[0]);
+    if (p.touches.length) parts.push("Against "+p.touches[0]);
+    if (p.truncated) parts.push("Partial overlay");
+    return [parts.join(" · "), problem && problem.kind!=="unsupported" ? "error" : problem || !p.complete ? "warn" : ""];
+  }
+  function showOffsets(delta) {
+    deltaInputs.forEach((input,k)=>input.value=String(Number((delta[k]*100).toFixed(6))));
+  }
+  function stopPreview(edit) {
+    clearTimeout(edit.timer);
+    edit.request?.abort();
+    edit.request = null;
+    edit.magnetPending = false;
+  }
+  function updatePlacementOffset(gesture) {
+    const edit = placementEdit;
+    if (!edit || placementSaving) return;
+    stopPreview(edit);
+    edit.delta = deltaInputs.map(input=>input.valueAsNumber/100);
+    edit.raw = edit.delta;
+    edit.gesture = gesture;
+    edit.warnings = edit.preview = null;
+    edit.failed = false;
+    if (edit.delta.every(v=>Number.isFinite(v) && Math.abs(v)<=10000) && edit.delta.some(Boolean)) {
+      const snapMetres = gesture && $("placementSnap").checked ? Math.min(.03,9/gesture.pixelsPerMetre) : 0;
+      edit.magnetPending = snapMetres>0;
+      edit.timer = setTimeout(async()=>{
+        if (edit!==placementEdit || placementSaving) return;
+        const request = edit.request = new AbortController();
+        const active = ()=>edit===placementEdit && edit.request===request && !placementSaving;
+        try {
+          const preview = await fetchJson("/api/placement/preview",{method:"POST",signal:request.signal,
+            headers:{"Content-Type":"application/json"},body:JSON.stringify({projectId:edit.projectId,
+              snapshotId:edit.snapshotId,instanceId:edit.target.id,action:edit.action,deltaMetres:edit.raw,
+              snapMetres,slide:gesture && !gesture.lift})});
+          if (!active()) return;
+          edit.preview = preview;
+          if (preview.snapped) {
+            edit.delta = preview.deltaMetres;
+            showOffsets(edit.delta);
+          }
+        } catch {
+          if (active()) edit.failed = true;
+        } finally {
+          if (active()) {
+            edit.magnetPending = false;
+            edit.request = null;
+            drawOverlay();
+          }
+        }
+      },150);
+    }
     drawOverlay();
   }
-  deltaInputs.forEach(input=>input.oninput=updatePlacementOffset);
+  deltaInputs.forEach(input=>input.oninput=()=>updatePlacementOffset());
+  $("placementSnap").onchange = ()=>{
+    const edit = placementEdit;
+    if (!edit?.gesture || placementSaving) return;
+    showOffsets(edit.raw);
+    updatePlacementOffset(edit.gesture);
+  };
   $("placementApply").onclick = async () => {
     const edit = placementEdit;
     if (!edit || placementSaving || edit.target.id!==placementTarget()?.id) return;
+    stopPreview(edit);
     placementSaving = true;
     renderPlacementTools();
     try {
@@ -3603,13 +3683,62 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     const dy = (e.clientY-d.y)/d.pixelsPerMetre;
     const [x,y] = d.right;
     const change = d.lift ? [0,0,-dy] : [x*dx-y*dy/d.divisor,y*dx+x*dy/d.divisor,0];
-    deltaInputs.forEach((input,k)=>input.value=String(Math.round((d.start[k]+change[k])*100)));
-    updatePlacementOffset();
+    // Round only the drag displacement. A previous snap can lie between
+    // centimetres and lifting must preserve its horizontal coordinates.
+    const delta = change.map((v,k)=>d.start[k]+Math.round(v*100)/100);
+    if (d.last && delta.every((v,k)=>d.last[k]===v)) return;
+    d.last = delta;
+    showOffsets(delta);
+    updatePlacementOffset(d);
+  }
+  function drawContacts(ctx,meta,preview) {
+    const scale = Math.max(.8,meta.width/800);
+    ctx.save();
+    ctx.lineJoin = "round";
+    for (const {min,max,axis,unsupported} of preview.patches) {
+      const a = [...min], b = [...min];
+      a[(axis+1)%3] = max[(axis+1)%3];
+      b[(axis+2)%3] = max[(axis+2)%3];
+      const points = [min,a,max,b].map(pt=>projectMetres(pt,meta));
+      if (points.some(pt=>!pt)) continue;
+      ctx.beginPath();
+      for (const pt of points) ctx.lineTo(...pt);
+      ctx.closePath();
+      ctx.strokeStyle = "#18241f";
+      ctx.lineWidth = 3*scale;
+      ctx.stroke();
+      ctx.strokeStyle = unsupported ? "#ffbc51" : "#71ff90";
+      ctx.fillStyle = ctx.strokeStyle+"77";
+      ctx.fill();
+      ctx.lineWidth = 1.5*scale;
+      ctx.stroke();
+    }
+    for (const {point,kind,other} of preview.issues) {
+      const floating = kind==="unsupported";
+      if (floating && !other && preview.patches.some(p=>p.unsupported)) continue;
+      const pt = projectMetres(point,meta);
+      if (!pt) continue;
+      const [x,y] = pt, r = 6*scale;
+      ctx.beginPath();
+      if (floating) ctx.arc(x,y,r,0,Math.PI*2);
+      else {
+        ctx.moveTo(x-r,y-r); ctx.lineTo(x+r,y+r);
+        ctx.moveTo(x-r,y+r); ctx.lineTo(x+r,y-r);
+      }
+      ctx.lineWidth = 5*scale;
+      ctx.strokeStyle = "#271912";
+      ctx.stroke();
+      ctx.lineWidth = 3*scale;
+      ctx.strokeStyle = floating ? "#ffbc51" : "#ff605b";
+      ctx.stroke();
+    }
+    ctx.restore();
   }
   function drawPlacementPreview(ctx,meta) {
     const bounds = previewBounds();
     if (!bounds) return;
-    drawSelectionGroup(ctx,{kind:"instances",preview:true,placements:[{bounds,id:placementEdit.action==="copy" ? "Copy" : "Move"}]},1,meta);
+    drawSelectionGroup(ctx,{kind:"instances",preview:true,placements:[{bounds}]},1,meta);
+    if (placementEdit.preview) drawContacts(ctx,meta,placementEdit.preview);
     // Keep the lift target a fixed size in CSS pixels at both render resolutions.
     const top = projectMetres([(bounds.min[0]+bounds.max[0])/2,(bounds.min[1]+bounds.max[1])/2,bounds.max[2]],meta);
     if (!top) return;
@@ -3809,7 +3938,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
             ctx.setLineDash([]);
           }
           ctx.stroke();
-          if (first) drawTag(g.preview ? inst.id : `#${idx + 1} ${inst.id}`, first);
+          if (first && !previewBounds()) drawTag(`#${idx + 1} ${inst.id}`, first);
         }
       }
       if (!matched && b) {

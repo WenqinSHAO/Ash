@@ -32,7 +32,7 @@ import { resolvePerspectiveCamera, type CameraSpec, type Vec3 } from "../core/ca
 import { instanceScale, rotatedDims, type ObjectVersion, type World } from "../core/model.ts";
 import { encodePng, withCameraMetadata } from "../core/png.ts";
 import { reviewGroups, reviewItems } from "../agent/review-items.ts";
-import { editPlacement } from "./placements.ts";
+import { editPlacement, previewPlacement } from "./placements.ts";
 import { ViewportRenderer } from "./viewport.ts";
 import { groupSummaries } from "../core/groups.ts";
 import { compositeSky } from "../core/sky.ts";
@@ -1347,7 +1347,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       return;
     }
 
-    if (url.pathname === "/api/placement") {
+    if (url.pathname === "/api/placement" || url.pathname === "/api/placement/preview") {
       const body = await mutationBody(req);
       if (body.projectId!==path.basename(projectDir) || body.snapshotId!==store.snapshotId()) {
         throw new HttpError(409,"The scene changed. Select again.");
@@ -1357,7 +1357,13 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       }
       const world = store.loadCurrentWorld();
       let edit;
-      try { edit = editPlacement(world,body); }
+      try {
+        if (url.pathname === "/api/placement/preview") {
+          sendJson(res,200,previewPlacement(world,body));
+          return;
+        }
+        edit = editPlacement(world,body);
+      }
       catch (err) { throw new HttpError(400,err instanceof Error ? err.message : "Invalid placement."); }
       const info = store.info();
       if (info.currentRevision<info.maxRevision) edit.warnings.unshift("This edit replaces redo history");

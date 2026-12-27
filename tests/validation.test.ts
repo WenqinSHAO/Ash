@@ -1,3 +1,4 @@
+import { previewPlacement } from "../src/app/placements.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { addObject, createWorld, placeInstance } from "../src/core/model.ts";
@@ -83,4 +84,65 @@ test("incomplete scans never report a clean result", () => {
   const report = validateScene(w,w,{ scope: "scene", support: true });
   assert.equal(report.complete, false);
   assert.ok(!("counts" in report));
+});
+
+test("snap to an exposed shelf across densities, leave typed gaps and empty space alone", () => {
+  const w = table();
+  const move = (deltaMetres:number[], snapMetres=0)=>previewPlacement(w,
+    {instanceId:"upper",action:"move",deltaMetres,snapMetres,slide:true});
+  const gap = move([.05,0,.012]);
+  assert.equal(gap.issues[0].kind,"unsupported");
+  assert.ok(gap.patches[0].unsupported);
+  assert.equal(gap.snapped,false);
+  for (const z of [.012,-.015]) {
+    const land = move([.05,0,z],.02);
+    assert.ok(land.snapped);
+    assert.deepEqual(land.deltaMetres,[.05,0,0]);
+    assert.deepEqual(land.supports,["lower"]);
+    assert.equal(land.patches.length,1);
+    assert.deepEqual(land.patches[0].min,[.15,.025,.5]);
+    assert.deepEqual(land.patches[0].max,[.25,.125,.5]);
+    assert.deepEqual(land.issues,[]);
+  }
+  assert.equal(move([.05,0,.031],1).snapped,false);
+  assert.equal(move([.4,0,.01],.02).snapped,false); // edge only
+  assert.deepEqual(move([0,0,.01],.02).deltaMetres,[0,0,0]);
+  assert.deepEqual(w.instances[1].origin,[100,25,500]);
+});
+
+test("lateral alignment needs occupied opposing faces and a safe final pose", () => {
+  const w = table();
+  placeInstance(w,{id:"stop",objectId:"piece",at:[300,25,500]});
+  const slide = (x:number, slide=true)=>previewPlacement(w,
+    {instanceId:"upper",action:"move",deltaMetres:[x,0,0],slide,snapMetres:.02});
+  assert.equal(slide(.09,false).snapped,false);
+  for (const x of [.09,.11]) {
+    const p = slide(x);
+    assert.equal(p.snapped,true);
+    assert.deepEqual(p.deltaMetres,[.1,0,0]);
+    assert.deepEqual(p.touches,["stop"]);
+    assert.equal(p.patches.filter(r=>r.axis===0).length,1);
+  }
+  w.groups = [{kind:"region",id:"zone",label:"Zone",keepClear:true,bounds:{min:[.295,0,.5],max:[.31,.2,.6]}}];
+  assert.equal(slide(.09).snapped,false);
+  assert.equal(slide(.09).issues.length,0);
+  assert.equal(slide(.11).issues.find(i=>i.kind==="intersection")!.other,"stop");
+});
+
+test("only feet are marked on an interior floor, gaps in that floor stay empty", () => {
+  const w = createWorld({metersPerUnit:.001});
+  addObject(w,runScript('const s=stack({w:5,d:1,h:3});s.box([0,0,0],[1,0,0],"#123456");s.box([0,0,1],[0,0,2],"#123456");return s;', {name:"shell",density:10}));
+  addObject(w,runScript('const s=stack({w:3,d:1,h:2});s.box([0,0,0],[0,0,1],"#123456");s.box([2,0,0],[2,0,1],"#123456");s.box([1,0,1],[1,0,1],"#123456");return s;', {name:"seat",density:10}));
+  placeInstance(w,{id:"room",objectId:"shell",at:[0,0,0]});
+  placeInstance(w,{id:"chair",objectId:"seat",at:[600,0,0],yaw:180});
+  const move = (x:number)=>previewPlacement(w,{instanceId:"chair",action:"move",deltaMetres:[x,0,.11],snapMetres:.02});
+  const supported = move(-.5);
+  assert.deepEqual(supported.supports,["room"]);
+  assert.deepEqual(supported.touches,["room"]);
+  const feet = supported.patches.filter(p=>p.axis===2);
+  assert.equal(feet.length,1);
+  assert.deepEqual(feet[0].max,[.2,.1,.1]);
+  const gap = move(-.4);
+  assert.equal(gap.snapped,false);
+  assert.equal(gap.patches.filter(p=>p.unsupported).length,2);
 });

@@ -167,6 +167,20 @@ or irregular rooms, evaluate sparse irradiance probes against this baseline.
 
 ### 3 · Navigation and physical behaviour
 
+#### Placement feedback baseline
+
+`node tests/placement-bench.mjs` previews a 2 cm slide and 1 cm lift on
+read-only snapshots. At apartment revision 57 the wooden chair, drying
+rack and office chair landed on the shell with 4, 5 and 5 patches.
+At Saint-Louis revision 10 the first street lamp had no support within
+the 3 cm range and stayed put at the requested offset. Local geometry
+medians across those cases ranged from 0.8 to 1.9 ms, p95 from 1.3 to
+3.1 ms over 50 warm calls each. This excludes the 150 ms pause, HTTP,
+snapshot loading and drawing. The next usability check is how often people
+undo a snap or need a second drag to land an object.
+
+#### Navigation and materials
+
 - A small floor slice can show walls, the current camera cone, saved views and the active change. Use a coarse extent or tiles for the overview. The rolling Walk grid covers only the immediate neighbourhood. Render the selected floor band so a roof or upper floor cannot obscure the room. Distinguish unknown space from empty space.
 - Drag a destination ghost, validate on release, preserve heading and show where it will land. Walk needs support, headroom and the requested level. Fly can retain altitude. Reject invalid destinations and offer return. Test stacked floors, narrow doors, grid boundaries and far-away streets. Measure time to reacquire the same target and failed jumps.
 - Treat opacity, light emission, selection and collision as separate properties. Glass can block walking while allowing sight. Water may be selectable and traversable. A cloud may ignore both picking and body collision. Start with pass-through exceptions for movement and intentional overlaps in validation. Alpha blending needs front-to-back compositing across instances, a rule for picking through panes, and a decision about thickness. A sheet of glass and a volume of water need different treatment.
