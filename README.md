@@ -96,6 +96,33 @@ this feature. It can calculate from accepted placement bounds without
 creating temporary models. Saved results are advisory. The project brief
 remains the place for lasting design instructions.
 
+### Programming scene calculations
+
+Ash can write a short JavaScript procedure that calls the same measurement,
+voxel ray and contact functions used by the app. A single calculation can
+inspect hundreds of instances and return just the exceptions. Try asking
+
+> Check the base of every street lamp against the terrain directly below
+> its centre. Ignore the lamp itself. List missing hits separately. Show
+> the five biggest gaps in centimetres and save the check for reuse.
+
+> Propose moving only the floating lamps down to the measured surface.
+> Preserve X, Y and yaw. Report any new collisions.
+
+Scratch calculations expire with the turn. Named versions are saved in
+the current plan, or in the project for an ordinary scene request. Ask Ash
+to promote a useful plan procedure to the project. Open **History → Saved
+procedures** to see its source, inputs and scope. Ask Ash to watch a check
+to run it on relevant proposal submissions. You can stop automatic checks
+in History. The results on each proposal describe the draft at submission.
+Partial acceptance and manual edits can change the situation.
+
+A procedure can return a list of placement edits. Ash simulates it first,
+then stages it in a separate call. You still review the proposal. Saving
+code and watching checks are separate from accepting geometry and undo.
+Only open trusted projects. The calculator runs in a restricted child
+process and is intended for local use with trusted scripts.
+
 ### Viewpoints, photo alignment and PNGs
 
 - Choose **Views** in the left sidebar. Give the camera a name and click

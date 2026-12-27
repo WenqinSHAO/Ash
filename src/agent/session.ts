@@ -626,17 +626,19 @@ export class TurnSession {
     const x = Math.round(this.fromMetres(atMetres[0]));
     const y = Math.round(this.fromMetres(atMetres[1]));
     const z = Math.round(this.fromMetres(atMetres[2]));
+    if (![x,y,z].every(Number.isSafeInteger)) throw new Error("Placement outside the supported coordinate range.");
     if (anchor === "origin") return [x, y, z];
     const { rw, rd } = rotatedDims(object, yaw);
     const scale = instanceScale(object, this.baseWorld);
     return [x - Math.floor((rw * scale) / 2), y - Math.floor((rd * scale) / 2), z];
   }
 
-  editSceneTool(args: Record<string, unknown>): ToolResult {
+  editSceneTool(args: Record<string, unknown>, generated=false): ToolResult {
     if (this.submitted) return err("A proposal was already submitted this turn; finish with a final message.");
     if (args.dryRun !== undefined && typeof args.dryRun !== "boolean") return err("dryRun must be boolean.");
     const input = args.ops;
     if (!Array.isArray(input) || input.length === 0) return err("edit_scene needs a non-empty `ops` array.");
+    const limit = generated ? 512 : 60;
     const ops: Record<string, unknown>[] = [];
     const instances = this.instances.map(cloneInstance);
     const usedIds = new Set(instances.map(inst => inst.id));
@@ -647,8 +649,8 @@ export class TurnSession {
       for (const op of input) {
         if (!isRecord(op)) throw new Error("each op must be an object");
         const count = op.count ?? 1;
-        if (typeof count !== "number" || !Number.isInteger(count) || count < 1 || ops.length + count > 60) {
-          throw new Error("at most 60 ops per edit_scene call, with positive integer counts");
+        if (typeof count !== "number" || !Number.isInteger(count) || count < 1 || ops.length + count > limit) {
+          throw new Error(`at most ${limit} ops per edit_scene call, with positive integer counts`);
         }
         if (count === 1) { ops.push(op); continue; }
         if (op.op !== "place" || op.id !== undefined) throw new Error("Only place without an explicit id can repeat.");
@@ -1227,7 +1229,7 @@ export class TurnSession {
     return { min, max };
   }
 
-  submitProposalTool(args: Record<string, unknown>): ToolResult {
+  submitProposalTool(args: Record<string, unknown>, procedureChecks?:ProposalRecord["procedureChecks"]): ToolResult {
     if (this.submitted) return err("A proposal was already submitted this turn.");
     const summary = typeof args.summary === "string" ? args.summary.trim() : "";
     if (!summary) return err("submit_proposal needs a non-empty `summary` string explaining the proposal to the user.");
@@ -1343,6 +1345,7 @@ export class TurnSession {
       baseRevision: this.baseRevision,
       summary,
       status: proposalStatus(changes),
+      ...(procedureChecks?.length ? {procedureChecks} : {}),
       changes,
       ...(focusBounds ? { focusBounds } : {}),
       ...(this.revisingProposalId ? { supersedes: this.revisingProposalId } : {}),
@@ -1385,6 +1388,7 @@ export class TurnSession {
       JSON.stringify({
         ok: true,
         proposalId,
+        ...(procedureChecks?.length ? {procedureChecks} : {}),
         changeCount: changes.length,
         changes: changes.slice(0, 12).map((c) => ({ id: c.id, kind: c.kind, summary: c.summary })),
         omittedCount: Math.max(0, changes.length - 12),

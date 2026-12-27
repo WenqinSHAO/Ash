@@ -249,6 +249,31 @@ peak prompt and completion tokens, turnaround to first review and edits
 rejected or reworked. A missing excerpt alone cannot establish that the
 previous geometry was wrong. An agent may have measured the scene again.
 
+### Programmable scene queries
+
+Run `node tests/procedure-bench.mjs` with both local project histories.
+Both programs returned the same IDs and values as direct native calls on
+every run. Times are local medians of five calculations including process
+startup and IPC. Each row uses one calculator tool call.
+
+| Snapshot and calculation | Native queries | Raw JSON bytes | Returned bytes | Median ms |
+|---|---:|---:|---:|---:|
+| Saint-Louis r29, terrain under 131 street lamps | 132 | 23,959 | 4,363 | 60 |
+| Apartment r57, supports under five chairs and racks | 5 | 271 | 181 | 46 |
+
+Raw bytes count the array of native ray hits or contact reports. The
+returned arrays keep IDs and heights or supports and completeness.
+All 131 terrain rays hit. Simulating a rule that moves every lamp base
+to that height changed 20 heights and introduced 17 validation findings.
+The benchmark checks the intended coordinates and requires the validation
+warning. A single centre ray cannot establish full support.
+
+The table excludes tool definitions, program text and model latency. The
+three extra tool schemas add 2,046 bytes to an ordinary scene request
+with web tools disabled, before instructions and saved summaries. In live
+runs track the overhead of unused tools, reuse across steps, invalid
+batch retries, check failures and accepted corrections per uncached token.
+
 ### Re-evaluate after ordinary use
 
 Baseline from ten successful multi-call apartment runs (focus-v1, mixed tasks and attachments) was 19,936 median initial prompt tokens, 86,866 median final, 162,317 maximum and 93% aggregate prompt cache hits. Re-measure by task family. Track uncached input per successful edit, latency, peak tokens, tool calls, proposal delivery, follow-up accuracy, preference recall and leakage. Use `npm run eval:project -- projects/<name> --history`. Compare similar tasks with similar photos and report complete samples. Review missed follow-ups, local overrides and contradictory instructions. Check whether model-selected scopes or rules applied to newly discovered targets need better coverage.

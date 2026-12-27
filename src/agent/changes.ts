@@ -51,6 +51,7 @@ export interface ProposalChange {
 }
 
 export interface ProposalRecord {
+  procedureChecks?: Array<{id:string; issues:number; examples:string[]; error?:string}>;
   id: string;
   runId: string;
   createdAt: string;

@@ -1,10 +1,8 @@
 // Plan-local, advisory working data. Never load a model-authored path or
 // turn an artifact into a scene edit or a permanent project instruction.
 import { pageOffset, textPage } from "./context.ts";
-import { createHash } from "node:crypto";
-import vm from "node:vm";
+import { compute, fingerprint } from "./computation.ts";
 import type { World } from "../core/model.ts";
-import { instanceBoundsMetres } from "../core/spatial.ts";
 import type { ChatMessage, ProjectStore } from "../store/project.ts";
 import type { PlanRecord } from "./plan.ts";
 
@@ -21,54 +19,17 @@ export interface Artifact {
   rows:Args;
 }
 
-function dependencies(world:World, models:string[]) {
-  // Moving, replacing, adding or removing a placement matters even when
-  // the referenced model's voxel content is identical.
-  const selected = new Set(models);
-  const versions = models.map(id=>{
-    const o = world.objects[id];
-    return o ? [id,o.hash,o.density,o.parts] : null;
-  });
-  return createHash("sha256").update(JSON.stringify([world.metersPerUnit,versions,
-    world.instances.filter(i=>selected.has(i.objectId))])).digest("hex");
-}
-
-function modelIds(world:World, value:unknown) {
+export function modelIds(world:World, value:unknown) {
   if (value===undefined) return [];
   if (!Array.isArray(value) || value.length>100 ||
       !value.every(id=>typeof id==="string" && Object.hasOwn(world.objects,id))) {
-    throw Error("Provide up to 100 existing model IDs from the accepted scene.");
+    throw Error("Provide up to 100 existing model IDs.");
   }
   return [...new Set<string>(value)];
 }
 
-// Use a fresh realm containing only JSON data, no host objects, callbacks,
-// scene tools or stack builder. Like the modelling DSL this is for trusted
-// local scripts. Evaluation AND serialization run under the same time limit.
-export function calculate(world:World, models:string[], code:unknown, rows:Args={}) {
-  if (typeof code!=="string" || !code.trim() || Buffer.byteLength(code)>12000) throw Error("Provide calculation code up to 12 KB.");
-  const selected = new Set(models);
-  const placements = world.instances.filter(i=>selected.has(i.objectId)).map(i=>({
-    id:i.id,objectId:i.objectId,yaw:i.yaw,...instanceBoundsMetres(world.objects[i.objectId],i,world)
-  }));
-  const input = JSON.stringify({placements,rows});
-  if (Buffer.byteLength(input)>512000) throw Error("Use a smaller selection.");
-  const context = vm.createContext(Object.create(null),{codeGeneration:{strings:false,wasm:false},microtaskMode:"afterEvaluate"});
-  const script = new vm.Script(`"use strict";
-    globalThis.Date = undefined;
-    Math.random = () => { throw Error("Use deterministic arithmetic"); };
-    const {placements,rows} = JSON.parse(${JSON.stringify(input)});
-    JSON.stringify((function(){
-      ${code}
-    })(), (_,v)=>{
-      if (typeof v==="number" && !Number.isFinite(v)) throw Error("Non-finite calculation result");
-      return v;
-    })`);
-  let result;
-  try { result = script.runInContext(context,{timeout:250}); }
-  catch { throw Error("Calculation failed or timed out. Check inputs and return finite JSON."); }
-  if (typeof result!=="string" || Buffer.byteLength(result)>48000) throw Error("Return JSON data up to 48 KB.");
-  return JSON.parse(result) as unknown;
+export async function calculate(world:World,models:string[],code:string,rows:Args={}) {
+  return (await compute(world,{code,models,rows})).value;
 }
 
 // Give existing plans a bounded index without rewriting old records. Use
@@ -104,7 +65,7 @@ export function planWorkspace(store:ProjectStore, plan:PlanRecord, index:number,
   const step = plan.subtasks[index].id;
   function describe(a:Artifact) {
     const source = plan.steps[plan.subtasks.findIndex(s=>s.id===a.step)];
-    const stale = a.fingerprint ? dependencies(world,a.models)!==a.fingerprint : a.snapshot!==snapshot;
+    const stale = a.fingerprint ? fingerprint(world,{models:a.models})!==a.fingerprint : a.snapshot!==snapshot;
     return {id:a.id,step:a.step,status:source?.status ?? "split",revision:a.revision,stale,summary:a.summary,count:Object.keys(a.rows).length};
   }
   function lookup(id:unknown) {
@@ -150,7 +111,7 @@ export function planWorkspace(store:ProjectStore, plan:PlanRecord, index:number,
     }
     if (items.length>=48) throw Error("Plan workspace full.");
     const a:Artifact = {id,summary,step,revision,snapshot,runId,models,rows:value as Args,
-      fingerprint:models.length ? dependencies(world,models) : undefined};
+      fingerprint:models.length ? fingerprint(world,{models}) : undefined};
     store.savePlanArtifacts(plan.id,[...items,a]);
     items.push(a);
     return {saved:describe(a)};
@@ -167,16 +128,13 @@ export function planWorkspace(store:ProjectStore, plan:PlanRecord, index:number,
       if (name==="read_artifact") return read(args);
       const models = modelIds(world,args.models);
       if (name==="save_artifact") return save(args,args.rows,models);
-      if (name!=="calculate") throw Error("Unknown workspace tool.");
-      const input = args.input===undefined ? undefined : lookup(args.input);
-      if (input && describe(input).stale) throw Error("Recheck this stale artifact before calculating with it.");
-      const value = calculate(world,models,args.code,input?.rows);
-      if (args.id!==undefined) {
-        const deps = input && !input.models.length ? [] : [...new Set([...models,...input?.models ?? []])];
-        return save(args,value,deps);
-      }
-      if (Buffer.byteLength(JSON.stringify(value))>5000) throw Error("Return fewer values or use id and summary to save keyed rows.");
-      return {value};
-    }
+      throw Error("Unknown workspace tool.");
+    },
+    input(id:unknown) {
+      const item=lookup(id);
+      if (describe(item).stale) throw Error("Recheck this stale artifact before calculating with it.");
+      return item;
+    },
+    save
   };
 }

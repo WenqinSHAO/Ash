@@ -1053,6 +1053,11 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         });
         return;
       }
+      if (url.pathname === "/api/procedures") {
+        if (url.searchParams.get("projectId")!==path.basename(projectDir)) throw new HttpError(409,"Project changed.");
+        sendJson(res,200,{items:store.procedures().reverse()});
+        return;
+      }
       if (url.pathname === "/api/projects") {
         sendJson(res, 200, { ok: true, root: projectsRoot, current: path.basename(projectDir), projects: projectList() });
         return;
@@ -1129,6 +1134,17 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       });
       const info: ReferenceMeta & { url: string } = { ...meta, url: `/references/${meta.filename}` };
       sendJson(res, 200, { ok: true, reference: info });
+      return;
+    }
+
+    if (url.pathname === "/api/procedures/unwatch") {
+      const body=await mutationBody(req);
+      const items=store.procedures();
+      const item=items.find(p=>p.id===body.id && p.runId===body.runId && p.kind==="check");
+      if (body.projectId!==path.basename(projectDir) || !item) throw new HttpError(409,"Project or procedure changed.");
+      item.watched=false;
+      store.saveProcedures(items);
+      sendJson(res,200,{ok:true});
       return;
     }
 

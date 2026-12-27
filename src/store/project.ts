@@ -8,6 +8,7 @@ import { DEFAULT_DENSITY, type Instance, type ObjectVersion, type PaletteEntry, 
 import type { SemanticPart } from "../core/semantic.ts";
 import type { SelectionGroup, SelectionCameraMetres } from "../agent/selection.ts";
 import type { Brief } from "../agent/context.ts";
+import type { Procedure } from "../agent/procedures.ts";
 import type { Artifact } from "../agent/workspace.ts";
 import type { PlanRecord } from "../agent/plan.ts";
 
@@ -583,6 +584,14 @@ export class ProjectStore {
   }
 
   // --- plans ---------------------------------------------------------------
+
+  procedures():Procedure[] {
+    return readJson<Procedure[]>(path.join(this.root,"workspace","procedures.json"),[]);
+  }
+
+  saveProcedures(items:Procedure[]) {
+    writeJsonAtomic(path.join(this.root,"workspace","procedures.json"),items);
+  }
 
   private artifactPath(id:string) {
     if (!/^[A-Za-z0-9_-]+$/.test(id)) throw Error("Invalid plan ID.");

@@ -296,7 +296,9 @@ viewport camera, attached references, and the DSL reference.
 | `refine_step({ reason, subtasks })` | Split the current approved step into 2–4 parts before edits. | Call alone. Ends the turn without running a child. |
 | `save_artifact({ id, summary, rows, models? })` | Save keyed JSON for the current plan before edits. | Immutable ID, measurements and assumptions with units and source IDs. |
 | `read_artifact({ id?, keys?, step?, find?, offset? })` | Browse the plan catalog, read keyed rows by artifact ID or search a previous step report by subtask ID. | Resume using nextOffset. |
-| `calculate({ code, models?, input?, id?, summary? })` | Compute JSON from accepted placements and optional artifact rows. | Supply id and summary to save large keyed results before editing. |
+| `calculate({ code?, use?, params?, models?, uses?, kind?, saveAs?, summary?, input?, id? })` | Run a function body or a saved version on the current draft. | Default value, batch or check. Only approved steps have artifact input and output. |
+| `procedures({ action?, id?, offset? })` | List or read versions, get API help, promote, watch or unwatch. | References use exact name@version. |
+| `apply_batch({ batchId })` | Stage the last successful simulation in this turn. | Single-use, bound to the draft. Requires normal proposal review. |
 | `plan_tasks({ goal, subtasks })` | Adaptive plan mode: propose a user-validated step-by-step plan (goal + 1–12 ordered subtasks) for genuinely large/multi-part work; validates and saves a pending plan and executes nothing. | Call alone before building; after a plan is created in a turn, other mutating tools are refused for that turn. Instructions ≤6000 chars; reference ids named in an instruction are attached when that step runs. The user approves/rejects/requests changes and runs steps one at a time via `/api/plans/:id/*`; each step is its own turn producing its own proposal for separate acceptance. |
 | `edit_scene({ ops: [...] })` | Typed draft operations: `place` / `move` / `remove` instance, in metres (`anchor: "ground-center"` default or `"origin"`), yaw 0/90/180/270. | Use `dryRun:true` to validate a hypothetical batch against the current draft. Repeated `place` accepts `count` and a three-axis `spacing` vector in metres with automatic ids. Up to 60 expanded operations, validated atomically; returns created/updated/removed IDs. Object delete/rename/set_palette allowed by the contract, not exposed as tools in M1. |
 | `read_reference({ id? })` | Return stored project reference photos to the model (or list them). | Project references only; bounded size/count. |
@@ -381,13 +383,40 @@ A turn that ends without `submit_proposal` leaves the world untouched.
   feed a calculation. The prompt includes up to five recent summaries and
   three short report hints. Earlier answers and proposal summaries remain
   available in 3,200-character pages. The old history tool stays bounded.
-- **Calculation** runs a trusted local JavaScript function body in a fresh
-  Node VM with a 250 ms timeout, JSON data and no host callbacks. It gets
-  `placements` with id, objectId, yaw, min and max in metres for named
-  models, and `rows` from the optional input artifact. Return finite JSON
-  up to 5 KB inline or save a keyed table. The VM shares the modelling
-  DSL's trust assumptions. Ordinary scene requests and object tabs do not
-  receive workspace tools or artifact contents.
+- **Calculation** is available in ordinary scene turns and approved steps.
+  Supply a synchronous JS function body up to 12 KB. Inputs are `params`
+  (JSON object up to 4 KB), `placements` (instances for the specified model
+  IDs) and `rows` (optional fresh plan artifact). The read-only `scene`
+  methods are instances, models, groups, parts, measure, probe, sample and
+  contacts. Use `procedures({action:"api"})` for signatures. Positions use
+  metres with Z up. Sample uses local voxel indices. Return finite JSON up
+  to 5 KB inline. During a plan, supply id and summary to save larger
+  keyed results on the accepted scene before editing.
+- Each run uses a disposable Node child with permissions restricted,
+  empty environment, a fresh VM context and JSON messages. Limits are
+  1.5 s evaluation, 2.5 s parent timeout, 1,024 requests including at most
+  12 contact queries, 4 MB of replies and 64 KB of result data. These are
+  guardrails for trusted local projects. Hostile code requires stronger
+  isolation and OS resource limits.
+- **Saved procedures** live in `workspace/procedures.json`. A successful
+  `saveAs` with summary creates a new version with its default inputs.
+  Versions are plan-local until promoted or project-wide when created
+  outside a plan. At most 128 stored versions, 64 visible at creation.
+  Invoke with `use` and optional replacement params. Declare up to eight
+  value helpers in `uses` including transitive dependencies. Call with
+  `scene.call("height@1",{x,y})`. Helpers only see their explicit parameters
+  and scene queries. The prompt carries at most four recent summaries.
+- **Batches** return up to 512 expanded edit_scene operations. The native
+  atomic path checks locks, simulates collisions and support, and returns
+  counts, a sample and a token. Incomplete validation or a failed batch
+  leaves no token. Findings are advisory. A new simulation replaces the
+  previous token. Applying rechecks the draft and locks before staging.
+- **Checks** return issue strings up to 300 characters each, or an empty
+  array on success. Explicitly watched versions rerun at proposal submission
+  if observed models, placements or groups changed. Results record counts,
+  up to three examples or an error. Checks are advisory and never block
+  review. The History inspector fetches source on demand and can unwatch
+  a check. There is no browser endpoint for running code directly.
 - Recorded per turn: request, supplied context, system prompt, tool schemas,
   every tool call and result (script source, errors, render metadata and
   previews), model text, proposal, decisions, revisions and timing. Run

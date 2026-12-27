@@ -1,0 +1,75 @@
+// Disposable child process. The VM only receives JSON and a fixed query
+// interface. The scene and its voxel buffers stay in the parent process.
+import { readSync, writeSync } from "node:fs";
+import vm from "node:vm";
+
+function receive() {
+  const fragments = [];
+  const buf = Buffer.alloc(65536);
+  // Only one query can be outstanding, so no read-ahead is necessary.
+  for (;;) {
+    const n = readSync(0,buf,0,buf.length,null);
+    if (!n) throw Error("Input closed");
+    fragments.push(Buffer.from(buf.subarray(0,n)));
+    if (buf[n-1]===10) return Buffer.concat(fragments).toString("utf8");
+  }
+}
+function send(text) {
+  const bytes = Buffer.from(text+"\n");
+  for (let i=0;i<bytes.length;) i+=writeSync(1,bytes,i,bytes.length-i);
+}
+function bridge(request) {
+  if (typeof request!=="string" || request.length>32000) return '{"error":"Query too large"}';
+  send('{"query":'+request+'}');
+  return receive();
+}
+
+try {
+  const {code,input,library} = JSON.parse(receive());
+  const context = vm.createContext(Object.create(null),{
+    codeGeneration:{strings:false,wasm:false},microtaskMode:"afterEvaluate"
+  });
+  // Compile each body independently. No host functions, file names or
+  // mutable outer scopes are interpolated into the supplied source.
+  const compile = source=>vm.compileFunction('"use strict"; return (function(){\n'+source+'\n})();',
+    ["scene","params","placements","rows"],{parsingContext:context});
+  const body = compile(code);
+  const helpers = library.map(item=>compile(item.code));
+  const setup = vm.compileFunction(`
+    "use strict";
+    globalThis.Date = undefined;
+    globalThis.WebAssembly = undefined;
+    globalThis.SharedArrayBuffer = undefined;
+    Math.random = () => { throw Error("Use deterministic arithmetic"); };
+    const {params,placements,rows} = JSON.parse(data);
+    const parse = JSON.parse, stringify = JSON.stringify;
+    const finite = (_,v)=>{
+      if (typeof v==="number" && !Number.isFinite(v)) throw Error("Non-finite number");
+      if (["undefined","function","symbol"].includes(typeof v) || v instanceof Promise)
+        throw Error("Return synchronous JSON values.");
+      return v;
+    };
+    const scene = Object.create(null);
+    for(const name of ["instances","models","groups","parts","measure","probe","sample","contacts"]) {
+      scene[name] = (...args)=>{
+        const answer = parse(query(stringify([name,...args],finite)));
+        if (answer.error) throw Error(answer.error);
+        return answer.value;
+      };
+    }
+    const functions = new Map(JSON.parse(names).map((id,i)=>[id,helpers[i]]));
+    scene.call = (id,args={})=>{
+      const fn = functions.get(id);
+      if (!fn) throw Error("Declare this version in uses first.");
+      return fn(scene,args,[],{});
+    };
+    Object.freeze(scene);
+    return () => stringify(body(scene,params,placements,rows),finite);
+  `,["query","body","helpers","names","data"],{parsingContext:context});
+  context.run = setup(bridge,body,helpers,JSON.stringify(library.map(f=>f.id)),JSON.stringify(input));
+  const result = vm.runInContext("run()",context,{timeout:1500});
+  if (typeof result!=="string" || Buffer.byteLength(result)>64000) throw Error("Return up to 64 KB of JSON.");
+  send('{"value":'+result+'}');
+} catch (error) {
+  send(JSON.stringify({error:String(error?.message ?? error).slice(0,350)}));
+}

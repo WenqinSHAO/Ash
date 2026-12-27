@@ -537,9 +537,6 @@ export function planTools(splittable:boolean) {
     fn("save_artifact","Before editing, persist reusable keyed JSON rows for later steps in this plan. Use a fresh ID, include units and sources, distinguish measurements from assumptions. 4 KB per row, 48 KB total. No scene changes.",{
       type:"object",additionalProperties:false,required:["id","summary","rows"],properties:{...save,rows:{type:"object",additionalProperties:true}}
     }),
-    fn("calculate","JavaScript function body returning finite JSON. placements contains accepted {id,objectId,yaw,min,max} in world metres for models (empty if omitted). rows contains keyed data from optional input artifact ID. Pure Math only, no scene edits. Return up to 5 KB, or give id + summary to save larger keyed results before editing.",{
-      type:"object",additionalProperties:false,required:["code"],properties:{...save,input:name,code:{type:"string",maxLength:12000}}
-    })
   ];
   if (splittable) tools.push(fn("refine_step","Call alone BEFORE editing to divide this step into 2–4 sequential reviewable parts. Keep the approved scope, constraints, reference IDs and checks. Ends the turn. No other steps change.",{
     type:"object",additionalProperties:false,required:["reason","subtasks"],properties:{
@@ -551,4 +548,28 @@ export function planTools(splittable:boolean) {
     }
   }));
   return tools;
+}
+
+export function procedureTools(plan:boolean) {
+  const ref = {type:"string",description:"Exact name@version."};
+  return [
+    fn("calculate","Run a synchronous JS function body or saved procedure against the current draft. Return finite JSON up to 5 KB. Read-only scene.instances(modelId?), models(), groups(), parts(instanceId), measure(a,b?), probe(origin,dir,maxMetres,modelIds?), sample(modelId,localXYZ), contacts(instanceId), call(version,params). Use procedures({action:'api'}) for details. placements holds instances of models. kind batch returns edit_scene ops for simulation (512 expanded max), check returns issue strings ([] passes). saveAs stores a tested version with summary and default params in this "+(plan ? "plan. Use input for artifact rows and id to save keyed results before edits." : "project."),{
+      type:"object",additionalProperties:false,properties:{
+        code:{type:"string",maxLength:12000},use:ref,params:{type:"object"},uses:{type:"array",items:ref},
+        models:{type:"array",items:{type:"string"}},kind:{type:"string",enum:["value","batch","check"]},
+        saveAs:{type:"string",description:"New procedure name or next version. Omit for scratch."},
+        summary:{type:"string",maxLength:240},
+        ...(plan ? {id:{type:"string"},input:{type:"string"}} : {})
+      }
+    }),
+    fn("procedures","List saved procedure versions or inspect their code. Promote a proven plan helper to the project. Watch a check to rerun it on relevant proposal submissions with its saved params. Unwatch stops automatic checks.",{
+      type:"object",additionalProperties:false,properties:{
+        action:{type:"string",enum:["api","list","read","promote","watch","unwatch"]},
+        id:ref,offset:{type:"integer",minimum:0}
+      }
+    }),
+    fn("apply_batch","Stage the last simulated batch by ID only if the draft is unchanged. Review with validate_scene and submit_proposal.",{
+      type:"object",additionalProperties:false,required:["batchId"],properties:{batchId:{type:"string"}}
+    })
+  ];
 }

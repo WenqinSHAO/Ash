@@ -21,6 +21,9 @@ const turns = [
   [
     ...models.map((name,i) => ["run_script", { name, code:
       `const s=stack({w:4,d:4,h:4});s.box([0,0,0],[3,3,3],"${i ? "#0000ff" : "#ff0000"}");return s;` }]),
+    ["calculate",{kind:"check",saveAs:"pair-spacing",models,summary:"Flag pairs closer than 2 m",
+      code:'return placements.length===2 && scene.measure("red","blue").distance<2 ? ["Lamps too close"] : [];'}],
+    ["procedures",{action:"watch",id:"pair-spacing@1"}],
     ["edit_scene", { ops:models.map((objectId,i) => ({ op:"place", id:objectId, objectId, at:[i,0,0] })) }],
     ["submit_proposal", { summary:"Two lights at opposite ends." }],
   ],
@@ -105,6 +108,7 @@ try {
   assert.ok(await run("!plansPanel.querySelector('button') && messages.clientHeight > 120 && plansPanel.getBoundingClientRect().bottom <= messages.getBoundingClientRect().top"));
   await click("#planActions .primary");
   await until("vpStats.innerText.includes('proposal preview') && reviewScope.options.length === 3");
+  await until("messages.textContent.includes('Lamps too close') && messages.textContent.includes('1 needs attention')");
 
   // Pick the two colored objects in the actual preview and verify separate labels.
   const points = await run(`(() => {
@@ -521,6 +525,15 @@ try {
   await until("!redoBtn.disabled");
   await click("#redoBtn");
   await waitFor(()=>!find(copy),"redo direct deletion");
+  await until("redoBtn.disabled && !undoBtn.disabled");
+  await click('[data-tab="history"]');
+  await click("#procedures > summary");
+  await click('[data-tab="history"]'); // Rebuild while the lazy request is in flight.
+  await until("document.querySelector('#procedures pre')?.textContent.includes('scene.measure')");
+  await click("#procedures details summary");
+  await click("#procedures button");
+  await until("!document.querySelector('#procedures button')");
+  assert.equal(app.store.procedures()[0].watched,false);
   assert.deepEqual(errors,[]);
   console.log("Studio passed · move, copy, delete, drag, snap, contacts, collisions, undo, redo, brief, plan, Walk/Fly, time of day, opaque and transparent sky exports, lighting, lamp, fixture batch, agent lighting preview, stable stats, smoothing, bookmarks, overlay, PNG, scoped comment, picks, separate outlines, item comparison, accept, reject, step progression");
 } finally {

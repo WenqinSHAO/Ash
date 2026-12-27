@@ -473,6 +473,9 @@
   .proposal-head { width:100%; background:#33312c; border:0; padding:9px; }
   .proposal-head strong { margin-right:auto; }
   .proposal-summary { font-size:12px; padding:6px 9px; color:var(--muted); overflow-wrap:anywhere; }
+  #procedures summary { cursor:pointer; padding:6px 0; color:var(--accent); overflow-wrap:anywhere; }
+  #procedures details { border-top:1px solid var(--line); padding:3px 4px; font-size:12px; overflow-wrap:anywhere; }
+  #procedures pre { max-height:250px; overflow:auto; white-space:pre-wrap; font:11px/1.5 var(--mono); }
   .review-item { border-top:1px solid var(--line); }
   .item-link { width:100%; display:flex; align-items:center; gap:10px; text-align:left; background:transparent; border:1px solid transparent; padding:8px 9px 6px; }
   .item-link:disabled { opacity:.8; }
@@ -1551,6 +1554,53 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     return {byId,active};
   }
 
+  function procedureInspector(data) {
+    const projectId=data.project.id;
+    const key=JSON.stringify([projectId,data.activeRun?.id,data.chat.at(-1)?.runId]);
+    const current=$("procedures");
+    if (current?.dataset.key===key) return current;
+    const panel=document.createElement("details");
+    panel.id="procedures";
+    panel.dataset.key=key;
+    panel.innerHTML='<summary class="hist-section">Saved procedures</summary><div></div>';
+    const list=panel.lastChild;
+    panel.addEventListener("toggle",async ()=>{
+      if (!panel.open) return;
+      list.textContent="Loading…";
+      try {
+        const {items}=await fetchJson("/api/procedures?projectId="+encodeURIComponent(projectId));
+        list.textContent=items.length ? "" : "No saved procedures yet.";
+        for (const p of items) {
+          const item=document.createElement("details"), label=document.createElement("summary");
+          const describe=()=>label.textContent=p.id+" · "+p.kind+(p.watched ? " · watched" : "");
+          describe();
+          const code=document.createElement("pre");
+          code.textContent=[p.planId || "Project","Revision "+p.revision,
+            "Models "+JSON.stringify(p.models),"Parameters "+JSON.stringify(p.params),
+            ...(p.uses.length ? ["Uses "+p.uses.join(", ")] : []),"",p.code].join("\n");
+          item.append(label,p.summary,code);
+          if (p.watched) {
+            const stop=document.createElement("button");
+            stop.textContent="Stop automatic checks";
+            stop.onclick=async ()=>{
+              stop.disabled=true;
+              try {
+                await fetchJson("/api/procedures/unwatch",{method:"POST",headers:{"Content-Type":"application/json"},
+                  body:JSON.stringify({projectId,id:p.id,runId:p.runId})});
+                p.watched=false;
+                describe();
+                stop.remove();
+              } catch (e) { stop.disabled=false; toast(e.message,true); }
+            };
+            item.append(stop);
+          }
+          list.append(item);
+        }
+      } catch (e) { list.textContent=e.message; }
+    });
+    return panel;
+  }
+
   function renderSidebar() {
     const d = state.data;
     if (!d) return;
@@ -1801,7 +1851,8 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
         body.appendChild(div);
       }
     } else if (state.tab === "history") {
-      body.innerHTML = "";
+      // Preserve open code and any in-flight fetch across sidebar refreshes.
+      body.replaceChildren(procedureInspector(d));
       const section = (title) => {
         const h = document.createElement("div");
         h.className = "hist-section";
@@ -5293,6 +5344,23 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     summary.className = "proposal-summary";
     summary.innerHTML = "<summary>Design notes</summary>" + renderText(p.summary || "");
     card.append(summary);
+    if (p.procedureChecks?.length) {
+      const checks = document.createElement("details");
+      checks.className = "proposal-summary";
+      const label = document.createElement("summary");
+      const alerts = p.procedureChecks.filter(c=>c.error || c.issues);
+      label.textContent = "Checks at submission · "+(alerts.length===1 ? "1 needs attention" :
+        alerts.length ? alerts.length+" need attention" : p.procedureChecks.length+" passed");
+      label.style.color = alerts.length ? "var(--amber)" : "#88efac";
+      checks.append(label);
+      for (const check of p.procedureChecks) {
+        const row = document.createElement("div");
+        row.textContent = check.id+" · "+(check.error ? "Incomplete · "+check.error :
+          check.issues ? [check.issues+" found",...check.examples].join("\n") : "Passed");
+        checks.append(row);
+      }
+      card.append(checks);
+    }
     for (const item of p.reviewItems) {
       const changes = itemChanges(p, item);
       const row = document.createElement("div");

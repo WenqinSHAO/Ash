@@ -53,7 +53,7 @@ for (const [id,digest] of [
   const obj=world.objects[id];
   assert.equal(createHash("sha256").update(obj.script).digest("hex"),digest);
   const code=obj.script.split("const KC =")[0]+"return rows.map(([x,y,z,L])=>Math.round((z+Hf(x,y)-0.003*L)*1000));";
-  const values=calculate(world,[],code);
+  const values=await calculate(world,[],code);
   assert.equal(values.length,obj.d);
   for (let i=0;i<obj.d;i++) {
     const encoded=Array.from(obj.voxels.subarray(i*5,i*5+5),c=>digits.get(c)).join("");
