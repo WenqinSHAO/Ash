@@ -217,6 +217,38 @@ Continue measuring the brief, planning and spatial suggestions on real edits. Pr
 - Read-only paired measurements of untargeted overview bytes on the same snapshot fell from 25,818 to 1,671 for the apartment (revision 37, 67 models) and 24,222 to 1,277 for Saint-Louis (revision 10, 54 models). All model IDs remained visible. This excludes images, system prompts, tools and subsequent calls.
 - Fifty scripted alternating requests kept prompt bytes constant per target. The tests check rule inclusion and isolation, retrieval, overwrite and undo, plan delivery and safe recovery. They test what reaches the model. Measure live instruction following, extra lookup calls and total cost separately.
 
+### Adaptive steps and handoffs
+
+Run `node tests/plan-bench.mjs` with the local project histories. It reads
+archived reports and snapshots, using fixed search phrases to check
+retrieval. The old 220-character progress excerpt and 1,000-character
+history preview both missed these details in the original assistant answers.
+
+| Handoff | Search position in report | Automatic report hints, bytes | Retrieved characters |
+|---|---:|---:|---:|
+| Terrain slope to town ground, seam heights | 1,279 | 274 | 533 |
+| Road network to ground, Rue Royale | 3,000 | 593 | 3,200 |
+| Cathedral audit to choir, square overrun risk | 9,159 | 859 | 1,076 |
+| Kitchen counter to fixtures, rounding assumptions | 1,248 | 269 | 441 |
+
+Hint sizes include earlier reports selected for the step and exclude the
+fixed tool schemas and the rest of the prompt. The cathedral check also
+requires the warning in the automatic excerpt. The hints look for headings,
+explicit English step references and the previous answer's ending. Missing
+a hint leaves the full report available by ID.
+
+The terrain run used four temporary calculator models later accepted into
+revision 14. Two held placement heights encoded as coloured digits.
+Replaying the input arithmetic with JSON output matched all 314 signed
+millimetre values. This checks arithmetic equivalence. Placement correctness
+still needs a separate check against the intended surfaces.
+
+For live comparisons track how often a split leads to accepted parts, how
+often Ash retrieves a needed finding before editing, repeated measurements,
+peak prompt and completion tokens, turnaround to first review and edits
+rejected or reworked. A missing excerpt alone cannot establish that the
+previous geometry was wrong. An agent may have measured the scene again.
+
 ### Re-evaluate after ordinary use
 
 Baseline from ten successful multi-call apartment runs (focus-v1, mixed tasks and attachments) was 19,936 median initial prompt tokens, 86,866 median final, 162,317 maximum and 93% aggregate prompt cache hits. Re-measure by task family. Track uncached input per successful edit, latency, peak tokens, tool calls, proposal delivery, follow-up accuracy, preference recall and leakage. Use `npm run eval:project -- projects/<name> --history`. Compare similar tasks with similar photos and report complete samples. Review missed follow-ups, local overrides and contradictory instructions. Check whether model-selected scopes or rules applied to newly discovered targets need better coverage.

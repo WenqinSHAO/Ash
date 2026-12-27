@@ -247,12 +247,12 @@ export function buildToolSchemas(webEnabled: boolean, planningOnly = false): Ope
     ),
     fn(
       "read_object_script",
-      "Read the current script source (plus dimensions, density, seed) of an object in the draft. Use it before making precise edits to an existing generated object: change the code minimally and resubmit it with run_script(objectId).",
+      "Read the current draft script. For large scripts use a literal find or character offset for a 3200-character excerpt, then patch_script. Continue with nextOffset.",
       {
         type: "object",
         additionalProperties: false,
         required: ["objectId"],
-        properties: { objectId: { type: "string" } },
+        properties: { objectId: { type: "string" },find:{type:"string"},offset:{type:"integer",minimum:0} },
       },
     ),
     fn(
@@ -520,4 +520,35 @@ export async function runWebFetch(
   } catch (e) {
     return { text: `Error: web fetch failed: ${e instanceof Error ? e.message : String(e)}`, error: true };
   }
+}
+
+// Available only inside approved plan steps. Independent requests pay no
+// schema or catalog cost.
+export function planTools(splittable:boolean) {
+  const name = {type:"string",maxLength:63};
+  const save = {
+    id:name,summary:{type:"string",maxLength:240,description:"Short handoff including important risks or decisions for later steps."},
+    models:{type:"array",items:{type:"string"},description:"Accepted model IDs whose geometry and placements this result depends on. Omit for snapshot-wide dependency."}
+  };
+  const tools = [
+    fn("read_artifact","Read this plan's advisory workspace. {} lists saved artifacts. Use id and optional keys for rows. Use step (earlier subtask ID) and optional literal find for the original report, including long answers. Continue with offset=nextOffset.",{
+      type:"object",additionalProperties:false,properties:{id:name,keys:{type:"array",items:{type:"string"}},step:name,find:{type:"string"},offset:{type:"integer",minimum:0}}
+    }),
+    fn("save_artifact","Before editing, persist reusable keyed JSON rows for later steps in this plan. Use a fresh ID, include units and sources, distinguish measurements from assumptions. 4 KB per row, 48 KB total. No scene changes.",{
+      type:"object",additionalProperties:false,required:["id","summary","rows"],properties:{...save,rows:{type:"object",additionalProperties:true}}
+    }),
+    fn("calculate","JavaScript function body returning finite JSON. placements contains accepted {id,objectId,yaw,min,max} in world metres for models (empty if omitted). rows contains keyed data from optional input artifact ID. Pure Math only, no scene edits. Return up to 5 KB, or give id + summary to save larger keyed results before editing.",{
+      type:"object",additionalProperties:false,required:["code"],properties:{...save,input:name,code:{type:"string",maxLength:12000}}
+    })
+  ];
+  if (splittable) tools.push(fn("refine_step","Call alone BEFORE editing to divide this step into 2–4 sequential reviewable parts. Keep the approved scope, constraints, reference IDs and checks. Ends the turn. No other steps change.",{
+    type:"object",additionalProperties:false,required:["reason","subtasks"],properties:{
+      reason:{type:"string",maxLength:300},subtasks:{type:"array",minItems:2,maxItems:4,items:{
+        type:"object",additionalProperties:false,required:["title","instruction"],properties:{
+          title:{type:"string",maxLength:200},instruction:{type:"string",maxLength:1000},doneWhen:{type:"string",maxLength:600}
+        }
+      }}
+    }
+  }));
+  return tools;
 }

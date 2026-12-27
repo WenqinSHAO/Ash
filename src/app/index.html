@@ -214,6 +214,7 @@
   .plan-head .pid { color: var(--muted); font-size: 11px; }
   .plan-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 5px; }
   .plan-step { border: 1px solid var(--line); border-radius: 6px; background: var(--panel-2); padding: 5px 7px; }
+  .plan-step.child { margin-left:12px; border-left:2px solid var(--amber); }
   .plan-step.current { border-color: #4a6070; }
   .plan-step.status-accepted, .plan-step.status-done { border-color: #3e6247; }
   .plan-step.status-rejected, .plan-step.status-failed { border-color: #5a3a3a; }
@@ -871,7 +872,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     reviewProposalId: null, // pending proposal currently under review (Before/After toggle)
     composerTarget: null, // { type: "proposal" | "plan", id } — routes the single chat composer to a review/plan comment
     openParts: new Set(),
-    planStepOpen: new Set(), // expanded instruction <details> keys planId:stepIndex
+    planStepOpen: new Set(), // expanded instruction <details> keys planId:subtaskId
     inspectedObjectId: null, // library model shown in the Object Inspector
     chatTab: "scene", // "scene" or an object id (sandboxed object-edit tab)
     openObjectTabs: [], // object ids with open Object-edit tabs
@@ -4616,8 +4617,10 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     const card = document.createElement("details");
     const step = planNextAction(plan);
     const index = step?.index ?? plan.steps.length;
+    const position = i=>plan.subtasks[i]?.label ?? i+1;
+    const total = plan.steps.length-(plan.splits||[]).reduce((n,s)=>n+s.children.length-1,0);
     const compact = document.createElement("summary");
-    compact.innerHTML = '<span>Plan · ' + (index + (step ? 1 : 0)) + '/' + plan.steps.length +
+    compact.innerHTML = '<span>Plan · ' + esc(String(step ? position(index) : total)) + '/' + total +
       ' · ' + esc(plan.status === "pending_approval" ? "Awaiting approval" : planStatusLabel(plan.steps[index]?.status || "done")) +
       '</span><b>' + esc(plan.subtasks[index]?.title || plan.goal) + '</b><span class="progress">' +
       plan.steps.map((s,i) => '<i class="' + (i === index ? "current" : esc(s.status)) + '"></i>').join("") + '</span>';
@@ -4657,7 +4660,8 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       row.className = "step-row";
       const num = document.createElement("span");
       num.className = "step-num";
-      num.textContent = String(i + 1);
+      num.textContent = String(position(i));
+      if (sub.parentId) li.classList.add("child");
       const title = document.createElement("span");
       title.className = "step-title";
       title.textContent = sub.title;
@@ -4671,7 +4675,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
 
       const detail = document.createElement("details");
       detail.className = "step-detail";
-      const detailKey = plan.id + ":" + i;
+      const detailKey = plan.id + ":" + sub.id;
       if (state.planStepOpen.has(detailKey)) detail.open = true;
       detail.addEventListener("toggle", () => {
         if (detail.open) state.planStepOpen.add(detailKey);
@@ -4682,7 +4686,8 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       detail.appendChild(sum);
       const instr = document.createElement("div");
       instr.className = "step-instruction";
-      instr.textContent = sub.instruction;
+      const split = plan.splits?.find(s=>s.parent.id===sub.parentId);
+      instr.textContent = (split ? split.parent.title+" · "+split.reason+"\n" : "")+sub.instruction;
       detail.appendChild(instr);
       if (sub.doneWhen) {
         const done = document.createElement("div");
@@ -4743,13 +4748,13 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
         if (next.kind === "running") {
           const hint = document.createElement("span");
           hint.className = "plan-hint";
-          hint.innerHTML = `<span class="spinner"></span>Step ${next.index + 1} is running…`;
+          hint.innerHTML = `<span class="spinner"></span>Step ${esc(String(position(next.index)))} is running…`;
           actions.appendChild(hint);
         } else if (next.kind === "review") {
           const prop = proposalById(plan.steps[next.index].proposalId);
           if (prop && prop.id !== activeReviewProposal()?.id) {
             const btn = document.createElement("button");
-            btn.textContent = "Review step " + (next.index + 1);
+            btn.textContent = "Review step " + (position(next.index));
             btn.onclick = () => selectReviewProposal(prop, true);
             actions.append(btn);
           }
@@ -4757,22 +4762,31 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
           const btn = document.createElement("button");
           btn.type = "button";
           btn.className = "primary";
-          btn.textContent = `${next.retry ? "Retry" : "Run"} step ${next.index + 1}: ${clipText(plan.subtasks[next.index].title, 46)}`;
+          btn.textContent = `${next.retry ? "Retry" : "Run"} step ${position(next.index)}: ${clipText(plan.subtasks[next.index].title, 46)}`;
           btn.disabled = busy;
-          btn.addEventListener("click", () => void planAction(plan.id, "run-step", { index: next.index }, btn));
+          btn.addEventListener("click", () => void planAction(plan.id, "run-step", { index: next.index, subtaskId:plan.subtasks[next.index].id }, btn));
           actions.appendChild(btn);
+          if (!plan.subtasks[next.index].parentId && plan.steps.length<24) {
+            const split = document.createElement("button");
+            split.type = "button";
+            split.textContent = "Split step";
+            split.title = "Ask Ash to divide this step into smaller reviewable parts without editing the scene";
+            split.disabled = busy;
+            split.onclick = ()=>void planAction(plan.id,"split-step",{index:next.index,subtaskId:plan.subtasks[next.index].id},split);
+            actions.appendChild(split);
+          }
           if (!next.retry) {
             const skip = document.createElement("button");
             skip.type = "button";
-            skip.textContent = `Skip step ${next.index + 1}`;
+            skip.textContent = `Skip step ${position(next.index)}`;
             skip.disabled = busy;
-            skip.addEventListener("click", () => void planAction(plan.id, "skip-step", { index: next.index }, skip));
+            skip.addEventListener("click", () => void planAction(plan.id, "skip-step", { index: next.index, subtaskId:plan.subtasks[next.index].id }, skip));
             actions.appendChild(skip);
           }
         } else {
           const hint = document.createElement("span");
           hint.className = "plan-hint";
-          hint.textContent = `Waiting on step ${next.index + 1} (${planStatusLabel(next.status)}).`;
+          hint.textContent = `Waiting on step ${position(next.index)} (${planStatusLabel(next.status)}).`;
           actions.appendChild(hint);
         }
       }
@@ -5151,7 +5165,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
         `<strong>${m.role === "user" ? "You" : "Ash"}</strong><span>${fmtTime(m.createdAt)}</span>` +
         (m.error ? '<span class="badge conflict">error</span>' : "") +
         (m.revisesProposalId ? `<span class="badge">Review · ${esc(proposalById(m.revisesProposalId)?.reviewItems.find(i => m.reviewChangeIds?.includes(i.id))?.title || m.revisesProposalId)}</span>` : "") +
-        (m.planSubtaskId ? `<span class="badge">plan step ${(m.planStepIndex ?? 0) + 1}</span>` : "") +
+        (m.planSubtaskId ? `<span class="badge">plan step ${esc(String(m.planStepLabel ?? (m.planStepIndex ?? 0) + 1))}</span>` : "") +
         (m.planId && !m.planSubtaskId ? `<span class="badge">plan</span>` : "") +
         (m.revisesPlanId ? `<span class="badge">plan changes on ${esc(m.revisesPlanId)}</span>` : "");
       div.appendChild(head);

@@ -74,6 +74,28 @@ once to planning within the same turn budget. It never retries partially
 built drafts as plans. Immediately after a failure, “take it in steps”
 can carry forward the previous request, photos and current revision marks.
 
+### Working through large steps
+
+On an approved plan, **Split step** beside the composer asks Ash to
+divide the next pending or failed step into two to four smaller parts.
+For example, step 3 can become 3a and 3b while step 4 keeps its number.
+Expand the plan to see the reason and instructions. Run and review each
+part separately. Splitting leaves the scene untouched.
+
+Ash can also split a step before editing. If DeepSeek truncates a reply
+during inspection, Ash can switch once to a short planning request within
+the remaining budget. A split can go one level deep. A failed split leaves
+the original step available. If a proposal was already submitted, review
+it first. Unsubmitted scene edits still expire when the turn ends.
+
+Plan steps can save small tables, measurements and audit findings in a
+workspace for that plan. To steer the handoff, try “Save a table of road
+widths by street ID for the paving step” or “Read the survey before placing
+the buildings.” Ash can search earlier reports even in plans created before
+this feature. It can calculate from accepted placement bounds without
+creating temporary models. Saved results are advisory. The project brief
+remains the place for lasting design instructions.
+
 ### Viewpoints, photo alignment and PNGs
 
 - Choose **Views** in the left sidebar. Give the camera a name and click

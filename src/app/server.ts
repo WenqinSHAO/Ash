@@ -17,7 +17,7 @@ import {
 } from "../agent/deepseek.ts";
 import { changeBrief } from "../agent/context.ts";
 import { runAgentTurn, type ActivityEntry } from "../agent/harness.ts";
-import { isResolvedStepStatus, planView, type PlanRecord, type PlanStepState } from "../agent/plan.ts";
+import { canSplit, installRefinement, isResolvedStepStatus, planView, type PlanRecord, type PlanStepState } from "../agent/plan.ts";
 import { MockDeepSeekClient } from "../agent/mock.ts";
 import {
   acceptAllRemaining,
@@ -601,11 +601,12 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
     return text.length <= max ? text : text.slice(0, max) + "…";
   }
 
-  function launchPlanStep(plan: PlanRecord, index: number): string {
+  function launchPlanStep(plan: PlanRecord, index: number, splitOnly=false): string {
     const now = new Date().toISOString();
     const prev = plan.steps[index] ?? { status: "pending" as const };
     plan.steps[index] = {
       ...prev,
+      ...(prev.runId ? {previousRuns:[...prev.previousRuns ?? [],prev.runId]} : {}),
       status: "running",
       startedAt: now,
       finishedAt: undefined,
@@ -621,7 +622,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
     activeRun = {
       id: runId,
       startedAt: now,
-      request: `Plan ${plan.id} step ${index + 1}: ${plan.subtasks[index].title}`.slice(0, 300),
+      request: `Plan ${plan.id} step ${plan.subtasks[index].label ?? index + 1}: ${plan.subtasks[index].title}`.slice(0, 300),
       activity: [],
       planId: plan.id,
       subtaskId: plan.subtasks[index].id,
@@ -639,7 +640,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       store,
       runId,
       userText: plan.request.text,
-      planStep: { planId: plan.id, index },
+      planStep: { planId: plan.id, index, splitOnly },
       client,
       webEnabled,
       onActivity: (entry) => {
@@ -650,11 +651,18 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         const proposal = result.proposalId
           ? (store.getProposal(result.proposalId) as unknown as ProposalRecord | null)
           : null;
-        if (result.error) {
+        if (result.refinement) {
+          const fresh = store.getPlan(plan.id);
+          if (!fresh) throw Error("Plan not found after split.");
+          installRefinement(fresh,index,result.refinement);
+          store.savePlan(fresh);
+          return;
+        }
+        // A post-submit reply can fail without invalidating the proposal.
+        if (result.error && !result.proposalId) {
           finishStep({
             status: "failed",
             error: clipServer(result.error, 500),
-            ...(result.proposalId ? { proposalId: result.proposalId } : {}),
             ...(result.answer ? { summary: clipServer(result.answer, 500) } : {}),
           });
         } else if (result.proposalId) {
@@ -1466,13 +1474,16 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       }
     }
 
-    const planRoute = /^\/api\/plans\/([A-Za-z0-9_-]+)\/(approve|reject|run-step|skip-step|cancel|comment)$/.exec(url.pathname);
+    const planRoute = /^\/api\/plans\/([A-Za-z0-9_-]+)\/(approve|reject|run-step|split-step|skip-step|cancel|comment)$/.exec(url.pathname);
     if (planRoute) {
       if (activeRun) throw new HttpError(409, "The agent is already working on a request. Wait for it to finish.");
       const [, planId, action] = planRoute;
+      const body = await mutationBody(req);
       const raw = store.getPlan(planId);
       if (!raw) throw new HttpError(404, "plan not found");
-      const body = await mutationBody(req);
+      if (typeof body.index==="number" && body.subtaskId!==undefined && raw.subtasks[body.index]?.id!==body.subtaskId) {
+        throw new HttpError(409,"This step has changed. Refresh the plan.");
+      }
       if (action === "approve") {
         if (raw.status !== "pending_approval") throw new HttpError(400, "plan is not awaiting approval");
         raw.status = "approved";
@@ -1507,7 +1518,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         sendJson(res, 200, { ok: true, planId });
         return;
       }
-      if (action === "run-step") {
+      if (action === "run-step" || action === "split-step") {
         if (raw.status === "pending_approval") throw new HttpError(400, "approve the plan before running steps");
         if (raw.status !== "approved") throw new HttpError(400, `plan is ${planViewFor(raw).status}`);
         const eff = planViewFor(raw);
@@ -1556,7 +1567,8 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
           if (isResolvedStepStatus(st)) throw new HttpError(400, `Step ${target + 1} is already complete (${st}).`);
           if (st !== "pending" && st !== "failed") throw new HttpError(400, `Step ${target + 1} cannot run (${st}).`);
         }
-        const runId = launchPlanStep(raw, target);
+        if (action==="split-step" && !canSplit(eff,target)) throw new HttpError(400,"This step cannot be split.");
+        const runId = launchPlanStep(raw, target, action==="split-step");
         sendJson(res, 200, { ok: true, planId, runId, index: target });
         return;
       }

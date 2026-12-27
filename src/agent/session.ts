@@ -1,3 +1,4 @@
+import { textPage } from "./context.ts";
 import { daylight } from "../core/fixtures.ts";
 import type { Lighting } from "../core/lighting.ts";
 // One turn's working draft and tool runtime. Everything the agent edits lives
@@ -1023,9 +1024,15 @@ export class TurnSession {
     if (!objectId) return err("read_object_script needs an objectId.");
     const obj = this.objects[objectId];
     if (!obj) return err(`object "${objectId}" not found in the draft.`);
+    if (args.find!==undefined || args.offset!==undefined) {
+      try {
+        const {text,...page} = textPage(obj.script,args,true);
+        return ok(JSON.stringify({objectId,hash:obj.hash,density:obj.density,seed:obj.seed,...page})+"\n--- script excerpt ---\n"+text);
+      } catch (e) { return err(e instanceof Error ? e.message : "Invalid script range."); }
+    }
     const header =
       `object "${objectId}" · ${obj.w}×${obj.d}×${obj.h} voxels @ ${obj.density} vox/m · seed ${obj.seed} · dsl ${obj.dslVersion} · hash ${obj.hash}\n` +
-      `--- script (JavaScript function body; edit and resubmit with run_script objectId:"${objectId}") ---\n`;
+      `--- script (JavaScript function body; prefer patch_script for objectId:"${objectId}") ---\n`;
     return ok(header + obj.script);
   }
 

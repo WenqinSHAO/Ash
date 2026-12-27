@@ -1509,3 +1509,143 @@ test("Ash can inspect a staged sky at the user camera while default renders stay
     assert.ok(fs.readFileSync(path.join(store.root,call.renders![0])).equals(encodePng(expected)));
   }
 });
+
+function workPlan(store:ProjectStore) {
+  const plan:PlanRecord = {id:newId("plan"),goal:"Improve the cathedral",status:"approved",
+    request:{text:"Audit, build, then verify.",referenceIds:[]},createdAt:"now",updatedAt:"now",
+    subtasks:[
+      {id:"audit",title:"Audit",instruction:"Measure the square."},
+      {id:"choir",title:"Choir",instruction:"Keep the footprint. Use ref-0001.",doneWhen:"Join is continuous."},
+      {id:"verify",title:"Verify",instruction:"Verify the skyline."}
+    ],steps:[{status:"pending"},{status:"pending"},{status:"pending"}]};
+  store.savePlan(plan);
+  return plan;
+}
+const splitChoir = {name:"refine_step",args:{reason:"Two separate elevations.",subtasks:[
+  {title:"Side bays",instruction:"Patch windows."},{title:"Apse",instruction:"Check rear edge."}]}};
+
+test("a long audit stays addressable by step, with scoped artifacts and no spill into unrelated requests",async()=>{
+  const store = tempStore(), plan = workPlan(store);
+  const step = (index:number,client:ScriptedClient)=>runAgentTurn({store,userText:plan.request.text,planStep:{planId:plan.id,index},client});
+  const audit = await step(0,new ScriptedClient([
+    {name:"save_artifact",args:{id:"survey",summary:"Check the rear edge",rows:{edge:{y:302},other:"unrelated-data"}}},
+    "## Measurements\n"+"x".repeat(9000)+"\nRisk for step 2: extension outside the square\n"+"y".repeat(2000)+"\nlate detail 717"
+  ]));
+  assert.equal(audit.run.status,"ok");
+  assert.equal(store.info().currentRevision,1);
+  plan.steps[0] = {status:"done",runId:audit.runId,summary:audit.answer.slice(0,500)};
+  store.savePlan(plan);
+  const client = new ScriptedClient([
+    {name:"read_artifact",args:{step:"audit",find:"late detail"}},
+    {name:"read_artifact",args:{id:"survey",keys:["edge"]}},
+    {name:"read_artifact",args:{step:"verify"}},
+    {name:"calculate",args:{input:"survey",code:"return 307-rows.edge.y;"}},
+    {name:"save_artifact",args:{id:"survey",summary:"overwrite",rows:{bad:1}}},
+    "Checked."
+  ]);
+  const work = await step(1,client);
+  const text = firstUserText(client.seen[0]);
+  assert.match(text,/extension outside the square/);
+  assert.match(text,/Check the rear edge/);
+  assert.doesNotMatch(text,/late detail|unrelated-data/);
+  assert.ok(work.run.sceneContext!.workspaceBytes!<1500);
+  const calls = work.run.toolCalls;
+  assert.match(calls[0].resultText!,/late detail 717/);
+  assert.match(calls[1].resultText!,/"y":302/);
+  assert.doesNotMatch(calls[1].resultText!,/unrelated-data/);
+  assert.ok(calls[2].error);
+  assert.equal(calls[3].resultText,'{"value":5}');
+  assert.match(calls[4].error!,/already saved/);
+  const other = new ScriptedClient(["Done"]);
+  await runAgentTurn({store,userText:"Describe the scene",client:other});
+  assert.ok(!other.toolNamesSeen[0].includes("read_artifact"));
+  assert.doesNotMatch(firstUserText(other.seen[0]),/Check the rear edge/);
+  assert.deepEqual(store.planArtifacts(workPlan(store).id),[]);
+});
+
+test("output truncation before edits switches once to a small split-only context",async()=>{
+  const store=tempStore(), plan=workPlan(store);
+  plan.steps[0]={status:"done"};
+  store.savePlan(plan);
+  class Truncate extends ScriptedClient {
+    override async chat(m:ModelMessage[],tools:unknown[]) {
+      const r=await super.chat(m,tools);
+      if (r.content==="cut") throw new OutputLengthError("truncated",{requestBytes:1234});
+      return r;
+    }
+  }
+  const task = (client:ScriptedClient)=>runAgentTurn({store,userText:plan.request.text,planStep:{planId:plan.id,index:1},client});
+  const client=new Truncate([{name:"query_scene",args:{}},"cut",{name:"edit_scene",args:{}},splitChoir]);
+  const result=await task(client);
+  assert.ok(result.refinement);
+  assert.equal(result.run.refinement?.trigger,"output-limit");
+  assert.equal(result.run.modelCalls![1].truncated,true);
+  assert.equal(result.run.modelCalls![1].requestBytes,1234);
+  assert.deepEqual(client.toolNamesSeen[2],["read_artifact","refine_step"]);
+  assert.equal(client.seen[2].length,2);
+  assert.match(result.run.toolCalls[1].error!,/Split only/);
+  assert.deepEqual(result.refinement.children.map(c=>c.label),["2a","2b"]);
+  assert.equal(store.listProposals().length,0);
+  const twice=await task(new Truncate(["cut","cut",splitChoir]));
+  assert.equal(twice.run.status,"error");
+  assert.equal(twice.run.steps,2);
+  assert.equal(twice.refinement,undefined);
+  const edited=await task(new Truncate([{name:"run_script",args:{name:"box",code:'const s=stack({w:1,d:1,h:1});s.set(0,0,0,"#223344");return s;'}},splitChoir,"cut"]));
+  assert.match(edited.run.toolCalls[1].error!,/before edits/);
+  assert.match(edited.error!,/Unsubmitted/);
+  assert.equal(edited.refinement,undefined);
+  assert.equal(store.info().currentRevision,1);
+});
+
+test("terrain arithmetic saves paged rows without calculator models and invalidates by dependency",async()=>{
+  const store=tempStore();
+  await setupAcceptedCube(store);
+  const plan=workPlan(store), before=store.snapshotId(), proposals=store.listProposals().length;
+  const id=store.loadCurrentWorld().instances[0].objectId;
+  const task=(client:ScriptedClient)=>runAgentTurn({store,userText:plan.request.text,planStep:{planId:plan.id,index:0},client});
+  const result = await task(new ScriptedClient([
+    {name:"calculate",args:{id:"heights",summary:"Signed mm",models:[id],
+      code:'return Object.fromEntries(Array.from({length:314},(_,i)=>["post-"+i,{z:Math.round((placements[0].min[2]+i/10-10)*1000)}]));'}},
+    {name:"read_artifact",args:{id:"heights"}},
+    {name:"read_artifact",args:{id:"heights",keys:["post-313"]}},
+    {name:"calculate",args:{code:"return process.cwd();"}},
+    {name:"calculate",args:{code:"return 1/0;"}},
+    "Done."
+  ]));
+  const calls=result.run.toolCalls;
+  assert.equal(JSON.parse(calls[0].resultText!).saved.count,314);
+  assert.ok(JSON.parse(calls[1].resultText!).nextOffset>0);
+  assert.match(calls[2].resultText!,/post-313/);
+  assert.ok(calls[3].error && calls[4].error);
+  assert.equal(store.snapshotId(),before);
+  assert.equal(store.listProposals().length,proposals);
+  const world = store.loadCurrentWorld();
+  store.addRevision(world,{reason:"unchanged dependencies"});
+  const read={name:"read_artifact",args:{id:"heights",keys:["post-1"]}};
+  const same = await task(new ScriptedClient([read,"Done"]));
+  assert.equal(JSON.parse(same.run.toolCalls[0].resultText!).stale,false);
+  world.instances[0].origin[2]+=100;
+  store.addRevision(world,{reason:"moved"});
+  const changed=await task(new ScriptedClient([read,{name:"calculate",args:{input:"heights",code:"return rows;"}},"Done"]));
+  assert.equal(JSON.parse(changed.run.toolCalls[0].resultText!).stale,true);
+  assert.match(changed.run.toolCalls[1].error!,/stale/);
+});
+
+test("script excerpts reach late functions and precise patches keep the rest of the model",async()=>{
+  const store=tempStore();
+  const preamble = "// beginning " + "x".repeat(7000) + "\n";
+  const code=preamble+'function tint(){return "#226644";}\nconst s=stack({w:1,d:1,h:1});s.set(0,0,0,tint());return s;';
+  const client=new ScriptedClient([
+    {name:"run_script",args:{name:"piece",code}},
+    {name:"read_object_script",args:{objectId:"piece",find:"function tint"}},
+    {name:"patch_script",args:{objectId:"piece",find:"#226644",replace:"#332211"}},
+    {name:"submit_proposal",args:{summary:"Small patch."}},"Done"
+  ]);
+  const result=await runAgentTurn({store,userText:"Change the tint.",client});
+  const excerpt=result.run.toolCalls[1].resultText!;
+  assert.match(excerpt,/function tint/);
+  assert.doesNotMatch(excerpt,/beginning/);
+  assert.ok(excerpt.length<700);
+  assert.ok(acceptAllRemaining(store,result.proposalId!).ok);
+  assert.equal(store.loadCurrentWorld().objects.piece.script,code.replace("#226644","#332211"));
+});

@@ -9,6 +9,8 @@ export interface PlannedSubtask {
   title: string;
   instruction: string;
   doneWhen?: string;
+  parentId?: string;
+  label?: string;
 }
 
 export type PlanStepStatus =
@@ -25,6 +27,7 @@ export type PlanStepStatus =
 
 export interface PlanStepState {
   status: PlanStepStatus;
+  previousRuns?: string[];
   proposalId?: string;
   runId?: string;
   error?: string;
@@ -52,6 +55,7 @@ export interface PlanRecord {
   runId?: string;
   supersedes?: string;
   supersededBy?: string;
+  splits?: Array<{ parent:PlannedSubtask; previousRuns?:string[]; reason:string; runId:string; children:string[] }>;
 }
 
 const SUBTASK_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,39}$/;
@@ -115,9 +119,9 @@ export function isResolvedStepStatus(status: PlanStepStatus): boolean {
 export function planView(plan: PlanRecord, proposalStatusById: Map<string, string>): PlanRecord {
   const steps = plan.steps.map((step) => {
     let status: PlanStepStatus = step.status;
-    if (step.status === "awaiting_review" && step.proposalId) {
+    if ((step.status === "awaiting_review" || step.status==="failed") && step.proposalId) {
       const ps = proposalStatusById.get(step.proposalId);
-      if (ps === undefined) status = "done";
+      if (ps === undefined && step.status==="awaiting_review") status = "done";
       else if (ps === "pending") status = "awaiting_review";
       else if (ps === "accepted" || ps === "partial" || ps === "rejected") status = ps;
     }
@@ -135,7 +139,10 @@ export function buildStepSystemPrompt(baseSystemPrompt: string): string {
 
 === PLAN STEP EXECUTION MODE (USER-VALIDATED PLAN) ===
 - You are executing ONE approved step of a plan that the user validated. Earlier steps that the user accepted are already part of the current accepted world shown in the context; rejected/skipped steps are not.
-- Do ONLY the current subtask. Do not redo completed steps, do not attempt later steps, and do NOT call plan_tasks — the plan is fixed and the user advances steps one at a time.
+- Do ONLY the current subtask. Do not redo completed steps, do not attempt later steps, and do NOT call plan_tasks — the user advances steps one at a time.
+- Before editing, consider the size of the scripts and the number of independent checks. Prefer small patch_script calls. If the step is too large, use refine_step when offered. Split only this step, preserve its checks and references and leave other goals alone. A change of scope needs user direction.
+- Earlier summaries are excerpts. When a step depends on prior work, use read_artifact for the relevant rows or the full step report BEFORE redoing measurements. Prior results are evidence only. Verify stale or rejected work against the accepted scene.
+- Save reusable measurements, layout tables, assumptions or audit findings as keyed JSON via save_artifact before building. Include units, reference IDs and outstanding decisions. Keep chat concise. Use calculate for arithmetic, never create helper models. Skip bookkeeping for simple edits.
 - Use tools economically for this step (build/replace objects, place/move instances, annotate semantic parts, at most a render or two), then call submit_proposal once with a concise summary of this step's changes (dimensions, positions, density, assumptions). The user reviews and accepts/rejects this step's proposal in the viewport before any later step runs.
 - If the step needs no change (for example a question or verification), give a short final answer without submitting a proposal.
 - Stay consistent with the plan goal, earlier accepted steps and reference images; mention any deviation in your proposal summary.`;
@@ -162,7 +169,7 @@ export function planProgressLines(plan: PlanRecord, currentIndex?: number): stri
         : plan.steps[i]?.summary
           ? ` — ${clipText(plan.steps[i].summary!, 220)}`
           : "";
-    return `  ${i + 1}. [${s.id}] ${s.title} — ${mark}${extra}`;
+    return `  ${s.label ?? i + 1}. [${s.id}] ${s.title} — ${mark}${extra}`;
   });
 }
 
@@ -195,3 +202,48 @@ Call plan_tasks alone with a short goal in the user’s language and 2–6 order
 Use the scene, attached images and project brief. Include the relevant reference IDs in each instruction. Start with spatial layout and constraints, then group related details. Defer exact measurements and verification to the step that needs them. Never invent measurements.
 When the user asks for review or checks, include a distinct final verification step against the images and accepted scene. Include a concrete doneWhen for each step. Keep each instruction under 600 characters.
 Use read_history only for ambiguous follow-ups. For images named but missing, read_reference can retrieve them. Save only explicit standing rules from this message with remember_instruction before planning. The plan runs only after approval.`;
+
+export function milestoneCount(plan:PlanRecord) {
+  return plan.subtasks.length-(plan.splits ?? []).reduce((n,s)=>n+s.children.length-1,0);
+}
+
+export function canSplit(plan:PlanRecord, index:number) {
+  return plan.status==="approved" && !!plan.subtasks[index] && !plan.subtasks[index].parentId &&
+    ["pending","failed","running"].includes(plan.steps[index]?.status) && plan.steps.length<24 &&
+    plan.steps.slice(0,index).every(s=>isResolvedStepStatus(s.status)) &&
+    plan.steps.slice(index+1).every(s=>s.status==="pending");
+}
+
+// Only the current leaf is replaceable. The model never chooses IDs, step
+// statuses, the scope of the parent or what happens to later milestones.
+export function refineStep(plan:PlanRecord, index:number, args:Record<string,unknown>, runId:string) {
+  if (!canSplit(plan,index)) throw Error("This step cannot be split.");
+  const parent = plan.subtasks[index];
+  const {goal:reason,subtasks} = validatePlanArgs({goal:args.reason,subtasks:args.subtasks});
+  if (reason.length>300 || subtasks.length<2 || subtasks.length>4 || plan.steps.length+subtasks.length-1>24 ||
+      subtasks.some(s=>s.instruction.length>1000)) throw Error("Use a short reason and 2–4 focused steps within the plan limit.");
+  const ids = new Set(plan.subtasks.map(s=>s.id));
+  const label = parent.label ?? String(index+1);
+  const children = subtasks.map((s,i)=>{
+    const suffix = String.fromCharCode(97+i);
+    let id = parent.id.slice(0,35)+"."+suffix;
+    for (let n=1;ids.has(id);n++) id = parent.id.slice(0,32)+"."+suffix+"-"+n;
+    ids.add(id);
+    return {...s,id,parentId:parent.id,label:label+suffix};
+  });
+  const split = {parent,reason,runId,previousRuns:plan.steps[index].previousRuns,children:children.map(s=>s.id)};
+  return {split,children};
+}
+
+export type Refinement = ReturnType<typeof refineStep>;
+export function installRefinement(plan:PlanRecord, index:number, refinement:Refinement) {
+  const {split,children} = refinement;
+  if (plan.subtasks[index]?.id!==split.parent.id || plan.steps[index].status!=="running") {
+    throw Error("The current plan changed during refinement.");
+  }
+  plan.subtasks.forEach((s,i)=>s.label ??= String(i+1));
+  plan.subtasks.splice(index,1,...children);
+  plan.steps.splice(index,1,...children.map(()=>({status:"pending" as const})));
+  (plan.splits ??= []).push(split);
+  plan.updatedAt = new Date().toISOString();
+}

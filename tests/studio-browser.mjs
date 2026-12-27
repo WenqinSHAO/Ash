@@ -288,6 +288,16 @@ try {
   assert.deepEqual(await run("vpStats.innerText.split(' · ').slice(3,6)"),walkPose);
   await click("#reviewActions .reject");
   await until("reviewPanel.hidden && planActions.innerText.includes('Run step 2')");
+  turns.push([["refine_step",{reason:"Two independent checks",subtasks:[
+    {title:"Measure",instruction:"Measure horizontal spacing."},
+    {title:"Verify",instruction:"Check from the saved view."}
+  ]}]]);
+  await run("Array.from(planActions.querySelectorAll('button')).find(b=>b.textContent==='Split step').click()");
+  await until("planActions.innerText.includes('Run step 2a')");
+  assert.equal(await run("plansPanel.querySelectorAll('.plan-step.child').length"),2);
+  assert.ok(await run("!planActions.innerText.includes('Split step')"));
+  await click("#planActions .primary");
+  await until("planActions.innerText.includes('Run step 2b')");
   assert.equal(app.store.loadCurrentWorld().instances.length,2);
   await until("vpStats.innerText.includes('accepted world · walk')");
   await click("#savedViews > div:nth-child(2) .open-view");

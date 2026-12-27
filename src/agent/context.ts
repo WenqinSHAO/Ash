@@ -99,3 +99,23 @@ export function readHistory(messages: ChatMessage[], proposals: ProposalRecord[]
   if (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0) throw Error("Expected a nonnegative offset.");
   return {text: historyText(messages,proposals,offset,6) || "No earlier messages."};
 }
+
+export function pageOffset(value:unknown) {
+  if (value===undefined) return 0;
+  if (typeof value!=="number" || !Number.isSafeInteger(value) || value<0) throw Error("Use a nonnegative offset.");
+  return value;
+}
+
+// Original step reports remain readable even for older plans. A cursor
+// advances within ONE answer, unlike read_history's message offset.
+export function textPage(text:string, args:Record<string,unknown>, exact=false) {
+  let offset = pageOffset(args.offset);
+  if (args.find!==undefined) {
+    if (typeof args.find!=="string" || !args.find.trim()) throw Error("Use a literal phrase to find.");
+    const at = exact ? text.indexOf(args.find,offset) : text.toLowerCase().indexOf(args.find.toLowerCase(),offset);
+    if (at<0) throw Error("Phrase absent after this offset.");
+    offset = Math.max(offset,at-240);
+  }
+  const end = Math.min(offset+3200,text.length);
+  return {offset,length:text.length,text:text.slice(offset,end),nextOffset:end<text.length ? end : undefined};
+}

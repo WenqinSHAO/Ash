@@ -1509,3 +1509,47 @@ test("placement edits guard stale snapshots, preserve models and undo collection
     assert.equal(store.listProposals().length,0);
   } finally { await app.close(); }
 });
+
+test("failed milestone can split without replaying the accepted work or renumbering later steps", async()=>{
+  const split = new ScriptedClient([{name:"refine_step",args:{reason:"Two independent checks",subtasks:[
+    {title:"Inside",instruction:"Check the inside."},{title:"Outside",instruction:"Check the outside."}
+  ]}}]);
+  const check = new ScriptedClient(["Checks complete."]);
+  const clients = [split,check];
+  const app = await startAppServer({projectDir:tempDir(),port:0,mock:true,makeClient:()=>clients.shift()!});
+  try {
+    const {store}=app;
+    const before=store.snapshotId();
+    const ref=store.addReference({bytes:tinyPng(),mime:"image/png",kind:"upload",title:"A"});
+    store.savePlan({id:"old",goal:"Inspect",status:"approved",createdAt:"now",updatedAt:"now",
+      request:{text:"Audit this model",referenceIds:[]},steps:[
+        {status:"done",summary:"Previously done"},{status:"failed",error:"Output too long",runId:"old-failure"},{status:"pending"}],
+      subtasks:[{id:"initial",title:"Initial",instruction:"Read"},
+        {id:"audit",title:"Audit",instruction:"Check both sides with "+ref.id,doneWhen:"Both sides checked."},
+        {id:"verify",title:"Verify",instruction:"Verify"}]});
+    const post = (action:string,index:number,subtaskId:string)=>fetch(app.url+"/api/plans/old/"+action,{
+      method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({index,subtaskId})});
+    assert.equal((await post("split-step",2,"verify")).status,409);
+    assert.equal((await post("split-step",1,"audit")).status,200);
+    const plan=await waitFor(async()=>{
+      const p=store.getPlan("old")!;
+      return p.splits?.length ? p : null;
+    });
+    assert.deepEqual(plan.subtasks.map(s=>s.label),["1","2a","2b","3"]);
+    assert.equal(plan.steps[0].summary,"Previously done");
+    assert.equal(plan.subtasks[3].id,"verify");
+    assert.deepEqual(plan.steps.map(s=>s.status),["done","pending","pending","pending"]);
+    assert.equal(store.getRun(plan.splits![0].runId)?.refinement?.trigger,"user");
+    assert.deepEqual(plan.splits![0].previousRuns,["old-failure"]);
+    assert.equal((await post("run-step",1,"audit")).status,409);
+    assert.equal((await post("split-step",1,"audit.a")).status,400);
+    assert.equal((await post("run-step",1,"audit.a")).status,200);
+    await waitFor(async()=>store.getPlan("old")!.steps[1].status==="done" ? true : null);
+    const prompt=JSON.stringify(check.seen[0]);
+    assert.match(prompt,/Both sides checked/);
+    assert.match(prompt,/PLAN STEP 2a\/3/);
+    assert.match(prompt,/image_url/);
+    assert.equal(store.snapshotId(),before);
+    assert.equal(store.listProposals().length,0);
+  } finally { await app.close(); }
+});

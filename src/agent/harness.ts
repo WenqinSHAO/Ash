@@ -1,3 +1,4 @@
+import { planWorkspace } from "./workspace.ts";
 import { sceneLighting } from "./lighting.ts";
 import { daylight } from "../core/fixtures.ts";
 import type { Lighting } from "../core/lighting.ts";
@@ -29,7 +30,7 @@ import {
 } from "./changes.ts";
 import { OutputLengthError, type AgentClient, type ModelMessage, type ModelReply, type ToolCall } from "./deepseek.ts";
 import {
-  buildStepSystemPrompt,
+  buildStepSystemPrompt, canSplit, milestoneCount, refineStep, type Refinement,
   planProgressLines,
   planningOptOut,
   planningReason,
@@ -41,7 +42,7 @@ import {
 } from "./plan.ts";
 import { describeSelectionForContext, type SelectionGroup, type SelectionCameraMetres } from "./selection.ts";
 import { TurnSession, type ToolResult, type TurnBudgets } from "./session.ts";
-import { buildObjectEditToolSchemas, buildToolSchemas, runWebFetch, runWebSearch } from "./tools.ts";
+import { buildObjectEditToolSchemas, buildToolSchemas, planTools, runWebFetch, runWebSearch } from "./tools.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, "../..");
@@ -83,7 +84,7 @@ export interface RunAgentTurnOptions {
   revisingProposalId?: string;
   reviewChangeIds?: string[];
   /** Execute one approved step of a user-validated plan in this turn. */
-  planStep?: { planId: string; index: number };
+  planStep?: { planId: string; index: number; splitOnly?: boolean };
   /** When the user requests changes to a pending plan, revise it in this turn. */
   revisingPlanId?: string;
   /** Sandboxed object-edit tab turn: edit only this model into a persistent candidate. */
@@ -97,6 +98,7 @@ export interface RunAgentTurnOptions {
 export interface RunAgentTurnResult {
   runId: string;
   run: RunRecord;
+  refinement?: Refinement;
   proposalId?: string;
   answer: string;
   error?: string;
@@ -158,7 +160,7 @@ SEMANTIC PARTS
 - Do this proactively even when the user did not ask: parts make regions selectable, snappable and reusable ("move the bathroom door"). After replacing an object version (e.g. moving a door), annotate the new version with updated boxes. Use list_parts(objectId) to see what already exists. Pin/area selections may arrive with a snapped semantic part; treat it as the named referent.
 - A part may be a volume (room, corridor) or a surface/voxel region (wall run, door, window). Tight boxes keep snapping accurate.
 
-PLAN MODE & SUBTASKS (adaptive; use only when the task benefits; user-validated, step by step)
+${opts.planStep ? "" : `PLAN MODE & SUBTASKS (adaptive; use only when the task benefits; user-validated, step by step)
 - Plan mode is NOT always on and must be adaptive to the request. Use plan_tasks only when the request is genuinely large or naturally multi-part — many objects or furniture pieces, filling a whole room/building/landscape/scene, multiple reference photos to reconcile, or work that would otherwise need a huge reply or long script. For a single prop, one object edit/placement, a small fix, a question, a reference lookup, or a simple follow-up on one object, do NOT plan: just do the work directly in this turn (or answer). Prefer the smallest process that gets the job done.
 - When planning is warranted, call plan_tasks BEFORE building anything. Give a one-line goal and 2–6 small, concrete, ordered subtasks (group related objects/elements, 2–3 per subtask, rather than one subtask per tiny object; hard cap 12). Call plan_tasks alone, not batched with other tools.
 - plan_tasks does NOT execute anything: it saves the plan as pending for the user to validate. Finish that turn with a short message describing the plan (goal + steps) and asking the user to approve, reject, or request changes. Do not run build tools or submit a proposal in a planning turn.
@@ -166,7 +168,7 @@ PLAN MODE & SUBTASKS (adaptive; use only when the task benefits; user-validated,
 - Make each instruction self-contained (up to 6000 chars) with exact dimensions, positions, colors and semantic parts; if a step should see a specific reference image, mention its id (e.g. ref-0005) in that instruction and the harness attaches that image when the step runs. If the user requests changes to a pending plan, call plan_tasks with a revised complete plan; it supersedes the old pending plan.
 - Never try to emit a giant multi-object script or long reply in one call: that risks hitting the model's output-length limit. Split big work into a validated plan instead.
 
-SELECTIONS (USER HINTS)
+`}SELECTIONS (USER HINTS)
 - A message may include numbered selection groups (ids like sel-1, labels the user sees like "area 1", "pin 2", "instances 3"): a pin point on a voxel, an area rectangle resolved to visible voxels, selected instances, or selected objects. They are context hints for what the user means, not hard permissions.
 - Treat the hinted groups as the intended target. When an edit depends on their exact geometry (e.g. "move the door in area 1 to area 2"), call inspect_selection with the selection id or label to get exact world bounds, per-instance local voxel bounds and visible voxels (and ASCII slices with layer/region). State assumptions if a change must extend beyond the selection.
 - To modify an existing generated object precisely, read the current script with read_object_script(objectId). Prefer patch_script for a single precise edit. Use run_script for larger rewrites. render_view accepts a 'selection' id/label to frame the camera on that selection for close-up checks. Pin/area selections may also arrive with a snapped semantic part (see SEMANTIC PARTS); treat it as the named referent.
@@ -178,7 +180,7 @@ SCENE MARKS, MODEL REFERENCES & BATCH BY WORDS
 - Instance parts (part selections with an instance id) refer to one placement; model parts in the Objects library refer to the model definition (all placements). When a scene change would affect multiple placements, say so in the proposal summary.
 
 WORKFLOW
-1. Read the request, attached references, any selection groups, selected model references and the world summary below. Decide adaptively whether this needs a plan: small/single-object requests go directly to step 2; genuinely large or multi-part requests call plan_tasks first to propose a step-by-step plan for the user to validate, then end the turn (do not build yet). Optionally inspect/render existing objects to understand scale and style.
+${opts.planStep ? "1. Check the current step, its dependencies and the accepted scene before editing." : "1. Read the request, attached references, any selection groups, selected model references and the world summary below. Decide adaptively whether this needs a plan: small/single-object requests go directly to step 2; genuinely large or multi-part requests call plan_tasks first to propose a step-by-step plan for the user to validate, then end the turn (do not build yet). Optionally inspect/render existing objects to understand scale and style."}
 2. Plan the geometry and choose densities. Build objects with run_script (iterate: run_script → render_view object or draft → inspect_object if needed → fix).
 3. Place/move/remove instances with edit_scene (metres; default ground-center anchor → z is floor height). Render the scene to check against the request and references; for targeted edits, render_view with 'selection' focuses on what the user pointed at.
 4. For placement-sensitive changes, check validate_scene before submission. Repair unintended new intersections. Use edit_scene dryRun:true to test a batch against the current draft without applying it. Support and box clearance checks are optional. A deliberate overlap can be valid. A partial check (complete:false) is inconclusive.
@@ -197,11 +199,11 @@ TOOL NOTES
 - inspect_object: exact ASCII slice of a layer + stats; useful for debugging thin features or checking colours.
 - annotate_parts: record semantic parts (id, kind, label?, parentId?, local voxel boxes) on an object version; list_parts reads them back.
 - inspect_selection: exact geometry of a user selection group (id/label); optional layer/region ASCII limited to selected voxels.
-- read_object_script: read an object's current script before editing it precisely with run_script(objectId).
+- read_object_script: use find for a focused excerpt, then patch_script for a unique literal edit.
 - edit_scene: atomic batch of place/move/remove ops; \`at\` is metres; \`anchor:"ground-center"\` (default) centres the footprint and puts its base at z; \`anchor:"origin"\` uses the min corner. Instance ids auto-generate like "bed#1"; pass \`id\` to name one.
 - read_reference: view stored references (uploaded images, web refs) again.
 - add_reference: download a direct image URL and show it to the user in chat + References.
-- plan_tasks: propose a user-validated step-by-step plan (goal + subtasks) for large/multi-part work; it saves the plan for approval and executes nothing. After approval each step runs separately and produces its own proposal. 2–6 subtasks recommended (max 12); call alone and end the turn with a short message asking for approval.
+${opts.planStep ? "" : "- plan_tasks: propose a user-validated step-by-step plan (goal + subtasks) for large/multi-part work; it saves the plan for approval and executes nothing. After approval each step runs separately and produces its own proposal. 2–6 subtasks recommended (max 12); call alone and end the turn with a short message asking for approval."}
 - submit_proposal: once per turn; requires a non-empty summary.
 
 ${webNote}
@@ -301,7 +303,7 @@ function buildContextText(opts: {
   selections?: SelectionGroup[];
   modelRefs?: string[];
   revisingProposal?: ProposalRecord | null;
-  planStep?: { plan: PlanRecord; index: number } | null;
+  planStep?: { plan: PlanRecord; index: number; workspace:string } | null;
   revisingPlan?: PlanRecord | null;
 }) {
   const { store, baseWorld, locked, attachedReferenceIds, selection, selections = [], modelRefs = [], revisingProposal, planStep, revisingPlan } = opts;
@@ -322,10 +324,12 @@ function buildContextText(opts: {
   if (planStep) {
     const { plan, index } = planStep;
     const sub = plan.subtasks[index];
-    lines.push(`PLAN STEP ${index + 1}/${plan.subtasks.length} — EXECUTE ONLY THIS STEP (approved plan ${plan.id})`);
+    lines.push(`PLAN STEP ${sub.label ?? index + 1}/${milestoneCount(plan)} — EXECUTE ONLY THIS STEP (approved plan ${plan.id})`);
     lines.push(`PLAN GOAL: ${plan.goal}`);
     lines.push("PLAN PROGRESS (earlier accepted steps are already in the accepted world below; rejected/skipped steps are not):");
-    lines.push(...planProgressLines(plan, index));
+    lines.push(...planProgressLines(plan, index),planStep.workspace);
+    const parent = plan.splits?.find(s=>s.parent.id===sub.parentId)?.parent;
+    if (parent) lines.push("Parent scope (preserve constraints, execute only the current part):",parent.instruction,parent.doneWhen ?? "");
     lines.push("");
     lines.push(`CURRENT SUBTASK [${sub.id}] ${sub.title}`);
     lines.push(`INSTRUCTION: ${sub.instruction}`);
@@ -432,6 +436,7 @@ function buildContextText(opts: {
   if (recent) lines.push(recent);
   const text = lines.join("\n");
   return { text, sizes: { overviewBytes: Buffer.byteLength(overview), briefBytes:Buffer.byteLength(brief),
+    ...(planStep ? {workspaceBytes:Buffer.byteLength(planStep.workspace)} : {}),
     historyBytes:Buffer.byteLength(recent), referenceBytes:Buffer.byteLength(references), contextBytes:Buffer.byteLength(text) } };
 }
 
@@ -525,12 +530,18 @@ async function chatStep(client: AgentClient, messages: ModelMessage[], tools: un
     messages = [...messages.slice(0,-1), { ...last, content }];
   }
   const started = Date.now();
-  let reply: ModelReply | undefined;
+  const metrics:NonNullable<RunRecord["modelCalls"]>[number] = {ms:0,images};
   try {
-    reply = await client.chat(messages, tools);
+    const reply = await client.chat(messages, tools);
+    metrics.requestBytes = reply.requestBytes;
+    metrics.usage = reply.usage;
     return reply;
+  } catch (e) {
+    if (e instanceof OutputLengthError) Object.assign(metrics,e.metrics,{truncated:true});
+    throw e;
   } finally {
-    calls.push({ ms: Date.now() - started, images, requestBytes: reply?.requestBytes, usage: reply?.usage });
+    metrics.ms = Date.now()-started;
+    calls.push(metrics);
   }
 }
 
@@ -609,9 +620,18 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
     attachedIds.push(id);
     attachedMetas.push(meta);
   };
+  const parent = stepPlan?.splits?.find(s=>s.parent.id===stepSub?.parentId)?.parent;
+  const workspace = stepPlan ? planWorkspace(store,stepPlan,stepIndex,baseWorld,runId,history) : undefined;
+  const splittable = !!stepPlan && canSplit(stepPlan,stepIndex);
+  let splitMode: "user" | "output-limit" | undefined = opts.planStep?.splitOnly ? "user" : undefined;
+  if (splitMode && !splittable) throw Error("This step cannot be split.");
+  let refinement:Refinement | undefined;
   if (stepPlan && stepSub) {
     const mentionText = `${stepSub.title} ${stepSub.instruction} ${stepSub.doneWhen ?? ""}`;
     for (const m of mentionText.matchAll(/ref-[A-Za-z0-9_-]+/g)) addRef(m[0]);
+    if (!attachedIds.length && parent) {
+      for (const m of [parent.title,parent.instruction,parent.doneWhen].join(" ").matchAll(/ref-[A-Za-z0-9_-]+/g)) addRef(m[0]);
+    }
     if (!attachedIds.length) for (const id of stepPlan.request.referenceIds ?? []) addRef(id);
   } else {
     for (const id of [...(revisingPlan?.request.referenceIds ?? retry?.referenceIds ?? []), ...(opts.referenceIds ?? [])]) addRef(id);
@@ -649,7 +669,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
   const targetChanges = revisingProposal?.changes.filter(c => opts.reviewChangeIds?.includes(c.id));
   const hints = session.suggestions().filter(matchesRequest).slice(0,3);
   const focus = sceneFocus(initialWorld,selections,selection,modelRefs,
-    stepSub ? [stepPlan?.goal,stepSub.title,stepSub.instruction,stepSub.doneWhen].join(" ")
+    stepSub ? [stepPlan?.goal,parent?.instruction,stepSub.title,stepSub.instruction,stepSub.doneWhen].join(" ")
       : revisingPlan ? revisingPlan.goal + " " + opts.userText : contextUserText,
     revisingProposal?.changes.filter(c => c.status === "pending" && (!opts.reviewChangeIds || opts.reviewChangeIds.includes(c.id))));
   const { text: contextText, sizes } = buildContextText({
@@ -668,7 +688,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
     selections,
     ...(modelRefs.length ? { modelRefs } : {}),
     ...(revisingProposal ? { revisingProposal } : {}),
-    ...(stepPlan ? { planStep: { plan: stepPlan, index: stepIndex } } : {}),
+    ...(stepPlan ? { planStep: { plan: stepPlan, index: stepIndex, workspace:workspace!.context() } } : {}),
     ...(revisingPlan ? { revisingPlan } : {}),
   });
   const attachedImageParts = attachedMetas.map((m) => ({ type: "image_url", image_url: { url: store.referenceDataUrl(m) } }));
@@ -688,11 +708,23 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
   ];
   let tools = buildToolSchemas(webEnabled);
   if (skipPlan) tools = tools.filter(t => t.function.name !== "plan_tasks");
-  if (stepPlan) tools = tools.filter((t) => !["plan_tasks","remember_instruction"].includes(t.function.name));
+  if (stepPlan) tools = tools.filter((t) => !["plan_tasks","remember_instruction"].includes(t.function.name)).concat(planTools(splittable));
+
+  function switchToSplit() {
+    // Drop large scripts, tool transcripts and images. A failed completion
+    // must not be replayed. Keep the scope and access to durable evidence.
+    const scope = stepPlan!;
+    messages.splice(0,messages.length,
+      {role:"system",content:"Divide ONLY the specified approved step by calling refine_step alone. No edits. Keep titles brief and instructions under 500 characters. Use read_artifact for earlier findings if needed. Retain all constraints and references. No new scope."},
+      {role:"user",content:JSON.stringify({trigger:splitMode,goal:scope.goal,request:scope.request.text,
+        current:stepSub,brief:briefText(store.loadBrief(),focus),progress:planProgressLines(scope,stepIndex),workspace:workspace!.context()})});
+    tools = tools.filter(t=>["refine_step","read_artifact"].includes(t.function.name));
+  }
+  if (splitMode) switchToSplit();
 
   const planningTools = buildToolSchemas(false, true);
   const userMessageText =
-    stepPlan && stepSub ? `Run plan step ${stepIndex + 1}/${stepPlan.subtasks.length} · ${stepSub.title}` : opts.userText;
+    stepPlan && stepSub ? `${splitMode ? "Split" : "Run"} plan step ${stepSub.label ?? stepIndex + 1}/${milestoneCount(stepPlan)} · ${stepSub.title}` : opts.userText;
   const userMessage: ChatMessage = {
     id: newId("m"),
     role: "user",
@@ -702,7 +734,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
     ...(!stepPlan && selections.length ? { selections } : {}),
     ...(modelRefs.length ? { modelRefs } : {}),
     ...(revisingProposalId ? { revisesProposalId: revisingProposalId, reviewChangeIds: opts.reviewChangeIds } : {}),
-    ...(stepPlan && stepSub ? { planId: stepPlan.id, planSubtaskId: stepSub.id, planStepIndex: stepIndex } : {}),
+    ...(stepPlan && stepSub ? { planId: stepPlan.id, planSubtaskId: stepSub.id, planStepIndex: stepIndex, planStepLabel:stepSub.label } : {}),
     ...(opts.revisingPlanId ? { revisesPlanId: opts.revisingPlanId } : {}),
   };
   store.appendChatMessage(userMessage);
@@ -786,7 +818,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
     "render_view",
   ]);
 
-  const executeToolCall = async (tc: ToolCall, targetMessages: ModelMessage[]): Promise<ToolResult> => {
+  const executeToolCall = async (tc: ToolCall, targetMessages: ModelMessage[], batchSize:number): Promise<ToolResult> => {
     const name = tc.function.name;
     const rawArgs = tc.function.arguments;
     const t0 = Date.now();
@@ -796,6 +828,8 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
     let result: ToolResult;
     if (blocked) {
       result = blocked;
+    } else if (splitMode && name!=="refine_step" && name!=="read_artifact") {
+      result = {text:"Split only. Call refine_step alone.",error:true};
     } else if (name === "plan_tasks") {
       result = {
         text: skipPlan ? "Error: user declined planning." : stepPlan
@@ -814,7 +848,18 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
       try {
         argsObj = parseArgs(rawArgs);
         recordArgs = argsObj;
-        if (name === "read_history") result = readHistory(history,proposalsBefore,argsObj);
+        if (name==="refine_step") {
+          if (!stepPlan || !splittable || batchSize!==1 || session.submitted || session.hasNewEdits() || lightPreview) {
+            throw Error("Split only an eligible current step, alone and before edits.");
+          }
+          refinement = refineStep(stepPlan,stepIndex,argsObj,runId);
+          result = {text:JSON.stringify({parts:refinement.children.map(s=>s.title)})};
+        } else if (workspace && ["save_artifact","read_artifact","calculate"].includes(name)) {
+          if (session.submitted || ((name==="save_artifact" || (name==="calculate" && argsObj.id!==undefined)) && session.hasNewEdits())) {
+            throw Error("Save measurements from the accepted scene before editing.");
+          }
+          result = {text:JSON.stringify(workspace.execute(name,argsObj))};
+        } else if (name === "read_history") result = readHistory(history,proposalsBefore,argsObj);
         else if (name === "render_view") {
           result = session.renderViewTool(argsObj,lightPreview ?? opts.lighting);
         } else if (name === "scene_lighting") {
@@ -955,6 +1000,14 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
     } catch (e) {
       // The provider discards a truncated tool call. Never replay mutations
       // or switch modes after any scene work has already been done.
+      if (e instanceof OutputLengthError && splittable && !splitMode && !session.hasNewEdits() &&
+          !lightPreview && !session.submitted && steps<maxSteps && !submitOnly) {
+        splitMode = "output-limit";
+        switchToSplit();
+        budgetHint = undefined;
+        emit("info","Reply too long. Splitting this step without changing the scene.");
+        continue;
+      }
       if (e instanceof OutputLengthError && newRequest && !skipPlan && !planReason && !session.hasNewEdits() &&
           !planCreatedId && !session.submitted && steps < maxSteps && !submitOnly) {
         planReason = "output-limit";
@@ -962,11 +1015,16 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
         emit("info", "Reply too long. Switching to a short plan for approval.");
         continue;
       }
-      error = e instanceof Error ? e.message : String(e);
+      error = e instanceof OutputLengthError && stepPlan ?
+        "Reply too long. Retry this step with smaller script patches." : e instanceof Error ? e.message : String(e);
       break;
     }
     const calls = Array.isArray(reply?.toolCalls) ? reply.toolCalls : [];
     if (calls.length === 0) {
+      if (splitMode || (stepPlan && recordedCalls.at(-1)?.name==="refine_step")) {
+        error = "No valid split returned. The original step remains available.";
+        break;
+      }
       if (planReason && !planCreatedId) {
         if (!reminded && steps < maxSteps && !submitOnly) {
           reminded = true;
@@ -989,8 +1047,14 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
       if (!stepPlan && !skipPlan && tc.function.name === "plan_tasks") {
         await handlePlanToolCall(tc, normalized.length);
       } else {
-        await executeToolCall(tc, messages);
+        await executeToolCall(tc, messages,normalized.length);
       }
+    }
+    if (refinement) {
+      const parts:Refinement = refinement;
+      answer = "Split " + stepSub!.title + " into " + parts.children.length + " parts. " + parts.split.reason +
+        "\n" + parts.children.map(s=>s.label+" · "+s.title).join("\n");
+      break;
     }
     if (planReason && planCreatedId) break; // The card already has the goal and steps.
     if (session.submitted || planCreatedId) {
@@ -1002,6 +1066,10 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
       error = "Tool limit reached before a valid plan was saved.";
       break;
     }
+    if (splitMode && toolCallCount>=maxToolCalls) {
+      error = "Tool limit reached before a valid split. The original step remains available.";
+      break;
+    }
     if (usedReserve || submitOnly) {
       error = recordedCalls.findLast(c => c.name === "submit_proposal")?.error ??
         "The tool budget ended without a submission.";
@@ -1010,7 +1078,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
     const remaining = maxToolCalls - toolCallCount;
     const stepsLeft = maxSteps - steps;
     if (stepsLeft > 0 && (remaining <= 8 || stepsLeft <= 3)) {
-      budgetHint = planReason ? "Call plan_tasks now." : `Ash budget — ${remaining} regular tool calls and ${stepsLeft} model steps left. ` +
+      budgetHint = splitMode ? "Call refine_step alone now." : planReason ? "Call plan_tasks now." : `Ash budget — ${remaining} regular tool calls and ${stepsLeft} model steps left. ` +
         "Submit ready edits now with submit_proposal or answer directly. Unsubmitted edits expire this turn.";
       emit("info", "Turn budget", budgetHint);
     }
@@ -1047,7 +1115,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
     runId,
     ...(proposalId ? { proposalId } : {}),
     ...(planCreatedId ? { planId: planCreatedId } : {}),
-    ...(stepPlan && stepSub ? { planId: stepPlan.id, planSubtaskId: stepSub.id, planStepIndex: stepIndex } : {}),
+    ...(stepPlan && stepSub ? { planId: stepPlan.id, planSubtaskId: stepSub.id, planStepIndex: stepIndex, planStepLabel:stepSub.label } : {}),
     ...(session.addedReferenceIds.length ? { referenceIds: session.addedReferenceIds } : {}),
     ...(error && !proposal ? { error } : {}),
   };
@@ -1076,6 +1144,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
     ...(error ? { error } : {}),
     steps,
     toolBudget: { limit: maxToolCalls, used: toolCallCount, reserveUsed: usedReserve },
+    ...(refinement ? {refinement:{reason:refinement.split.reason,children:refinement.split.children,trigger:splitMode ?? "agent"}} : {}),
     ...(planReason ? { planningReason: planReason } : {}),
     sceneContext: { version: "brief-v1", ...sizes, models: Object.keys(initialWorld.objects).length,
       placements: initialWorld.instances.length, groups: initialWorld.groups?.length ?? 0 },
@@ -1091,6 +1160,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
   return {
     runId,
     run,
+    ...(refinement ? {refinement} : {}),
     ...(proposalId ? { proposalId } : {}),
     answer,
     ...(error ? { error } : {}),

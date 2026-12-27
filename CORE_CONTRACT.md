@@ -291,8 +291,12 @@ viewport camera, attached references, and the DSL reference.
 | `annotate_parts({ objectId, parts, replace? })` | Record/update semantic parts (id, kind, label?, parentId?, local voxel boxes) on the draft object version, stored keyed by its voxel hash. | Derived project metadata, not geometry or a revision; validated against object bounds; upserts by id unless replace. |
 | `list_parts({ objectId? })` | List semantic parts known for draft object(s) with boxes and volumes. | Read-only. |
 | `inspect_selection({ selection, instanceId?, layer?, region? })` | Exact geometry of a selection group by id/label: world bounds, per-instance local voxel bounds/counts, optional ASCII slice limited to selected voxels. | Read-only; bounded. |
-| `read_object_script({ objectId })` | Read an object's current script source, dimensions, density and seed. | Read-only; used before precise script edits via `run_script(objectId)`. |
+| `read_object_script({ objectId, find?, offset? })` | Read a draft script or a 3,200-character excerpt around a literal match or from an offset. | Read-only. Use `patch_script` for focused edits. |
 | `propose_object_edit({ summary, suggestedName?, suggestedId? })` | Object-edit tab only: record the candidate's summary and suggest a name/id for saving as a new object; ends the edit proposal for review. | Never available in Scene/plan turns; candidates are sandboxed per model (`object-edits.json` + content-addressed voxel blob) and only become world revisions through the Save actions. |
+| `refine_step({ reason, subtasks })` | Split the current approved step into 2–4 parts before edits. | Call alone. Ends the turn without running a child. |
+| `save_artifact({ id, summary, rows, models? })` | Save keyed JSON for the current plan before edits. | Immutable ID, measurements and assumptions with units and source IDs. |
+| `read_artifact({ id?, keys?, step?, find?, offset? })` | Browse the plan catalog, read keyed rows by artifact ID or search a previous step report by subtask ID. | Resume using nextOffset. |
+| `calculate({ code, models?, input?, id?, summary? })` | Compute JSON from accepted placements and optional artifact rows. | Supply id and summary to save large keyed results before editing. |
 | `plan_tasks({ goal, subtasks })` | Adaptive plan mode: propose a user-validated step-by-step plan (goal + 1–12 ordered subtasks) for genuinely large/multi-part work; validates and saves a pending plan and executes nothing. | Call alone before building; after a plan is created in a turn, other mutating tools are refused for that turn. Instructions ≤6000 chars; reference ids named in an instruction are attached when that step runs. The user approves/rejects/requests changes and runs steps one at a time via `/api/plans/:id/*`; each step is its own turn producing its own proposal for separate acceptance. |
 | `edit_scene({ ops: [...] })` | Typed draft operations: `place` / `move` / `remove` instance, in metres (`anchor: "ground-center"` default or `"origin"`), yaw 0/90/180/270. | Use `dryRun:true` to validate a hypothetical batch against the current draft. Repeated `place` accepts `count` and a three-axis `spacing` vector in metres with automatic ids. Up to 60 expanded operations, validated atomically; returns created/updated/removed IDs. Object delete/rename/set_palette allowed by the contract, not exposed as tools in M1. |
 | `read_reference({ id? })` | Return stored project reference photos to the model (or list them). | Project references only; bounded size/count. |
@@ -358,6 +362,32 @@ A turn that ends without `submit_proposal` leaves the world untouched.
   `revisesPlanId`); state exposes `plans` with effective statuses; the chat
   panel renders validated plan cards (steps, instructions, statuses, approve/
   reject/run-step/skip/cancel/request-changes, review-proposal shortcut).
+- **Step refinement** uses one level of children and at most 24 executable
+  steps per plan. The harness assigns IDs and stable labels, preserves
+  the parent instruction and criteria, and keeps earlier decisions, later
+  tasks and original run links. Children inherit parent reference mentions
+  when their own instructions name none. The server installs a validated
+  split as one plan write. `POST /api/plans/:id/split-step` follows the same
+  sequencing checks as run-step. Include the current subtaskId with the
+  index to reject stale controls. Recovery after an output limit offers
+  only read_artifact and refine_step, drops large tool transcripts and
+  images and never replays partial tool calls.
+- **Plan workspace** lives at `workspace/<plan-id>.json` inside the project.
+  It stores up to 48 artifacts with up to 48 KB per table and 4 KB per row.
+  Writes persist independently of geometry. Each carries its source step,
+  run and snapshot. An optional list of model IDs scopes freshness to voxel
+  hashes, density, parts and placements. Otherwise any snapshot change
+  marks the result stale. Stale rows can be inspected but cannot directly
+  feed a calculation. The prompt includes up to five recent summaries and
+  three short report hints. Earlier answers and proposal summaries remain
+  available in 3,200-character pages. The old history tool stays bounded.
+- **Calculation** runs a trusted local JavaScript function body in a fresh
+  Node VM with a 250 ms timeout, JSON data and no host callbacks. It gets
+  `placements` with id, objectId, yaw, min and max in metres for named
+  models, and `rows` from the optional input artifact. Return finite JSON
+  up to 5 KB inline or save a keyed table. The VM shares the modelling
+  DSL's trust assumptions. Ordinary scene requests and object tabs do not
+  receive workspace tools or artifact contents.
 - Recorded per turn: request, supplied context, system prompt, tool schemas,
   every tool call and result (script source, errors, render metadata and
   previews), model text, proposal, decisions, revisions and timing. Run

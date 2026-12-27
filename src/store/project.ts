@@ -8,6 +8,7 @@ import { DEFAULT_DENSITY, type Instance, type ObjectVersion, type PaletteEntry, 
 import type { SemanticPart } from "../core/semantic.ts";
 import type { SelectionGroup, SelectionCameraMetres } from "../agent/selection.ts";
 import type { Brief } from "../agent/context.ts";
+import type { Artifact } from "../agent/workspace.ts";
 import type { PlanRecord } from "../agent/plan.ts";
 
 export type ObjectMeta = Omit<ObjectVersion, "voxels" | "parts">;
@@ -78,6 +79,7 @@ export interface ChatMessage {
   /** Set on messages produced by executing one plan step. */
   planSubtaskId?: string;
   planStepIndex?: number;
+  planStepLabel?: string;
   /** Set when the user's message is a change request on a pending plan. */
   revisesPlanId?: string;
   /** Library model references (objectIds) attached to a scene message for placing/editing. */
@@ -116,19 +118,21 @@ export interface RunRecord {
   error?: string;
   steps: number;
   toolBudget?: { limit: number; used: number; reserveUsed: boolean };
+  refinement?: {reason:string; children:string[]; trigger:"agent"|"user"|"output-limit"};
   planningReason?: "explicit" | "multi-reference" | "output-limit";
   sceneContext?: {
     version: string;
     overviewBytes: number;
     briefBytes?: number;
     contextBytes?: number;
+    workspaceBytes?: number;
     historyBytes?: number;
     referenceBytes?: number;
     models: number;
     placements: number;
     groups: number;
   };
-  modelCalls?: Array<{ ms: number; images: number; requestBytes?: number; usage?: Record<string, number> }>;
+  modelCalls?: Array<{ ms: number; images: number; truncated?: boolean; requestBytes?: number; usage?: Record<string, number> }>;
   toolCalls: Array<{
     index: number;
     name: string;
@@ -297,7 +301,7 @@ export class ProjectStore {
   }
 
   /** Existing project only. Unlike open(), never initialize missing folders. */
-  static readOnly(root: string): Pick<ProjectStore, "info" | "loadWorldAtRevision" | "getRun" | "getProposal" | "listProposals" | "getRevision"> {
+  static readOnly(root: string): Pick<ProjectStore, "info" | "loadWorldAtRevision" | "getRun" | "loadChat" | "listPlans" | "getProposal" | "listProposals" | "getRevision"> {
     const resolved = path.resolve(root);
     if (!fs.existsSync(path.join(resolved, "project.json"))) throw new Error("No Ash project at " + resolved);
     return new ProjectStore(resolved);
@@ -579,6 +583,19 @@ export class ProjectStore {
   }
 
   // --- plans ---------------------------------------------------------------
+
+  private artifactPath(id:string) {
+    if (!/^[A-Za-z0-9_-]+$/.test(id)) throw Error("Invalid plan ID.");
+    return path.join(this.root,"workspace",id+".json");
+  }
+
+  planArtifacts(id:string):Artifact[] {
+    return readJson<Artifact[]>(this.artifactPath(id),[]);
+  }
+
+  savePlanArtifacts(id:string, items:Artifact[]) {
+    writeJsonAtomic(this.artifactPath(id),items);
+  }
 
   private planRecords(): Record<string, PlanRecord> {
     return readJson<Record<string, PlanRecord>>(path.join(this.root, "plans.json"), {});
