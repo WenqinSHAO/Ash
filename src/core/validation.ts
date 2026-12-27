@@ -5,7 +5,8 @@ import type { Vec3 } from "./camera.ts";
 import { type Body, EPS, bodies, near, bands, column } from "./voxel-grids.ts";
 
 export interface CheckOptions {
-  scope?: "changes" | "scene";
+  scope?: "changes" | "scene" | "targets";
+  instanceIds?: string[];
   support?: boolean;
   groundZ?: number;
   clearance?: number;
@@ -194,7 +195,20 @@ function checkAreas(areas: Map<string,AABB>, index: Index, changed: Set<string>,
 export function validateScene(base: World, draft: World, opts: CheckOptions = {}) {
   const before = bodies(base), after = bodies(draft);
   const all = new Set([...before.keys(), ...after.keys()]);
-  const changed = new Set([...all].filter(id => !unchanged(before.get(id), after.get(id))));
+  // Compare the same identities on both sides, including deleted targets.
+  // Keep the index global so untouched neighbours still participate.
+  const targeted = opts.scope === "targets";
+  const changed = targeted ? new Set(opts.instanceIds) :
+    new Set([...all].filter(id => !unchanged(before.get(id), after.get(id))));
+  if (targeted && (!changed.size || [...changed].some(id=>!all.has(id)))) {
+    throw Error("Choose existing placement IDs for targeted validation.");
+  }
+  const scene = opts.scope === "scene";
+  const was = protectedAreas(base), now = protectedAreas(draft);
+  const changedAreas = targeted ? new Set<string>() : new Set([...was.keys(), ...now.keys()].filter(id =>
+    JSON.stringify(was.get(id)) !== JSON.stringify(now.get(id))));
+  const coverage = {scope:opts.scope ?? "changes", placements:scene ? all.size : changed.size,
+    changedAreas:changedAreas.size};
   const left = new Index([...before.values()]), right = new Index([...after.values()]);
   const supportIds = new Set<string>();
   const work = { pairs: 0, cells: 0 };
@@ -213,11 +227,7 @@ export function validateScene(base: World, draft: World, opts: CheckOptions = {}
       }
     }
     const old = inspect(before,left,changed,supportIds,opts,work);
-    const scene = opts.scope === "scene";
     const current = inspect(after, right, scene ? all : changed, scene && opts.support ? all : supportIds, opts, work);
-    const was = protectedAreas(base), now = protectedAreas(draft);
-    const changedAreas = new Set([...was.keys(), ...now.keys()].filter(id =>
-      JSON.stringify(was.get(id)) !== JSON.stringify(now.get(id))));
     checkAreas(was, left, changed, changedAreas, work, old);
     checkAreas(now, right, scene ? all : changed, changedAreas, work, current);
     type Issue = Finding & { status: "introduced" | "existing" | "resolved" };
@@ -240,10 +250,10 @@ export function validateScene(base: World, draft: World, opts: CheckOptions = {}
     const offset = opts.offset ?? 0;
     const page = issues.slice(offset, offset+20);
     const next = offset + page.length;
-    return { complete: true as const, counts, issues: page, work,
+    return { complete: true as const, coverage, counts, issues: page, work,
       ...(next < issues.length ? { nextOffset: next } : {}) };
   } catch (e) {
     if (!(e instanceof BudgetExceeded)) throw e;
-    return { complete: false as const, reason: e.message, work };
+    return { complete: false as const, coverage, reason: e.message, work };
   }
 }

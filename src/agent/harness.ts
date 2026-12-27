@@ -31,7 +31,7 @@ import {
 } from "./changes.ts";
 import { OutputLengthError, type AgentClient, type ModelMessage, type ModelReply, type ToolCall } from "./deepseek.ts";
 import {
-  buildStepSystemPrompt, canSplit, milestoneCount, refineStep, type Refinement,
+  buildStepSystemPrompt, canSplit, linkedStep, milestoneCount, refineStep, type Refinement,
   planProgressLines,
   planningOptOut,
   planningReason,
@@ -185,7 +185,7 @@ WORKFLOW
 ${opts.planStep ? "1. Check the current step, its dependencies and the accepted scene before editing." : "1. Read the request, attached references, any selection groups, selected model references and the world summary below. Decide adaptively whether this needs a plan: small/single-object requests go directly to step 2; genuinely large or multi-part requests call plan_tasks first to propose a step-by-step plan for the user to validate, then end the turn (do not build yet). Optionally inspect/render existing objects to understand scale and style."}
 2. Plan the geometry and choose densities. Build objects with run_script (iterate: run_script → render_view object or draft → inspect_object if needed → fix).
 3. Place/move/remove instances with edit_scene (metres; default ground-center anchor → z is floor height). Render the scene to check against the request and references; for targeted edits, render_view with 'selection' focuses on what the user pointed at.
-4. For placement-sensitive changes, check validate_scene before submission. Repair unintended new intersections. Use edit_scene dryRun:true to test a batch against the current draft without applying it. Support and box clearance checks are optional. A deliberate overlap can be valid. A partial check (complete:false) is inconclusive.
+4. For placement-sensitive changes, check validate_scene before submission. Repair unintended intersections. For existing geometry or final verification use scope:'targets' with models, instanceIds or groupId and the plan's sinceRevision if available. Check neighbours and explain intentional overlaps. Never report not_checked or incomplete as clear. Use edit_scene dryRun:true for hypothetical batches.
 5. When it looks right, call submit_proposal with a concise summary (dimensions, density, assumptions).
 6. Finish with a short final message.
 
@@ -292,6 +292,7 @@ export function sceneOverview(baseWorld: World, selections: SelectionGroup[],
 
 function buildContextText(opts: {
   procedureHints?:string;
+  linkedWorkspace?:string;
   suggestionHints: string;
   proposals: ProposalRecord[];
   history: ChatMessage[];
@@ -319,6 +320,7 @@ function buildContextText(opts: {
   const brief = briefText(store.loadBrief(), opts.focus);
   if (brief) lines.push(brief, "");
   if (opts.procedureHints) lines.push(opts.procedureHints,"");
+  if (opts.linkedWorkspace) lines.push(opts.linkedWorkspace,"");
 
   if (opts.viewport) {
     lines.push("USER VIEWPORT (metres). Use render_view({camera:'user'}) to inspect this framing in the draft or base.");
@@ -440,7 +442,7 @@ function buildContextText(opts: {
   if (recent) lines.push(recent);
   const text = lines.join("\n");
   return { text, sizes: { overviewBytes: Buffer.byteLength(overview), briefBytes:Buffer.byteLength(brief),
-    ...(planStep ? {workspaceBytes:Buffer.byteLength(planStep.workspace)} : {}),
+    ...(planStep || opts.linkedWorkspace ? {workspaceBytes:Buffer.byteLength(planStep?.workspace ?? opts.linkedWorkspace!)} : {}),
     historyBytes:Buffer.byteLength(recent), referenceBytes:Buffer.byteLength(references), contextBytes:Buffer.byteLength(text) } };
 }
 
@@ -628,7 +630,12 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
     attachedMetas.push(meta);
   };
   const parent = stepPlan?.splits?.find(s=>s.parent.id===stepSub?.parentId)?.parent;
-  const workspace = stepPlan ? planWorkspace(store,stepPlan,stepIndex,baseWorld,runId,history) : undefined;
+  const link=!stepPlan && !revisingPlan && !planReason && (revisingProposalId || /\b(step|round)\s*#?\s*\d/i.test(opts.userText))
+    ? linkedStep(store.listPlans().map(p=>planView(p,proposalStatusById)),opts.userText,revisingProposalId,
+        revisingProposalId ? history.findLast(m=>m.proposalId===revisingProposalId)?.workspaceStep : undefined) : undefined;
+  const workspacePlan=stepPlan ?? link?.plan;
+  const workspace=workspacePlan ? planWorkspace(store,workspacePlan,link?.index ?? stepIndex,baseWorld,runId,history,proposalsBefore) : undefined;
+  const workspaceStep=link && {planId:link.plan.id,subtaskId:link.plan.subtasks[link.index].id};
   const splittable = !!stepPlan && canSplit(stepPlan,stepIndex);
   let splitMode: "user" | "output-limit" | undefined = opts.planStep?.splitOnly ? "user" : undefined;
   if (splitMode && !splittable) throw Error("This step cannot be split.");
@@ -671,7 +678,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
     budgets: opts.budgets,
   });
 
-  const programs = procedureRuntime(session,stepPlan?.id,workspace);
+  const programs = procedureRuntime(session,workspacePlan?.id,workspace);
   const contextUserText = stepPlan ? stepPlan.request.text
     : retry ? retry.text + "\nPlanning follow-up: " + opts.userText : opts.userText;
   const targetChanges = revisingProposal?.changes.filter(c => opts.reviewChangeIds?.includes(c.id));
@@ -682,6 +689,8 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
     revisingProposal?.changes.filter(c => c.status === "pending" && (!opts.reviewChangeIds || opts.reviewChangeIds.includes(c.id))));
   const { text: contextText, sizes } = buildContextText({
     proposals: proposalsBefore, history, focus, procedureHints:planReason ? "" : programs.context(),
+    ...(link ? {linkedWorkspace:"Related to ["+link.plan.subtasks[link.index].id+"] "+link.plan.subtasks[link.index].title+
+      ". Only address the user's request. This does not run or advance the step.\n"+workspace!.context()} : {}),
     suggestionHints: hints.length ? "Temporary candidates (verify with query_scene using candidateId)\n" +
       hints.map(c => JSON.stringify(compactSuggestion(c))).join("\n") + "\n" : "",
     store,
@@ -714,7 +723,8 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
     { role: "system", content: systemPrompt },
     { role: "user", content: userContent },
   ];
-  let tools = buildToolSchemas(webEnabled).concat(procedureTools(!!stepPlan));
+  let tools = buildToolSchemas(webEnabled).concat(procedureTools(!!workspace));
+  if (link) tools=tools.concat(planTools(false));
   if (skipPlan) tools = tools.filter(t => t.function.name !== "plan_tasks");
   if (stepPlan) tools = tools.filter((t) => !["plan_tasks","remember_instruction"].includes(t.function.name)).concat(planTools(splittable));
 
@@ -734,6 +744,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
   const userMessageText =
     stepPlan && stepSub ? `${splitMode ? "Split" : "Run"} plan step ${stepSub.label ?? stepIndex + 1}/${milestoneCount(stepPlan)} · ${stepSub.title}` : opts.userText;
   const userMessage: ChatMessage = {
+    ...(workspaceStep ? {workspaceStep} : {}),
     id: newId("m"),
     role: "user",
     text: userMessageText,
@@ -867,7 +878,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
         } else if (name==="submit_proposal") {
           result = session.submitProposalTool(argsObj,session.submitted ? undefined : await programs.checks());
         } else if (workspace && ["save_artifact","read_artifact"].includes(name)) {
-          if (session.submitted || (name==="save_artifact" && session.hasNewEdits())) {
+          if (session.submitted || (name==="save_artifact" && (session.hasNewEdits() || session.revisingProposalId))) {
             throw Error("Save measurements from the accepted scene before editing.");
           }
           result = {text:JSON.stringify(workspace.execute(name,argsObj))};
@@ -936,6 +947,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
           updatedAt: now,
           status: "pending_approval",
           goal: parsed.goal,
+          baseRevision,
           subtasks: parsed.subtasks,
           steps: parsed.subtasks.map(() => ({ status: "pending" as const })),
           request: {
@@ -1119,6 +1131,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
 
   const assistantText = answer || (proposal ? "Proposal submitted for review." : "Done.");
   const assistantMessage: ChatMessage = {
+    ...(workspaceStep ? {workspaceStep} : {}),
     ...(lightPreview && !error ? {lightPreview:true} : {}),
     id: newId("m"),
     role: "assistant",

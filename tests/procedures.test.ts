@@ -180,3 +180,54 @@ test("watched checks learn new dependencies and report failures without blocking
   assert.ok(!next.submitProposalTool({summary:"Remove ground"},results).error);
   assert.deepEqual(store.listProposals()[0].procedureChecks,results);
 });
+
+test("turn scratch space keeps large results out of prompts and tracks dependencies through chains",async()=>{
+  const store=fixture(),session=turn(store),runtime=procedureRuntime(session);
+  const calc=(code:string,compact=false)=>runtime.execute("calculate",{code,compact}) as Promise<{resultId:string;value?:unknown;bytes?:number}>;
+  const ring=await calc("return Array.from({length:3000},(_,i)=>[i,i+1]);");
+  assert.ok(ring.resultId && ring.bytes!>5000);
+  assert.equal(ring.value,undefined);
+  const get=(id:string)=>'scene.result('+JSON.stringify(id)+')';
+  const survey=await calc('return {row:'+get(ring.resultId)+'[4],min:scene.instances("lamp")[0].min};',true);
+  assert.ok(survey.resultId && !survey.value);
+  const copy=await calc('return '+get(survey.resultId)+';');
+  assert.deepEqual(copy.value,{row:[4,5],min:[.1,.1,.1]});
+  await assert.rejects(procedureRuntime(turn(store)).execute("calculate",{code:'return '+get(copy.resultId)}),/expired/);
+  await assert.rejects(runtime.execute("calculate",{code:'return '+get(copy.resultId),saveAs:"leak",summary:"bad"}),/scratch/);
+  assert.ok(!session.editSceneTool({ops:[{op:"move",instanceId:"lamp1",at:[.8,.8,0]}]}).error);
+  await assert.rejects(calc('return '+get(copy.resultId)),/Stale/);
+  assert.equal((await calc('return '+get(ring.resultId)+'.length;')).value,3000);
+  assert.equal(store.procedures().length,0);
+});
+
+test("common calculator mistakes point to the missing call, field or return",async()=>{
+  const w=fixture().loadCurrentWorld();
+  const run=(code:string)=>compute(w,{code,models:[]});
+  await assert.rejects(run("return probe([],[],3)"),/scene\.probe/);
+  await assert.rejects(run("return {at:scene.instances()[0].at}"),/Undefined field at.*min,max/);
+  await assert.rejects(run("const result=3"),/Missing return/);
+});
+
+test("validation distinguishes no work from isolated targets and compares neighbours across revisions",async()=>{
+  const store=fixture();
+  const w=store.loadCurrentWorld();
+  w.instances[1].origin[2]=0;
+  store.addRevision(w,{reason:"lower through ground"});
+  const session=turn(store);
+  const check=async(args:Record<string,unknown>)=>JSON.parse((await session.execute("validate_scene",args)).text);
+  const nothing=await check({});
+  assert.equal(nothing.status,"not_checked");
+  assert.equal(nothing.complete,false);
+  assert.ok(!("counts" in nothing));
+  const existing=await check({scope:"targets",models:["lamp"]});
+  assert.equal(existing.status,"checked");
+  assert.equal(existing.counts.existing,1);
+  const past=await check({scope:"targets",groupId:"lighting",sinceRevision:session.baseRevision-1});
+  assert.equal(past.counts.introduced,1);
+  assert.deepEqual(past.issues[0].ids,["ground","lamp1"]);
+  assert.equal(past.coverage.placements,2);
+  const isolated=await check({scope:"targets",instanceIds:["lamp2"]});
+  assert.equal(isolated.counts.existing,0);
+  for (const args of [{scope:"targets",models:["bad"]},{scope:"targets"},{sinceRevision:55},{instanceIds:["lamp1"]}])
+    assert.ok((await session.execute("validate_scene",args)).error);
+});

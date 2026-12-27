@@ -113,6 +113,7 @@ export interface Calculation {
   params?:unknown;
   rows?:Args;
   library?:{id:string;code:string}[];
+  result?:(id:unknown)=>Pick<Computed,"value"|"dependencies">;
 }
 export interface Computed { value:unknown; dependencies:Dependencies; queries:number }
 
@@ -156,7 +157,18 @@ export function compute(world:World, task:Calculation):Promise<Computed> {
         if (typeof message?.error==="string") return finish(message.error || "Calculation failed.");
         if (Object.hasOwn(message,"value")) return finish(undefined,message.value);
         if (!Array.isArray(message.query) || ++count>1024) return finish("Invalid query or 1,024 query limit exceeded.");
-        const answer=JSON.stringify({value:api.call(message.query)});
+        let value:unknown;
+        if (message.query[0]==="result") {
+          if (!task.result) throw Error("Turn results are available only in scratch calculations.");
+          const prior=task.result(message.query[1]);
+          // Propagate reads through chained results and into saved plan rows.
+          const deps=prior.dependencies;
+          if (deps.all) api.deps.all=true;
+          if (deps.groups) api.deps.groups=true;
+          api.deps.models=[...new Set([...api.deps.models,...deps.models])];
+          value=prior.value;
+        } else value=api.call(message.query);
+        const answer=JSON.stringify({value});
         bytes+=Buffer.byteLength(answer);
         if (bytes>4000000) return finish("Spatial query data exceeded 4 MB.");
         child.stdin.write(answer+"\n");

@@ -96,6 +96,20 @@ this feature. It can calculate from accepted placement bounds without
 creating temporary models. Saved results are advisory. The project brief
 remains the place for lasting design instructions.
 
+If step 5 is next, a message like “For step 5, use these photos to check
+the side elevation” shares that step's workspace when the match is
+unambiguous. It remains a separate request and leaves the step available
+to run. Later steps can look up the follow-up and its reference IDs.
+Report retrieval follows revised proposals and flags targets that changed
+since review. When you approve or run a step from the accepted scene, Ash
+can also render your current camera view.
+
+For a final audit, try “Check the façade, choir and dome against their
+neighbours since revision 28, including protected street clearance.”
+This works even in an empty draft. A check limited to new edits reports
+that nothing was checked when there are no edits. A reported intersection
+can be an intentional join. Inspect its location before asking for a fix.
+
 ### Programming scene calculations
 
 Ash can write a short JavaScript procedure that calls the same measurement,
@@ -112,7 +126,9 @@ inspect hundreds of instances and return just the exceptions. Try asking
 Scratch calculations expire with the turn. Named versions are saved in
 the current plan, or in the project for an ordinary scene request. Ask Ash
 to promote a useful plan procedure to the project. Open **History → Saved
-procedures** to see its source, inputs and scope. Ask Ash to watch a check
+procedures** to see its source, inputs and scope. Within one turn, Ash
+can retain intermediate data such as a survey polygon and reuse it across
+calculations without copying coordinates into every program. Ask Ash to watch a check
 to run it on relevant proposal submissions. You can stop automatic checks
 in History. The results on each proposal describe the draft at submission.
 Partial acceptance and manual edits can change the situation.

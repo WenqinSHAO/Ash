@@ -269,10 +269,32 @@ The benchmark checks the intended coordinates and requires the validation
 warning. A single centre ray cannot establish full support.
 
 The table excludes tool definitions, program text and model latency. The
-three extra tool schemas add 2,046 bytes to an ordinary scene request
+three extra tool schemas add 2,135 bytes to an ordinary scene request
 with web tools disabled, before instructions and saved summaries. In live
 runs track the overhead of unused tools, reuse across steps, invalid
 batch retries, check failures and accepted corrections per uncached token.
+
+### Cathedral harness replay
+
+Run `node tests/cathedral-bench.mjs` with the local Saint-Louis history.
+This fixture covers the revised step 4 proposal and the later move of
+the dome. A step 6 check over an empty diff now reports no coverage.
+Targeting façade, choir and dome from revision 28 to 34 checked 60
+candidate pairs and returned four new and two existing intersections.
+The contacts still need interpretation by the modeller.
+
+| Replay | Earlier bytes | New bytes |
+|---|---:|---:|
+| 97-point footprint operand used seven times | 15,449 | 2,393 |
+| First read of the three cathedral scripts | 62,575 | 10,052 |
+
+The first row counts one literal and six result references against seven
+literals. The second compares initial pages to full source. The replay
+checks that paging reconstructs each script. Follow-on reads, envelopes,
+model decisions and token costs are excluded. Compare future live runs
+on uncached tokens, repeated data generation, time to acceptance and
+whether reported checks have coverage. Keep the [scene group interface
+follow-up](SCENE_GROUPS.md) separate.
 
 ### Re-evaluate after ordinary use
 

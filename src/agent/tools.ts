@@ -68,7 +68,9 @@ export function buildToolSchemas(webEnabled: boolean, planningOnly = false): Ope
     }),
     fn("validate_scene", "Compare draft to accepted geometry. Find duplicate placements and actual occupied voxel intersections. Advisory findings are introduced, existing or resolved. Use nextOffset to page.", {
       type: "object", additionalProperties: false,
-      properties: { ...checks, scope: { type: "string", enum: ["changes", "scene"], description: "Default changes. scene includes unaffected placements." } },
+      properties: { ...checks, scope: { type: "string", enum: ["changes", "targets", "scene"], description: "Default changes. For verification use targets plus models, instanceIds or groupId. Includes neighbours and protected volumes. scene checks everything." },
+        models:{type:"array",items:{type:"string"}},instanceIds:{type:"array",items:{type:"string"}},groupId:{type:"string"},
+        sinceRevision:{type:"integer",minimum:1,description:"Compare to this earlier revision, e.g. plan start. Defaults to current accepted world."} },
     }),
     fn("measure", "Measure a draft instance's axis-aligned bounds and size, or the shortest gap between two instance boxes or points [x,y,z] in metres. A zero gap does not prove a voxel collision.", {
       type: "object", additionalProperties: false, required: ["a"], properties: { a: target, b: target },
@@ -182,13 +184,14 @@ export function buildToolSchemas(webEnabled: boolean, planningOnly = false): Ope
       "annotate_parts",
       "Record or update semantic parts for an object version so the user and you can select and refer to meaningful pieces (rooms, corridor, walls, doors, windows, furniture…). " +
         "Geometry is exact inclusive local voxel boxes [x0,y0,z0,x1,y1,z1] in the object's current draft version; use one or more tight boxes per part (a room volume can be a box spanning the room). " +
-        "Parts are stored keyed by the object's voxel hash (so annotate the new version after replacing an object) and go stale when the voxels change. " +
+        "Metadata saves immediately by voxel hash. Reannotate a new hash. For recolours with identical occupancy and still valid labels, pass reuseBase:true instead of parts. " +
         "Upserts by id unless replace:true. Record parts even if the user did not ask explicitly — at least the main rooms/walls/doors/windows when working on buildings/interiors, and whatever the request refers to (e.g. after moving a door, update its part boxes).",
       {
         type: "object",
         additionalProperties: false,
-        required: ["objectId", "parts"],
+        required: ["objectId"],
         properties: {
+          reuseBase: {type:"boolean"},
           objectId: { type: "string" },
           replace: { type: "boolean", description: "Replace all existing agent parts of this object version instead of upserting." },
           parts: {
@@ -226,7 +229,7 @@ export function buildToolSchemas(webEnabled: boolean, planningOnly = false): Ope
       {
         type: "object",
         additionalProperties: false,
-        properties: { objectId: { type: "string" } },
+        properties: { objectId: { type: "string" },of:{type:"string",enum:["base","draft"]} },
       },
     ),
     fn(
@@ -247,12 +250,12 @@ export function buildToolSchemas(webEnabled: boolean, planningOnly = false): Ope
     ),
     fn(
       "read_object_script",
-      "Read the current draft script. For large scripts use a literal find or character offset for a 3200-character excerpt, then patch_script. Continue with nextOffset.",
+      "Read draft script. Large scripts are paged. Use find or offset for a 3200-character excerpt, then patch_script. Continue with nextOffset. Use full only for a complete rewrite.",
       {
         type: "object",
         additionalProperties: false,
         required: ["objectId"],
-        properties: { objectId: { type: "string" },find:{type:"string"},offset:{type:"integer",minimum:0} },
+        properties: { objectId: { type: "string" },find:{type:"string"},offset:{type:"integer",minimum:0},full:{type:"boolean"} },
       },
     ),
     fn(
@@ -531,8 +534,8 @@ export function planTools(splittable:boolean) {
     models:{type:"array",items:{type:"string"},description:"Accepted model IDs whose geometry and placements this result depends on. Omit for snapshot-wide dependency."}
   };
   const tools = [
-    fn("read_artifact","Read this plan's advisory workspace. {} lists saved artifacts. Use id and optional keys for rows. Use step (earlier subtask ID) and optional literal find for the original report, including long answers. Continue with offset=nextOffset.",{
-      type:"object",additionalProperties:false,properties:{id:name,keys:{type:"array",items:{type:"string"}},step:name,find:{type:"string"},offset:{type:"integer",minimum:0}}
+    fn("read_artifact","{} lists plan artifacts and follow-ups. Use id and optional keys for rows, step for a prior report, or runId for a linked follow-up. Search with find or continue with offset=nextOffset.",{
+      type:"object",additionalProperties:false,properties:{id:name,keys:{type:"array",items:{type:"string"}},step:name,runId:name,find:{type:"string"},offset:{type:"integer",minimum:0}}
     }),
     fn("save_artifact","Before editing, persist reusable keyed JSON rows for later steps in this plan. Use a fresh ID, include units and sources, distinguish measurements from assumptions. 4 KB per row, 48 KB total. No scene changes.",{
       type:"object",additionalProperties:false,required:["id","summary","rows"],properties:{...save,rows:{type:"object",additionalProperties:true}}
@@ -553,9 +556,10 @@ export function planTools(splittable:boolean) {
 export function procedureTools(plan:boolean) {
   const ref = {type:"string",description:"Exact name@version."};
   return [
-    fn("calculate","Run a synchronous JS function body or saved procedure against the current draft. Return finite JSON up to 5 KB. Read-only scene.instances(modelId?), models(), groups(), parts(instanceId), measure(a,b?), probe(origin,dir,maxMetres,modelIds?), sample(modelId,localXYZ), contacts(instanceId), call(version,params). Use procedures({action:'api'}) for details. placements holds instances of models. kind batch returns edit_scene ops for simulation (512 expanded max), check returns issue strings ([] passes). saveAs stores a tested version with summary and default params in this "+(plan ? "plan. Use input for artifact rows and id to save keyed results before edits." : "project."),{
+    fn("calculate","Synchronous JS body. Return finite JSON (64 KB, 5 KB inline). Use compact:true for intermediates and scene.result(resultId) in later scratch code this turn. Do not copy data back. Draft queries require scene. prefix: scene.probe(origin,dir,maxMetres,modelIds?), scene.measure(a,b?), scene.instances(modelId?), models(), groups(), parts(instanceId), sample(modelId,localXYZ), contacts(instanceId), call(version,params). See procedures({action:'api'}). placements holds instances of models. batch returns edit_scene ops to simulate (512 max), check returns issue strings ([] passes). saveAs stores code with summary and defaults in this "+(plan ? "plan. Use input for artifact rows and id to save keyed results before edits." : "project."),{
       type:"object",additionalProperties:false,properties:{
         code:{type:"string",maxLength:12000},use:ref,params:{type:"object"},uses:{type:"array",items:ref},
+        compact:{type:"boolean"},
         models:{type:"array",items:{type:"string"}},kind:{type:"string",enum:["value","batch","check"]},
         saveAs:{type:"string",description:"New procedure name or next version. Omit for scratch."},
         summary:{type:"string",maxLength:240},

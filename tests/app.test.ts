@@ -823,7 +823,9 @@ test("M1 app server: user-validated plan workflow — approve, step runs, per-st
       return st.plans[0].steps[0].status === "accepted" ? st : null;
     }, 8000, "step 1 accepted");
     assert.equal(s3.world.instances.length, 1);
-    const run2 = await post(`/api/plans/${planId}/run-step`, {});
+    const viewport={yaw:15,elevation:40,centerMetres:[1,2,3],scalePxPerM:50,width:800,height:600};
+    assert.equal((await post(`/api/plans/${planId}/run-step`,{viewport,sceneKey:"stale"})).status,409);
+    const run2 = await post(`/api/plans/${planId}/run-step`, {viewport,sceneKey:app.store.snapshotId()});
     assert.equal(run2.status, 200);
     assert.equal(run2.body.index, 1);
     const s4 = await waitFor(async () => {
@@ -831,6 +833,7 @@ test("M1 app server: user-validated plan workflow — approve, step runs, per-st
       return st.activeRun === null && st.plans[0].steps[1].status === "awaiting_review" && st.proposals.length === 2 ? st : null;
     }, 10000, "step 2 review");
     const p2 = s4.proposals.find((p: { id: string }) => p.id !== p1.id);
+    assert.equal(app.store.getRun(String(run2.body.runId))?.request.viewport?.yaw,15);
     assert.equal(s4.plans[0].steps[1].proposalId, p2.id);
     assert.equal(p2.status, "pending");
     assert.equal(s4.world.objects.length, 1, "step 2 draft does not include its unaccepted item yet");

@@ -280,7 +280,7 @@ viewport camera, attached references, and the DSL reference.
 | Tool | Effect | Boundaries |
 | --- | --- | --- |
 | `run_script({ objectId?, name?, code, seed?, density? })` | Build a new object or a new version of an existing one, in the draft. | Sandboxed; deterministic; density defaults to 20 voxels/m; returns id, physical dimensions, voxel/colour stats and line-annotated errors; never touches accepted state. |
-| `validate_scene({ scope?, support?, groundZ?, clearance?, offset? })` | Compare the draft with the accepted base, reporting introduced, existing and resolved findings. | Scope defaults to changed placements and their neighbours. Use `scene` for a full scan. Up to 20 results per page. |
+| `validate_scene({ scope?, sinceRevision?, models?, instanceIds?, groupId?, support?, groundZ?, clearance?, offset? })` | Compare the draft with the current accepted revision or an earlier one. | Default `changes`, full `scene` or `targets` with selectors. Up to 20 findings per page. |
 | `measure({ a, b? })` | Read a draft placement's bounds and size or measure the shortest distance between two instance boxes or points in metres. | Targets are placement ids or XYZ triples. Axis gaps and overlaps describe bounding boxes. An overlapping box may contain empty space. |
 | `probe({ origin, direction, maxDistance })` | Trace a normalized ray to the first opaque draft voxel. Return the placement, local voxel, surface position, distance and face normal. | Metres. A miss returns `{hit:false}`. A ray starting inside a solid reports distance zero with no entry normal. Equal-distance hits follow placement order. |
 | `query_scene({ objectId?, bounds?, groupId?, candidateId?, offset?, listGroups?, suggestGroups? })` | Filter draft placements by model, intersecting box in metres or group. Use `listGroups:true` with offset alone for group summaries. Use `suggestGroups:true` with offset alone for temporary candidates. Filter by `candidateId` to inspect members. | Pages of 40 placements, 20 groups or 8 suggestions. Collection members supplied only by descendants have `inherited:true`. |
@@ -288,15 +288,15 @@ viewport camera, attached references, and the DSL reference.
 | `patch_script({ objectId, find, replace })` | Apply one unique literal replacement and rebuild with the current seed and density. | Same locks and run budget as `run_script`. |
 | `render_view({ camera?, of, objectId?, view?, yaw?, elevation?, target?, clip?, size? })` | Render the draft world (default), the accepted base world, or one draft object alone. | Use `camera:"user"` alone with draft/base to reproduce the displayed framing. Returns a PNG image inline to the model plus metadata; default 480×360, max 640×640; 12 per turn. World target/clip in metres; object target/clip in local voxels/layers. |
 | `inspect_object({ objectId, layer?, region? })` | Exact slice inspection: dimensions, per-layer occupancy, colours, optional ASCII slice. | Read-only; bounded pages; for debugging what renders hide. |
-| `annotate_parts({ objectId, parts, replace? })` | Record/update semantic parts (id, kind, label?, parentId?, local voxel boxes) on the draft object version, stored keyed by its voxel hash. | Derived project metadata, not geometry or a revision; validated against object bounds; upserts by id unless replace. |
-| `list_parts({ objectId? })` | List semantic parts known for draft object(s) with boxes and volumes. | Read-only. |
+| `annotate_parts({ objectId, parts?, replace?, reuseBase? })` | Store parts immediately by voxel hash. Supply parts or explicitly reuse the accepted labels on a recolour. | Reuse requires an unannotated version with identical occupancy, dimensions and density. Check label meaning separately. |
+| `list_parts({ objectId?, of? })` | List semantic parts, boxes and volumes from draft or base. | Read-only. |
 | `inspect_selection({ selection, instanceId?, layer?, region? })` | Exact geometry of a selection group by id/label: world bounds, per-instance local voxel bounds/counts, optional ASCII slice limited to selected voxels. | Read-only; bounded. |
-| `read_object_script({ objectId, find?, offset? })` | Read a draft script or a 3,200-character excerpt around a literal match or from an offset. | Read-only. Use `patch_script` for focused edits. |
+| `read_object_script({ objectId, find?, offset?, full? })` | Read a draft script or 3,200 characters around a literal match or offset. | Above 6,000 characters the default is paged. Use nextOffset or request full source explicitly. |
 | `propose_object_edit({ summary, suggestedName?, suggestedId? })` | Object-edit tab only: record the candidate's summary and suggest a name/id for saving as a new object; ends the edit proposal for review. | Never available in Scene/plan turns; candidates are sandboxed per model (`object-edits.json` + content-addressed voxel blob) and only become world revisions through the Save actions. |
 | `refine_step({ reason, subtasks })` | Split the current approved step into 2–4 parts before edits. | Call alone. Ends the turn without running a child. |
 | `save_artifact({ id, summary, rows, models? })` | Save keyed JSON for the current plan before edits. | Immutable ID, measurements and assumptions with units and source IDs. |
-| `read_artifact({ id?, keys?, step?, find?, offset? })` | Browse the plan catalog, read keyed rows by artifact ID or search a previous step report by subtask ID. | Resume using nextOffset. |
-| `calculate({ code?, use?, params?, models?, uses?, kind?, saveAs?, summary?, input?, id? })` | Run a function body or a saved version on the current draft. | Default value, batch or check. Only approved steps have artifact input and output. |
+| `read_artifact({ id?, keys?, step?, runId?, find?, offset? })` | Browse plan rows, search a previous step report by subtask ID or a linked follow-up by run ID. | Resume using nextOffset. |
+| `calculate({ code?, use?, params?, models?, uses?, kind?, saveAs?, summary?, input?, id?, compact? })` | Run a function body or a saved version on the current draft. | Value, batch or check. Artifact input and output require a plan workspace. |
 | `procedures({ action?, id?, offset? })` | List or read versions, get API help, promote, watch or unwatch. | References use exact name@version. |
 | `apply_batch({ batchId })` | Stage the last successful simulation in this turn. | Single-use, bound to the draft. Requires normal proposal review. |
 | `plan_tasks({ goal, subtasks })` | Adaptive plan mode: propose a user-validated step-by-step plan (goal + 1–12 ordered subtasks) for genuinely large/multi-part work; validates and saves a pending plan and executes nothing. | Call alone before building; after a plan is created in a turn, other mutating tools are refused for that turn. Instructions ≤6000 chars; reference ids named in an instruction are attached when that step runs. The user approves/rejects/requests changes and runs steps one at a time via `/api/plans/:id/*`; each step is its own turn producing its own proposal for separate acceptance. |
@@ -374,6 +374,12 @@ A turn that ends without `submit_proposal` leaves the world untouched.
   index to reject stale controls. Recovery after an output limit offers
   only read_artifact and refine_step, drops large tool transcripts and
   images and never replays partial tool calls.
+- **Validation coverage** uses the union of selected placement identities
+  from both revisions, including removed members. Test those targets against
+  the entire spatial index and keep-clear volumes. With support enabled,
+  include objects resting on affected platforms. The agent receives one of
+  `checked`, `not_checked` (empty scope) or `incomplete` (budget exceeded).
+  Only a completed check carries finding counts.
 - **Plan workspace** lives at `workspace/<plan-id>.json` inside the project.
   It stores up to 48 artifacts with up to 48 KB per table and 4 KB per row.
   Writes persist independently of geometry. Each carries its source step,
@@ -383,6 +389,12 @@ A turn that ends without `submit_proposal` leaves the world untouched.
   feed a calculation. The prompt includes up to five recent summaries and
   three short report hints. Earlier answers and proposal summaries remain
   available in 3,200-character pages. The old history tool stays bounded.
+  Reports use the proposal's own run, including revisions made through
+  comments. Compare accepted targets to current geometry, and flag later
+  changes and unaccepted items. A direct message mentioning a single
+  matching next step or round by number can share the workspace without
+  advancing the plan. Comments follow the proposal. The prompt includes
+  at most three recent follow-ups. The catalog retains older ones.
 - **Calculation** is available in ordinary scene turns and approved steps.
   Supply a synchronous JS function body up to 12 KB. Inputs are `params`
   (JSON object up to 4 KB), `placements` (instances for the specified model
@@ -390,7 +402,12 @@ A turn that ends without `submit_proposal` leaves the world untouched.
   methods are instances, models, groups, parts, measure, probe, sample and
   contacts. Use `procedures({action:"api"})` for signatures. Positions use
   metres with Z up. Sample uses local voxel indices. Return finite JSON up
-  to 5 KB inline. During a plan, supply id and summary to save larger
+  to 5 KB inline. Structured values, large outputs and `compact:true`
+  results receive a turn-local ID. Call `scene.result(id)` from scratch
+  code to access them. Larger outputs automatically return only the handle
+  and size. Oldest entries expire above 512 KB. Dependencies propagate
+  through calculations, and stale reads fail. Saved procedures cannot
+  depend on ephemeral IDs. During a plan, supply id and summary to save larger
   keyed results on the accepted scene before editing.
 - Each run uses a disposable Node child with permissions restricted,
   empty environment, a fresh VM context and JSON messages. Limits are

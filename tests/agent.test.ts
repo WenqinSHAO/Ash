@@ -1624,6 +1624,13 @@ test("terrain arithmetic saves paged rows without calculator models and invalida
   const read={name:"read_artifact",args:{id:"heights",keys:["post-1"]}};
   const same = await task(new ScriptedClient([read,"Done"]));
   assert.equal(JSON.parse(same.run.toolCalls[0].resultText!).stale,false);
+  const draft=await task(new ScriptedClient([
+    {name:"edit_scene",args:{ops:[{op:"move",instanceId:world.instances[0].id,at:[2,2,2]}]}},
+    {name:"calculate",args:{input:"heights",code:"return rows;"}},
+    {name:"edit_scene",args:{ops:[{op:"move",instanceId:world.instances[0].id,at:[.5,.5,0]}]}},
+    "Checked."
+  ]));
+  assert.match(draft.run.toolCalls[1].error!,/stale/);
   world.instances[0].origin[2]+=100;
   store.addRevision(world,{reason:"moved"});
   const changed=await task(new ScriptedClient([read,{name:"calculate",args:{input:"heights",code:"return rows;"}},"Done"]));
@@ -1648,4 +1655,95 @@ test("script excerpts reach late functions and precise patches keep the rest of 
   assert.ok(excerpt.length<700);
   assert.ok(acceptAllRemaining(store,result.proposalId!).ok);
   assert.equal(store.loadCurrentWorld().objects.piece.script,code.replace("#226644","#332211"));
+});
+
+test("revised step reports and hints follow the final proposal even with a legacy run pointer",async()=>{
+  const store=tempStore();
+  await setupAcceptedCube(store);
+  const plan=workPlan(store);
+  const propose=(x:number,description:string)=>new ScriptedClient([
+    {name:"edit_scene",args:{ops:[{op:"move",instanceId:"cube#1",at:[x,0,0]}]}},
+    {name:"submit_proposal",args:{summary:description}},
+    description+"\n"+"x".repeat(300)+"\nRisk for step 2: "+description
+  ]);
+  const first=await runAgentTurn({store,userText:"Work",planStep:{planId:plan.id,index:0},client:propose(1,"obsolete height")});
+  assert.ok(first.proposalId);
+  plan.steps[0]={status:"awaiting_review",proposalId:first.proposalId,runId:first.runId};
+  store.savePlan(plan);
+  const last=await runAgentTurn({store,userText:"Move further",revisingProposalId:first.proposalId,client:propose(2,"revised height")});
+  assert.ok(last.proposalId);
+  assert.ok(acceptAllRemaining(store,last.proposalId).ok);
+  const old=store.getPlan(plan.id)!;
+  assert.equal(old.steps[0].runId,last.runId);
+  old.steps[0].runId=first.runId;
+  store.savePlan(old);
+  const client=new ScriptedClient([{name:"read_artifact",args:{step:"audit"}},"Checked."]);
+  const next=await runAgentTurn({store,userText:"Next",planStep:{planId:plan.id,index:1},client});
+  const report=JSON.parse(next.run.toolCalls[0].resultText!);
+  assert.equal(report.runId,last.runId);
+  assert.equal(report.proposalId,last.proposalId);
+  assert.equal(report.status,"accepted");
+  assert.ok(!report.drift);
+  assert.match(report.text,/revised height/);
+  assert.doesNotMatch(report.text+firstUserText(client.seen[0]),/obsolete height/);
+  assert.match(firstUserText(client.seen[0]),/Risk for step 2: revised height/);
+  store.undo();
+  const afterUndo=await runAgentTurn({store,userText:"Check",planStep:{planId:plan.id,index:1},
+    client:new ScriptedClient([{name:"read_artifact",args:{step:"audit"}},"Checked."])});
+  assert.deepEqual(JSON.parse(afterUndo.run.toolCalls[0].resultText!).drift.examples,["cube#1"]);
+});
+
+test("explicit follow-ups share only the matching workspace and never execute or advance its step",async()=>{
+  const store=tempStore(),plan=workPlan(store);
+  plan.steps[0]={status:"done"};
+  store.savePlan(plan);
+  const direct=new ScriptedClient([
+    {name:"save_artifact",args:{id:"ring",summary:"survey coordinates",rows:{point:[4,7]}}},
+    "Unusual contour recorded."
+  ]);
+  const response=await runAgentTurn({store,userText:"For this step 2, review the footprint.",client:direct});
+  assert.ok(direct.toolNamesSeen[0].includes("save_artifact"));
+  assert.ok(!direct.toolNamesSeen[0].includes("refine_step"));
+  assert.equal(store.getPlan(plan.id)?.steps[1].status,"pending");
+  assert.equal(response.run.planId,undefined);
+  const client=new ScriptedClient([
+    {name:"read_artifact",args:{runId:response.runId}},
+    {name:"read_artifact",args:{runId:"unrelated"}},
+    {name:"calculate",args:{input:"ring",code:"return rows.point[0]"}},
+    "Done."
+  ]);
+  const step=await runAgentTurn({store,userText:"Run",planStep:{planId:plan.id,index:1},client});
+  assert.match(firstUserText(client.seen[0]),/Unusual contour/);
+  assert.match(step.run.toolCalls[0].resultText!,/review the footprint/);
+  assert.ok(step.run.toolCalls[1].error);
+  assert.equal(JSON.parse(step.run.toolCalls[2].resultText!).value,4);
+  const second=workPlan(store);
+  second.steps[0]={status:"done"};
+  store.savePlan(second);
+  const ambiguous=new ScriptedClient(["Done"]);
+  await runAgentTurn({store,userText:"For step 2, look at the floor.",client:ambiguous});
+  assert.ok(!ambiguous.toolNamesSeen[0].includes("read_artifact"));
+  assert.doesNotMatch(firstUserText(ambiguous.seen[0]),/survey coordinates/);
+});
+
+test("semantic transfer requires explicit approval of unchanged occupancy and stale boxes remain inspectable",async()=>{
+  const store=tempStore();
+  await setupAcceptedCube(store);
+  const base=store.loadCurrentWorld().objects.cube;
+  store.upsertPartsForObject(base,[{id:"face",kind:"wall",boxes:[[0,0,0,1,1,1]]}]);
+  const client=new ScriptedClient([
+    {name:"patch_script",args:{objectId:"cube",find:"#ff0000",replace:"#aabbcc"}},
+    {name:"list_parts",args:{objectId:"cube",of:"base"}},
+    {name:"annotate_parts",args:{objectId:"cube",reuseBase:true}},
+    {name:"patch_script",args:{objectId:"cube",find:"[1, 1, 1]",replace:"[1, 1, 0]"}},
+    {name:"annotate_parts",args:{objectId:"cube",reuseBase:true}},
+    {name:"submit_proposal",args:{summary:"Changed structure."}},"Done"
+  ]);
+  const result=await runAgentTurn({store,userText:"Check parts",client});
+  const calls=result.run.toolCalls;
+  assert.match(calls[0].resultText!,/priorParts/);
+  assert.match(calls[1].resultText!,/face/);
+  assert.equal(JSON.parse(calls[2].resultText!).partCount,1);
+  assert.match(calls[4].error!,/Occupancy/);
+  assert.equal(store.loadCurrentWorld().objects.cube.hash,base.hash);
 });

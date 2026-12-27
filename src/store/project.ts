@@ -64,6 +64,7 @@ export interface SavedView {
 }
 
 export interface ChatMessage {
+  workspaceStep?: {planId:string;subtaskId:string};
   lightPreview?: boolean;
   id: string;
   role: "user" | "assistant";

@@ -146,3 +146,21 @@ test("only feet are marked on an interior floor, gaps in that floor stay empty",
   assert.equal(gap.snapped,false);
   assert.equal(gap.patches.filter(p=>p.unsupported).length,2);
 });
+
+test("target scope ignores unrelated edits, catches neighbours and protected volumes on either side",()=>{
+  const base=table(),draft=table();
+  const volume={id:"protected",kind:"region" as const,label:"Clear",keepClear:true,
+    bounds:{min:[0,0,.5] as [number,number,number],max:[1,1,1] as [number,number,number]}};
+  draft.groups=[volume];
+  placeInstance(draft,{id:"intruder",objectId:"piece",at:[150,25,500]});
+  for (const id of ["far1","far2"]) placeInstance(draft,{id,objectId:"piece",at:[5000,0,500]});
+  const options={scope:"targets" as const,instanceIds:["upper"]};
+  const issues=checked(base,draft,options);
+  assert.deepEqual(issues.issues.map(i=>i.kind).sort(),["intersection","keep_clear"]);
+  assert.equal(issues.counts.introduced,2);
+  assert.equal(checked(draft,base,options).counts.resolved,2);
+  const removed=table();
+  removed.instances.shift();
+  const support=checked(base,removed,{scope:"targets",instanceIds:["lower"],support:true});
+  assert.equal(support.issues[0].kind,"unsupported");
+});

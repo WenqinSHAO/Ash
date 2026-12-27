@@ -601,7 +601,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
     return text.length <= max ? text : text.slice(0, max) + "…";
   }
 
-  function launchPlanStep(plan: PlanRecord, index: number, splitOnly=false): string {
+  function launchPlanStep(plan: PlanRecord, index: number, splitOnly=false, viewport?:SelectionCameraMetres): string {
     const now = new Date().toISOString();
     const prev = plan.steps[index] ?? { status: "pending" as const };
     plan.steps[index] = {
@@ -640,6 +640,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       store,
       runId,
       userText: plan.request.text,
+      viewport,
       planStep: { planId: plan.id, index, splitOnly },
       client,
       webEnabled,
@@ -1504,7 +1505,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         if (raw.status !== "pending_approval") throw new HttpError(400, "plan is not awaiting approval");
         raw.status = "approved";
         raw.updatedAt = new Date().toISOString();
-        const runId = launchPlanStep(raw, 0);
+        const runId = launchPlanStep(raw, 0, false, body.viewport!==undefined ? messageContext(body).viewport : undefined);
         sendJson(res, 200, { ok: true, planId, runId, index: 0 });
         return;
       }
@@ -1584,7 +1585,8 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
           if (st !== "pending" && st !== "failed") throw new HttpError(400, `Step ${target + 1} cannot run (${st}).`);
         }
         if (action==="split-step" && !canSplit(eff,target)) throw new HttpError(400,"This step cannot be split.");
-        const runId = launchPlanStep(raw, target, action==="split-step");
+        const viewport=action==="run-step" && body.viewport!==undefined ? messageContext(body).viewport : undefined;
+        const runId = launchPlanStep(raw, target, action==="split-step",viewport);
         sendJson(res, 200, { ok: true, planId, runId, index: target });
         return;
       }

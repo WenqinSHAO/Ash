@@ -4650,6 +4650,8 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   async function planAction(planId, action, body, btn) {
     if (btn) btn.disabled = true;
     try {
+      const viewport = (action==="approve" || action==="run-step") && vp.mode==="accepted" && cameraForSelection();
+      if (viewport) body={...body,viewport,sceneKey:vp.meta.sceneKey,view:"accepted"};
       const data = await fetchJson(`/api/plans/${encodeURIComponent(planId)}/${action}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },

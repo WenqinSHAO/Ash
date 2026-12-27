@@ -45,6 +45,7 @@ export interface PlanRequestInfo {
 
 export interface PlanRecord {
   id: string;
+  baseRevision?: number;
   createdAt: string;
   updatedAt: string;
   status: "pending_approval" | "approved" | "done" | "rejected" | "cancelled";
@@ -108,6 +109,21 @@ export function isResolvedStepStatus(status: PlanStepStatus): boolean {
   return (
     status === "accepted" || status === "partial" || status === "rejected" || status === "done" || status === "skipped"
   );
+}
+
+// Link only unambiguous step-directed interventions. This grants access to
+// the step workspace, never the ability to advance or split an approved plan.
+export function linkedStep(plans:PlanRecord[],text:string,proposalId?:string,prior?:{planId:string;subtaskId:string}) {
+  const mentions=[...text.matchAll(/\b(?:step|round)\s*#?\s*(\d+[a-z]?)\b/gi)];
+  if (!proposalId && mentions.length!==1) return;
+  const matches=plans.filter(p=>p.status==="approved").flatMap(plan=>{
+    const index=proposalId ? plan.steps.findIndex((s,i)=>s.proposalId===proposalId ||
+      (prior?.planId===plan.id && plan.subtasks[i].id===prior.subtaskId)) :
+      plan.steps.findIndex(s=>!isResolvedStepStatus(s.status));
+    if (index<0 || !proposalId && (plan.subtasks[index].label ?? String(index+1))!==mentions[0][1].toLowerCase()) return [];
+    return [{plan,index}];
+  });
+  return matches.length===1 ? matches[0] : undefined;
 }
 
 /**

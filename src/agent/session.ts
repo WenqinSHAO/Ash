@@ -108,7 +108,7 @@ function ok(text: string, imageDataUrl?: string): ToolResult {
 
 function checkOptions(args: Record<string, unknown>): CheckOptions {
   const { scope, support, groundZ, clearance, offset } = args;
-  if (scope !== undefined && scope !== "changes" && scope !== "scene") throw new Error("scope must be changes or scene.");
+  if (scope !== undefined && scope !== "changes" && scope !== "scene" && scope !== "targets") throw new Error("scope must be changes, targets or scene.");
   if (support !== undefined && typeof support !== "boolean") throw new Error("support must be a boolean.");
   if (groundZ !== undefined && (typeof groundZ !== "number" || !Number.isFinite(groundZ))) throw new Error("groundZ must be finite.");
   if (clearance !== undefined && (typeof clearance !== "number" || !Number.isFinite(clearance) || clearance < 0)) {
@@ -316,6 +316,10 @@ export class TurnSession {
         voxelCount: obj.stats.voxels,
         colors: obj.stats.colors,
         hash: obj.hash,
+        ...(!existingParts.length && this.baseWorld.objects[objectId]?.parts?.length ? {
+          priorParts:this.baseWorld.objects[objectId].parts!.length,
+          annotationHint:"New hash has no parts. Review list_parts({objectId,of:'base'}). Reannotate changed geometry or use annotate_parts with reuseBase:true for a verified recolour."
+        } : {}),
         note: replacing
           ? "Draft version replaced; existing instances of this object now use it in the draft."
           : "New object in the draft. Preview with render_view (of:'object', objectId) or place it with edit_scene.",
@@ -633,6 +637,45 @@ export class TurnSession {
     return [x - Math.floor((rw * scale) / 2), y - Math.floor((rd * scale) / 2), z];
   }
 
+  private validateTool(args:Record<string,unknown>) {
+    const options=checkOptions(args);
+    const revision=args.sinceRevision ?? this.baseRevision;
+    if (typeof revision!=="number" || !Number.isSafeInteger(revision) || revision<1 || revision>this.baseRevision) {
+      throw Error("sinceRevision must be an accepted revision up to "+this.baseRevision+".");
+    }
+    const base=revision===this.baseRevision ? this.baseWorld : this.store.loadWorldAtRevision(revision);
+    const draft=this.currentWorld();
+    const {models,instanceIds,groupId}=args;
+    if (options.scope==="targets") {
+      const selected=new Set<string>();
+      const placements=[...base.instances,...draft.instances];
+      for (const [ids,key] of [[models,"objectId"],[instanceIds,"id"]] as const) {
+        if (ids===undefined) continue;
+        if (!Array.isArray(ids) || !ids.length || ids.length>512) throw Error("Provide 1–512 target IDs.");
+        for (const id of ids) {
+          const matches=placements.filter(i=>i[key]===id);
+          if (!matches.length) throw Error("No placements for "+String(id)+". Check query_scene.");
+          for (const i of matches) selected.add(i.id);
+        }
+      }
+      if (groupId!==undefined) {
+        const groups=[base,draft].map(w=>resolveGroups(w).find(g=>g.group.id===groupId));
+        if (!groups.some(g=>g?.members.size)) throw Error("Group has no placements. Select model or instance IDs.");
+        for (const g of groups) g?.members.forEach(id=>selected.add(id));
+      }
+      options.instanceIds=[...selected];
+    } else if (models!==undefined || instanceIds!==undefined || groupId!==undefined) {
+      throw Error("Use scope:'targets' with models, instanceIds or groupId.");
+    }
+    const report=validateScene(base,draft,options);
+    const comparison={sinceRevision:revision,currentRevision:this.baseRevision};
+    if (!report.coverage.placements && !report.coverage.changedAreas) {
+      return ok(JSON.stringify({...comparison,status:"not_checked",complete:false,coverage:report.coverage,
+        reason:"No geometry in scope. For existing work use scope:'targets' with models, instanceIds or groupId, or scope:'scene'. No conclusion about scene integrity."}));
+    }
+    return ok(JSON.stringify({...comparison,status:report.complete ? "checked" : "incomplete",...report}));
+  }
+
   editSceneTool(args: Record<string, unknown>, generated=false): ToolResult {
     if (this.submitted) return err("A proposal was already submitted this turn; finish with a final message.");
     if (args.dryRun !== undefined && typeof args.dryRun !== "boolean") return err("dryRun must be boolean.");
@@ -834,7 +877,17 @@ export class TurnSession {
     if (!obj) return err(`object "${objectId}" not found in the draft.`);
     let validated;
     try {
-      validated = validatePartInputs(args.parts, obj.w, obj.d, obj.h);
+      if (args.reuseBase===true) {
+        const prior=this.baseWorld.objects[objectId];
+        if (args.parts!==undefined || args.replace || obj.parts?.length || !prior?.parts?.length) {
+          return err("reuseBase requires an unannotated draft, annotated base and no parts or replace arguments.");
+        }
+        if (prior.w!==obj.w || prior.d!==obj.d || prior.h!==obj.h || prior.density!==obj.density ||
+            prior.voxels.some((c,i)=>!!c!==!!obj.voxels[i])) {
+          return err("Occupancy, grid or scale changed. Review the base boxes and annotate the draft explicitly.");
+        }
+        validated=validatePartInputs(prior.parts,obj.w,obj.d,obj.h);
+      } else validated = validatePartInputs(args.parts, obj.w, obj.d, obj.h);
     } catch (e) {
       return err(e instanceof Error ? e.message : String(e));
     }
@@ -855,14 +908,7 @@ export class TurnSession {
           replacedAll: replace,
           ...(hints.length ? { candidates:hints } : {}),
           partCount: merged.length,
-          parts: merged.map((p) => ({
-            id: p.id,
-            kind: p.kind,
-            label: p.label,
-            parentId: p.parentId,
-            boxes: p.boxes.length,
-            voxelVolume: partVolume(p),
-          })),
+          stored:"Semantic metadata saved by voxel hash. No proposal needed for annotations alone.",
         }),
       );
     } catch (e) {
@@ -871,6 +917,8 @@ export class TurnSession {
   }
 
   listPartsTool(args: Record<string, unknown>): ToolResult {
+    if (args.of!==undefined && args.of!=="draft" && args.of!=="base") return err("Use of:'draft' or 'base'.");
+    const source=args.of==="base" ? this.baseWorld.objects : this.objects;
     const wantId = typeof args.objectId === "string" && args.objectId.trim() ? args.objectId.trim() : null;
     const serialize = (obj: ObjectVersion) => ({
       objectId: obj.id,
@@ -886,13 +934,13 @@ export class TurnSession {
       })),
     });
     if (wantId) {
-      const obj = this.objects[wantId];
-      if (!obj) return err(`object "${wantId}" not found in the draft.`);
+      const obj = source[wantId];
+      if (!Object.hasOwn(source,wantId)) return err(`object "${wantId}" not found in this view.`);
       return ok(JSON.stringify(serialize(obj)));
     }
     const objects: Record<string, unknown> = {};
-    for (const id of Object.keys(this.objects).sort()) {
-      const obj = this.objects[id];
+    for (const id of Object.keys(source).sort()) {
+      const obj = source[id];
       if ((obj.parts ?? []).length > 0) objects[id] = serialize(obj);
     }
     return ok(JSON.stringify({ objects }));
@@ -1026,7 +1074,7 @@ export class TurnSession {
     if (!objectId) return err("read_object_script needs an objectId.");
     const obj = this.objects[objectId];
     if (!obj) return err(`object "${objectId}" not found in the draft.`);
-    if (args.find!==undefined || args.offset!==undefined) {
+    if (args.find!==undefined || args.offset!==undefined || (obj.script.length>6000 && args.full!==true)) {
       try {
         const {text,...page} = textPage(obj.script,args,true);
         return ok(JSON.stringify({objectId,hash:obj.hash,density:obj.density,seed:obj.seed,...page})+"\n--- script excerpt ---\n"+text);
@@ -1370,6 +1418,8 @@ export class TurnSession {
           let changed = false;
           for (const step of plan.steps) {
             if (step.proposalId === this.revisingProposalId) {
+              if (step.runId) step.previousRuns=[...step.previousRuns ?? [],step.runId];
+              step.runId=this.runId;
               step.proposalId = proposalId;
               step.status = "awaiting_review";
               step.summary = summary;
@@ -1513,7 +1563,7 @@ export class TurnSession {
       case "organize_scene": return this.organizeSceneTool(args);
       case "validate_scene":
         try {
-          return ok(JSON.stringify(validateScene(this.baseWorld, this.currentWorld(), checkOptions(args))));
+          return this.validateTool(args);
         } catch (e) {
           return err(e instanceof Error ? e.message : String(e));
         }

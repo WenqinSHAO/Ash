@@ -43,6 +43,15 @@ export function procedureRuntime(session:TurnSession,planId?:string,workspace?:R
   const visible = (p:Procedure)=>!p.planId || p.planId===planId;
   let batch:{id:string;ops:unknown[];snapshot:string}|undefined;
   const draftKey = ()=>fingerprint(session.currentWorld(),{all:true,groups:true,models:[]});
+  const results=new Map<string,{value:unknown;dependencies:Dependencies;key:string;bytes:number}>();
+  let retained=0;
+  function recall(id:unknown) {
+    const item=typeof id==="string" && results.get(id);
+    if (!item) throw Error("Unknown or expired result. Use a resultId from this turn.");
+    if (fingerprint(session.currentWorld(),item.dependencies)!==item.key)
+      throw Error("Stale result. Recalculate against the current draft.");
+    return item;
+  }
 
   function find(id:unknown) {
     const p=items.find(p=>p.id===id && visible(p));
@@ -67,6 +76,7 @@ export function procedureRuntime(session:TurnSession,planId?:string,workspace?:R
     const action=args.action ?? "list";
     if (action==="api") return {
       inputs:"params (JSON), placements (instances for models, empty if omitted), rows (optional plan artifact). No I/O. Use Math. 1,024 scene queries per run.",
+      scratch:"Use scene.result(resultId) inside scratch code to reuse an earlier value this turn. compact:true returns a handle only. Save reusable keyed rows via id before editing.",
       instances:"scene.instances() or (modelId) or ({group:id}) returns [{id,objectId,yaw,min,max,center}] in metres. Z up. For a vertical move use anchor:'origin' and [min[0],min[1],newZ].",
       inspect:"scene.models() lists id, dimensions in voxels and density. scene.groups() returns group records with bounds and count. scene.parts(instanceId) returns local boxes and world bounds.",
       geometry:"scene.measure(idOrPoint,other?) returns min,max,size or distance,gap,overlap. scene.contacts(id) gives supports,touches,complete (12 maximum). scene.sample(modelId,[x,y,z]) returns hex or null for a local voxel.",
@@ -124,7 +134,7 @@ export function procedureRuntime(session:TurnSession,planId?:string,workspace?:R
     if (args.id!==undefined && (kind!=="value" || session.hasNewEdits() || session.revisingProposalId || args.saveAs!==undefined)) {
       throw Error("Save artifact rows in a separate value calculation before editing.");
     }
-    const input=args.input===undefined ? undefined : workspace!.input(args.input);
+    const input=args.input===undefined ? undefined : workspace!.input(args.input,world);
     const params=args.params ?? saved?.params ?? {};
     if (typeof params!=="object" || Array.isArray(params) || Buffer.byteLength(JSON.stringify(params))>4096)
       throw Error("Use a params object within 4 KB.");
@@ -139,7 +149,12 @@ export function procedureRuntime(session:TurnSession,planId?:string,workspace?:R
       if (items.length>=128 || items.filter(visible).length>=64) throw Error("Procedure library full.");
       if (input) throw Error("Store code separately from plan data. Use params or scene queries.");
     }
-    const {value,dependencies,queries}=await compute(world,{code,params,models,rows:input?.rows,library:helpers});
+    const {value,dependencies,queries}=await compute(world,{code,params,models,rows:input?.rows,library:helpers,
+      result:saved || saveAs!==undefined ? undefined : recall});
+    if (input) {
+      if (!input.models.length) dependencies.all=dependencies.groups=true;
+      dependencies.models=[...new Set([...dependencies.models,...input.models])];
+    }
     let result:Args;
     let staged:typeof batch;
     if (kind==="batch") {
@@ -154,12 +169,24 @@ export function procedureRuntime(session:TurnSession,planId?:string,workspace?:R
       } else result={operations:0};
     } else if (kind==="check") result=checkResult(saved?.id ?? String(saveAs ?? "scratch"),value);
     else if (args.id!==undefined) {
-      const deps=dependencies.all || dependencies.groups || (input && !input.models.length)
-        ? [] : [...new Set([...dependencies.models,...input?.models ?? []])];
+      const deps=dependencies.all || dependencies.groups ? [] : dependencies.models;
       result=workspace!.save(args,value,deps);
     } else {
-      if (Buffer.byteLength(JSON.stringify(value))>5000) throw Error("Return fewer values or use id and summary to save plan rows.");
-      result={value};
+      const bytes=Buffer.byteLength(JSON.stringify(value));
+      const compact=args.compact===true || bytes>5000;
+      result=compact ? {bytes,items:Array.isArray(value) ? value.length : undefined} : {value};
+      if (compact || bytes>100 || value!==null && typeof value==="object") {
+        const resultId=newId("r");
+        results.set(resultId,{value,dependencies,key:fingerprint(world,dependencies),bytes});
+        retained+=bytes;
+        while (retained>512000) {
+          const oldest=results.keys().next().value!;
+          retained-=results.get(oldest)!.bytes;
+          results.delete(oldest);
+        }
+        result.resultId=resultId;
+        if (compact) result.reuse="Use scene.result('"+resultId+"') in scratch code this turn.";
+      }
     }
     if (typeof saveAs==="string") {
       const version=1+Math.max(0,...items.filter(f=>f.name===saveAs).map(f=>f.version));
