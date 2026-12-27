@@ -1,3 +1,4 @@
+import type { Annotations } from "../agent/annotations.ts";
 // Local project store: revisions, object blobs, proposals, chat, references,
 // runs and preview images live in one project folder as JSON + binary files.
 
@@ -698,6 +699,14 @@ export class ProjectStore {
   }
 
   // --- references ----------------------------------------------------------
+
+  loadAnnotations(): Annotations {
+    return readJson(path.join(this.root,"annotations.json"),{version:0,marks:[]});
+  }
+
+  saveAnnotations(book:Annotations) {
+    writeJsonAtomic(path.join(this.root,"annotations.json"),book);
+  }
 
   listReferences(): ReferenceMeta[] {
     const refs = readJson<ReferenceMeta[]>(path.join(this.root, "references.json"), []);

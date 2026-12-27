@@ -1556,3 +1556,31 @@ test("failed milestone can split without replaying the accepted work or renumber
     assert.equal(store.listProposals().length,0);
   } finally { await app.close(); }
 });
+
+test("reference editor rejects stale writes and reuses identical uploads without losing marks",async()=>{
+  const app=await startAppServer({projectDir:tempDir(),port:0,mock:true});
+  try {
+    const upload=async()=> (await fetch(app.url+"/api/upload",{method:"POST",
+      headers:{"x-reuse":"true"},body:new Uint8Array(tinyPng())})).json();
+    const ref=(await upload()).reference.id;
+    const url=app.url+"/api/annotations";
+    const read=async()=> (await fetch(url+"?ref="+ref)).json();
+    const edit=async(data:unknown)=>fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)});
+    const first={...await read(),action:"save",label:"Entry",intent:"layout"};
+    assert.equal((await edit({...first,projectId:"unrelated"})).status,409);
+    assert.equal((await edit({...first,snapshot:"old"})).status,409);
+    assert.equal((await edit({...first,shape:"point"})).status,400);
+    assert.equal((await edit(first)).status,200);
+    assert.equal((await edit(first)).status,409);
+    const again=await upload();
+    assert.equal(again.reused,true);
+    assert.equal(again.reference.id,ref);
+    assert.equal(app.store.listReferences().length,1);
+    const next=await read();
+    assert.equal(next.marks[0].source,"user");
+    const hits=await (await fetch(url+"/search?q=entry")).json();
+    assert.equal(hits.marks[0].ref,ref);
+    assert.equal((await edit({...next,action:"remove",id:next.marks[0].id})).status,200);
+    assert.deepEqual((await read()).marks,[]);
+  } finally { await app.close(); }
+});

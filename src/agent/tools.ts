@@ -1,3 +1,4 @@
+import { shapes, intents } from "./annotations.ts";
 // Tool schemas offered to the model, plus the DeepSeek web tools.
 
 import type { AgentClient, SearchItem } from "./deepseek.ts";
@@ -295,13 +296,28 @@ export function buildToolSchemas(webEnabled: boolean, planningOnly = false): Ope
     ),
     fn(
       "read_reference",
-      "View stored project reference images (user uploads and web references). With `id` returns that image; without it lists references. Use to study an attached reference image again.",
+      "List references or provide id for image + paged marks. marksOnly skips the image. Pass mark alone for one mark, or find to search labels, notes and links across images.",
       {
         type: "object",
         additionalProperties: false,
-        properties: { id: { type: "string" } },
+        properties: { id:{type:"string"}, mark:{type:"string"}, find:{type:"string"}, marksOnly:{type:"boolean"}, offset:{type:"integer",minimum:0} },
       },
     ),
+    fn("suggest_marks","When asked to annotate or resolve an important ambiguity, append 1–12 hypotheses on a viewed image for user review. Image [x,y] 0–1000 per axis from top left. Whole 0 points, point 1, line/arrow/box 2, polygon 3–24. Optional peer is a mark ID on another image. Use only accepted scene targets.", {
+      type:"object",additionalProperties:false,required:["ref","marks"],properties:{
+        ref:{type:"string"},marks:{type:"array",minItems:1,maxItems:12,items:{
+          type:"object",additionalProperties:false,required:["label","shape"],properties:{
+            label:{type:"string",maxLength:80},note:{type:"string",maxLength:480},intent:{enum:intents,type:"string"},
+            shape:{enum:shapes,type:"string"},points:{type:"array",maxItems:24,items:{
+              type:"array",minItems:2,maxItems:2,items:{type:"number",minimum:0,maximum:1000}}},
+            peer:{type:"string"},target:{type:"object",additionalProperties:false,properties:{
+              instanceIds:{type:"array",items:{type:"string"}},objectId:{type:"string"},partId:{type:"string"},
+              groupId:{type:"string"},worldMetres:vector,
+            }},
+          },
+        }},
+      },
+    }),
     fn(
       "add_reference",
       "Download a direct image URL (PNG/JPEG/WebP/GIF, ≤5 MB) and add it to the project references, shown to the user in the chat and References panel. " +
@@ -420,6 +436,7 @@ const OBJECT_EDIT_TOOL_NAMES = new Set([
   "list_parts",
   "read_object_script",
   "read_reference",
+  "suggest_marks",
   "add_reference",
   "web_search",
   "web_fetch",
@@ -556,7 +573,7 @@ export function planTools(splittable:boolean) {
 export function procedureTools(plan:boolean) {
   const ref = {type:"string",description:"Exact name@version."};
   return [
-    fn("calculate","Synchronous JS body. Return finite JSON (64 KB, 5 KB inline). Use compact:true for intermediates and scene.result(resultId) in later scratch code this turn. Do not copy data back. Draft queries require scene. prefix: scene.probe(origin,dir,maxMetres,modelIds?), scene.measure(a,b?), scene.instances(modelId?), models(), groups(), parts(instanceId), sample(modelId,localXYZ), contacts(instanceId), call(version,params). See procedures({action:'api'}). placements holds instances of models. batch returns edit_scene ops to simulate (512 max), check returns issue strings ([] passes). saveAs stores code with summary and defaults in this "+(plan ? "plan. Use input for artifact rows and id to save keyed results before edits." : "project."),{
+    fn("calculate","Scratch scene.mark('mark-1') reads reference evidence. Synchronous JS body. Return finite JSON (64 KB, 5 KB inline). Use compact:true for intermediates and scene.result(resultId) in later scratch code this turn. Do not copy data back. Draft queries require scene. prefix: scene.probe(origin,dir,maxMetres,modelIds?), scene.measure(a,b?), scene.instances(modelId?), models(), groups(), parts(instanceId), sample(modelId,localXYZ), contacts(instanceId), call(version,params). See procedures({action:'api'}). placements holds instances of models. batch returns edit_scene ops to simulate (512 max), check returns issue strings ([] passes). saveAs stores code with summary and defaults in this "+(plan ? "plan. Use input for artifact rows and id to save keyed results before edits." : "project."),{
       type:"object",additionalProperties:false,properties:{
         code:{type:"string",maxLength:12000},use:ref,params:{type:"object"},uses:{type:"array",items:ref},
         compact:{type:"boolean"},

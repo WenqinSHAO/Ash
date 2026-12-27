@@ -1,3 +1,4 @@
+import { changeMarks, markPage, evidence, coordinates, searchMarks } from "./annotations.ts";
 import { textPage } from "./context.ts";
 import { daylight } from "../core/fixtures.ts";
 import type { Lighting } from "../core/lighting.ts";
@@ -177,6 +178,9 @@ export class TurnSession {
   groups: SceneGroup[];
   submitted: ProposalRecord | null = null;
   addedReferenceIds: string[] = [];
+  readonly seenReferences = new Set<string>();
+  // Object editing uses an isolated one-model world. Links still describe the scene.
+  referenceWorld?: World;
   renderCount = 0;
   scriptCount = 0;
   private referenceCount = 0;
@@ -799,7 +803,19 @@ export class TurnSession {
 
   readReferenceTool(args: Record<string, unknown>): ToolResult {
     const id = typeof args.id === "string" && args.id.trim() ? args.id.trim() : null;
+    const book=this.store.loadAnnotations();
+    const world=this.referenceWorld ?? this.currentWorld();
+    if (typeof args.find==="string") {
+      try { return ok(JSON.stringify(searchMarks(book,args.find,id ?? undefined,Number(args.offset ?? 0)))); }
+      catch(e) { return err(e instanceof Error ? e.message : String(e)); }
+    }
+    if (args.mark!==undefined) {
+      const m=book.marks.find(m=>m.id===args.mark && (!id || m.ref===id));
+      return m ? ok(JSON.stringify({coordinates,mark:evidence(m,world)})) : err("Unknown mark.");
+    }
     if (!id) {
+      const counts=new Map<string,number>();
+      for(const m of book.marks) counts.set(m.ref,(counts.get(m.ref)??0)+1);
       const refs = this.store.listReferences().map((r) => ({
         id: r.id,
         kind: r.kind,
@@ -807,14 +823,18 @@ export class TurnSession {
         caption: r.caption,
         sourceUrl: r.sourceUrl,
         mime: r.mime,
-        size: r.size,
+        size: r.size, marks:counts.get(r.id),
       }));
       return ok(JSON.stringify({ references: refs }));
     }
     const meta = this.store.getReference(id);
     if (!meta) return err(`reference "${id}" not found.`);
     const { filename: _filename, ...info } = meta;
-    return ok(JSON.stringify(info), this.store.referenceDataUrl(meta));
+    if (args.offset!==undefined && (!Number.isInteger(args.offset) || Number(args.offset)<0)) return err("Invalid mark offset.");
+    const page=markPage(book,world,id,Number(args.offset ?? 0));
+    const image=args.marksOnly===true ? undefined : this.store.referenceDataUrl(meta);
+    if(image) this.seenReferences.add(id);
+    return ok(JSON.stringify(page.total ? {...info,...page} : info),image);
   }
 
   async addReferenceTool(args: Record<string, unknown>): Promise<ToolResult> {
@@ -864,6 +884,7 @@ export class TurnSession {
     });
     this.referenceCount++;
     this.addedReferenceIds.push(meta.id);
+    this.seenReferences.add(meta.id);
     const { filename: _f, ...info } = meta;
     return ok(JSON.stringify({ ok: true, reference: info }), this.store.referenceDataUrl(meta));
   }
@@ -1591,6 +1612,13 @@ export class TurnSession {
         return this.inspectObjectTool(args);
       case "edit_scene":
         return this.editSceneTool(args);
+      case "suggest_marks":
+        try {
+          if (typeof args.ref!=="string" || !this.seenReferences.has(args.ref)) return err("View this reference first.");
+          const suggested=changeMarks(this.store,this.referenceWorld ?? this.baseWorld,args,this.runId);
+          if (!this.addedReferenceIds.includes(args.ref)) this.addedReferenceIds.push(args.ref);
+          return ok(JSON.stringify({suggested,review:"Saved in Refs for user review. No scene changes."}));
+        } catch(e) { return err(e instanceof Error ? e.message : String(e)); }
       case "read_reference":
         return this.readReferenceTool(args);
       case "add_reference":

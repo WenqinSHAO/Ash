@@ -1,3 +1,5 @@
+import { changeMarks, evidence, markContext, markPage, searchMarks } from "../src/agent/annotations.ts";
+import { sceneFocus } from "../src/agent/scene-focus.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -1701,7 +1703,9 @@ test("explicit follow-ups share only the matching workspace and never execute or
     {name:"save_artifact",args:{id:"ring",summary:"survey coordinates",rows:{point:[4,7]}}},
     "Unusual contour recorded."
   ]);
-  const response=await runAgentTurn({store,userText:"For this step 2, review the footprint.",client:direct});
+  const original=markImage(store),ref=markImage(store);
+  changeMarks(store,store.loadCurrentWorld(),{action:"save",ref,label:"Entrance",note:"Keep the rear lane clear"});
+  const response=await runAgentTurn({store,userText:"For this step 2, review the footprint.",referenceIds:[ref],client:direct});
   assert.ok(direct.toolNamesSeen[0].includes("save_artifact"));
   assert.ok(!direct.toolNamesSeen[0].includes("refine_step"));
   assert.equal(store.getPlan(plan.id)?.steps[1].status,"pending");
@@ -1714,6 +1718,8 @@ test("explicit follow-ups share only the matching workspace and never execute or
   ]);
   const step=await runAgentTurn({store,userText:"Run",planStep:{planId:plan.id,index:1},client});
   assert.match(firstUserText(client.seen[0]),/Unusual contour/);
+  assert.match(firstUserText(client.seen[0]),/Keep the rear lane clear/);
+  assert.deepEqual(step.run.request.referenceIds,[original],"only the planned image is attached, follow-up contributes mark text");
   assert.match(step.run.toolCalls[0].resultText!,/review the footprint/);
   assert.ok(step.run.toolCalls[1].error);
   assert.equal(JSON.parse(step.run.toolCalls[2].resultText!).value,4);
@@ -1746,4 +1752,122 @@ test("semantic transfer requires explicit approval of unchanged occupancy and st
   assert.equal(JSON.parse(calls[2].resultText!).partCount,1);
   assert.match(calls[4].error!,/Occupancy/);
   assert.equal(store.loadCurrentWorld().objects.cube.hash,base.hash);
+});
+
+
+function markImage(store:ProjectStore) {
+  return store.addReference({bytes:encodePng(makeImage(12,9,0xffcccccc)),mime:"image/png",kind:"upload"}).id;
+}
+
+test("reference geometry, intentions and peer links survive reopening without a scene revision",()=>{
+  const store=tempStore(), w=store.loadCurrentWorld(), ref=markImage(store), photo=markImage(store);
+  const a={action:"save",ref,label:"Entrance",shape:"arrow",points:[[5,48],[800,90]],intent:"layout",target:{worldMetres:[1,2,0]}};
+  const [id]=changeMarks(store,w,a);
+  const [peer]=changeMarks(store,w,{action:"save",ref:photo,label:"Brass trim",intent:"appearance",peer:id});
+  const reopened=ProjectStore.open(store.root);
+  const book=reopened.loadAnnotations();
+  assert.equal(book.marks.length,2);
+  assert.deepEqual(book.marks[0].points,a.points);
+  assert.equal(book.marks[1].source,"user");
+  assert.equal(store.info().currentRevision,1);
+  for(const entry of [{points:[[0,1],[1,1001]]},{shape:"polygon"},{shape:"box",points:[[4,5],[4,2]]},
+      {shape:"polygon",points:[[0,0],[1,1],[2,2]]},{shape:"line",points:[[1,2],[1,2]]},{intent:"force"},
+      {peer:id},{target:{instanceIds:["missing"]}},{target:{objectId:"toString"}},{target:{partId:"foo"}},
+      {target:{worldMetres:[0,Infinity,0]}},{ref:"unknown"},{note:"!".repeat(481)}]) {
+    assert.throws(()=>changeMarks(store,w,{...a,...entry}));
+  }
+  assert.deepEqual(store.loadAnnotations(),book);
+  const focus=sceneFocus(w,[]);
+  assert.match(markContext(book,w,focus,[ref],""),/Brass trim/);
+  assert.match(markContext(book,w,focus,[photo],""),/Entrance/);
+  assert.equal(markContext(book,w,focus,[],"unrelated"),"");
+  changeMarks(store,w,{action:"remove",ref,id});
+  const only=store.loadAnnotations().marks[0];
+  assert.equal(only.id,peer);
+  assert.equal(only.peer,undefined);
+});
+
+test("agent marks require a viewed image and user review, support scratch JS and never modify geometry",async()=>{
+  const store=tempStore(),ref=markImage(store);
+  const item={shape:"point",points:[[32,60]],label:"Corner",source:"user",target:{worldMetres:[5,9,0]}};
+  const suggest={name:"suggest_marks",args:{ref,marks:[item]}};
+  const client=new ScriptedClient([
+    suggest,{name:"read_reference",args:{id:ref,marksOnly:true}},suggest,
+    {name:"read_reference",args:{id:ref}},
+    {name:"suggest_marks",args:{ref,marks:[item,{label:"invalid",shape:"line"}]}},suggest,suggest,
+    {name:"read_reference",args:{mark:"mark-1"}},
+    {name:"calculate",args:{code:'return scene.mark("mark-1").points[0][0]*2;'}},
+    "Review the corner."]);
+  const result=await runAgentTurn({store,userText:"Mark the corner on "+ref,client});
+  const calls=result.run.toolCalls;
+  assert.equal(client.toolNamesSeen[0].includes("suggest_marks"),false);
+  assert.equal(client.toolNamesSeen[4].includes("suggest_marks"),true);
+  assert.deepEqual(calls.map(c=>!!c.error),[true,false,true,false,true,false,true,false,false]);
+  assert.match(calls[7].resultText ?? "",/suggested/);
+  assert.match(calls[8].resultText ?? "",/"value":64/);
+  assert.equal(result.proposalId,undefined);
+  assert.equal(store.info().currentRevision,1);
+  assert.deepEqual(store.loadChat().messages.at(-1)?.referenceIds,[ref]);
+  let [mark]=store.loadAnnotations().marks;
+  assert.equal(mark.source,"suggested");
+  assert.equal(mark.runId,result.run.id);
+  changeMarks(store,store.loadCurrentWorld(),{action:"confirm",id:mark.id,ref});
+  [mark]=store.loadAnnotations().marks;
+  assert.equal(mark.source,"confirmed");
+  assert.equal(mark.runId,result.run.id);
+  assert.throws(()=>changeMarks(store,store.loadCurrentWorld(),{ref,marks:[item]},"other-run"));
+});
+
+test("link drift is visible across movement, deletion and undo, never silently re-approved",async()=>{
+  const store=tempStore(),ref=markImage(store);
+  await setupAcceptedCube(store,"chair");
+  const w=store.loadCurrentWorld();
+  const item={ref,label:"Armrest",target:{instanceIds:["chair#1"]},intent:"match",action:"save"};
+  changeMarks(store,w,item);
+  const m=store.loadAnnotations().marks[0];
+  w.instances[0].origin[0]+=1000;
+  assert.match(JSON.stringify(evidence(m,w)),/"link":"changed"/);
+  assert.throws(()=>changeMarks(store,w,{...item,id:m.id,note:"extra"}),/refresh/);
+  changeMarks(store,w,{...item,id:m.id,relink:true});
+  assert.match(JSON.stringify(evidence(store.loadAnnotations().marks[0],w)),/"link":"current"/);
+  w.instances=[];
+  assert.match(JSON.stringify(evidence(m,w)),/"link":"missing"/);
+  assert.match(JSON.stringify(evidence(m,store.loadCurrentWorld())),/"link":"current"/);
+});
+
+test("scene focus, explicit mark, step and object edit retrieve the right evidence without implicit images",async()=>{
+  const store=tempStore(),ref=markImage(store),other=markImage(store);
+  await setupAcceptedCube(store,"chair");
+  const world=store.loadCurrentWorld();
+  const [id]=changeMarks(store,world,{action:"save",ref,label:"Velvet",target:{objectId:"chair"},note:"Soft blue weave",intent:"appearance"});
+  changeMarks(store,world,{action:"save",ref:other,label:"Kitchen",note:"Copper utensils"});
+  for(const options of [{selection:{instanceId:"chair#1"}},{objectEdit:{objectId:"chair"}},{userText:"Explain "+id}]) {
+    const client=new ScriptedClient(["Done"]);
+    await runAgentTurn({store,userText:"Adjust finish",...options,client});
+    assert.match(firstUserText(client.seen[0]),/Soft blue weave/);
+    assert.doesNotMatch(firstUserText(client.seen[0]),/Copper utensils/);
+    assert.equal(typeof client.seen[0][1].content,"string");
+  }
+  const plan:PlanRecord={id:"plan-marks",goal:"Two rooms",status:"approved",createdAt:"now",updatedAt:"now",
+    subtasks:[{id:"seat",title:"Seat",instruction:"Use "+id},{id:"cook",title:"Cook",instruction:"Check "+other}],
+    steps:[{status:"pending"},{status:"pending"}],request:{text:"Two rooms",referenceIds:[]}};
+  store.savePlan(plan);
+  const client=new ScriptedClient(["OK"]);
+  await runAgentTurn({store,userText:"Two rooms",planStep:{planId:plan.id,index:0},client});
+  assert.match(firstUserText(client.seen[0]),/Soft blue weave/);
+  assert.doesNotMatch(firstUserText(client.seen[0]),/Copper utensils/);
+});
+
+test("dense reference marks are paged, searchable, byte-bounded and prioritise explicit evidence",()=>{
+  const store=tempStore(),world=store.loadCurrentWorld(),ref=markImage(store);
+  for(let i=0;i<32;i++)changeMarks(store,world,{action:"save",ref,label:"Détail "+i,note:"字".repeat(480)});
+  const book=store.loadAnnotations(),focus=sceneFocus(world,[]);
+  const text=markContext(book,world,focus,[ref],"Use mark-32");
+  assert(Buffer.byteLength(text)<6000);
+  assert.match(text,/Détail 31/);
+  assert.equal(searchMarks(book,"detail 31").marks[0].id,"mark-32");
+  assert.equal(searchMarks(book,"detail").nextOffset,12);
+  assert.equal(markPage(book,world,ref).nextOffset,5);
+  assert.equal(markPage(book,world,ref,30).marks?.length,2);
+  assert.throws(()=>markPage(book,world,ref,-1));
 });

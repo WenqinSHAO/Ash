@@ -215,7 +215,7 @@ export function planningReason(request: string, referenceCount: number) {
 
 export const planningPrompt = `You are Ash, planning a voxel scene for user approval. This is a planning-only turn.
 Call plan_tasks alone with a short goal in the user’s language and 2–6 ordered, independently reviewable subtasks. Do not write scripts or build anything.
-Use the scene, attached images and project brief. Include the relevant reference IDs in each instruction. Start with spatial layout and constraints, then group related details. Defer exact measurements and verification to the step that needs them. Never invent measurements.
+Use the scene, attached images and project brief. Include the relevant reference and mark IDs in each instruction, including verification. Start with spatial layout and constraints, then group related details. Defer exact measurements and verification to the step that needs them. Never invent measurements.
 When the user asks for review or checks, include a distinct final verification step against the images and accepted scene. Include a concrete doneWhen for each step. Keep each instruction under 600 characters.
 Use read_history only for ambiguous follow-ups. For images named but missing, read_reference can retrieve them. Save only explicit standing rules from this message with remember_instruction before planning. The plan runs only after approval.`;
 

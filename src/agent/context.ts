@@ -73,7 +73,7 @@ export function referenceText(refs: ReferenceMeta[], attached: string[], request
   const wanted = new Set([...attached, ...(request.match(/ref-[a-zA-Z0-9_-]+/g) ?? [])]);
   const shown = refs.filter((r,i) => wanted.has(r.id) || i >= refs.length - 4);
   return [`REFERENCES (${shown.length}/${refs.length} shown, read_reference({}) lists all)`,
-    ...shown.map(r => `- ${r.id} (${r.kind})${attached.includes(r.id) ? " [attached to this message]" : ""} ` +
+    ...shown.map(r => `- ${r.id} (${r.kind})${attached.includes(r.id) ? " [attached to this message, image "+(attached.indexOf(r.id)+1)+"]" : ""} ` +
       [r.title?.slice(0,120),r.caption?.slice(0,200)].filter(Boolean).join(" — "))].join("\n");
 }
 

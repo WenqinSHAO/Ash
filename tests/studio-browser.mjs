@@ -93,6 +93,68 @@ try {
   const click = q => run("document.querySelector("+JSON.stringify(q)+").click()");
   await send("Runtime.enable");
   await until("document.getElementById('projectMeta')?.innerText.includes('revision')");
+  // Mark the reference, reuse it in the composer, then review an Ash suggestion.
+  await click('[data-tab="references"]');
+  await click(".ref-item");
+  await until("markEditor.open && markFrame.clientWidth>150");
+  await click('#markTools [data-shape="box"]');
+  const box=await run("markFrame.getBoundingClientRect().toJSON()");
+  const drawAt=(type,x,y)=>send("Input.dispatchMouseEvent",{type,button:"left",clickCount:1,
+    x:box.x+box.width*x,y:box.y+box.height*y});
+  await drawAt("mousePressed",.2,.3);
+  await drawAt("mouseMoved",.6,.7);
+  await drawAt("mouseReleased",.6,.7);
+  await run(`markLabel.value='Floor colour'; markNote.value='Use the muted grey';
+    markIntent.value='appearance'; markTarget.selectedIndex=markTarget.options.length-1;
+    markLabel.dispatchEvent(new Event('input',{bubbles:true})); markSave.click()`);
+  await until("markList.innerText.includes('Floor colour')");
+  const mark=app.store.loadAnnotations().marks[0];
+  assert.deepEqual(mark.target,{instanceIds:["floor"]});
+  assert.equal(mark.intent,"appearance");
+  assert(Math.abs(mark.points[1][1]-700)<3);
+  await click("#markIn");
+  await click("#markFit");
+  await click("#markUse");
+  await until("chatInput.value.includes('mark-1') && !markEditor.open");
+  assert.equal(await run("document.querySelectorAll('.chip img').length"),1);
+  await run("chatInput.value=''; chatInput.blur(); document.querySelector('.chip img').parentElement.lastElementChild.click()");
+  const {changeMarks}=await import("../src/agent/annotations.ts");
+  changeMarks(app.store,world,{ref:"ref-0001",marks:[{shape:"point",points:[[640,430]],label:"Corner"}]},"run-test");
+  await click(".ref-item");
+  await until("markEditor.open && markList.children.length===2");
+  await click("#markList .suggested");
+  if(process.env.ASH_VIEW_TEST_SHOTS) {
+    const shot=await send("Page.captureScreenshot",{format:"png"});
+    fs.writeFileSync(path.join(process.env.ASH_VIEW_TEST_SHOTS,"marks.png"),Buffer.from(shot.data,"base64"));
+  }
+  await click("#markSave");
+  await until("markSource.innerText==='Confirmed'");
+  await click("#markClose");
+  assert.equal(app.store.loadAnnotations().marks[1].source,"confirmed");
+  await run("const lookup=document.querySelector('#tabBody input[type=search]');lookup.value='corner';lookup.dispatchEvent(new Event('input'))");
+  await until("document.querySelector('#tabBody button')?.innerText.includes('Corner')");
+  await click("#tabBody button");
+  await until("markEditor.open && markLabel.value==='Corner'");
+  await click("#markCite");
+  await until("chatInput.value.includes('mark-2') && !markEditor.open");
+  assert.equal(await run("document.querySelectorAll('.chip img').length"),0);
+  await run("chatInput.value='';chatInput.blur()");
+  await click(".ref-item");
+  await until("markEditor.open && markFrame.clientWidth>150");
+  await click('#markTools [data-shape="polygon"]');
+  for(const [x,y] of [[.1,.1],[.3,.4],[.65,.2]]) {
+    await drawAt("mousePressed",x,y);
+    await drawAt("mouseReleased",x,y);
+  }
+  await click("#markFinish");
+  await drawAt("mousePressed",.1,.1);
+  await drawAt("mouseMoved",.2,.15);
+  await drawAt("mouseReleased",.2,.15);
+  await run("markLabel.value='Panel';markLabel.dispatchEvent(new Event('input',{bubbles:true}));markSave.click()");
+  await until("markList.innerText.includes('Panel')");
+  assert(Math.abs(app.store.loadAnnotations().marks[2].points[0][0]-200)<4);
+  await click("#markClose");
+  await click('[data-tab="instances"]');
   await click("#briefBtn");
   await run("briefText.value='Use warm light'; briefSave.click()");
   await until("briefList.innerText.includes('Use warm light')");
@@ -535,7 +597,7 @@ try {
   await until("!document.querySelector('#procedures button')");
   assert.equal(app.store.procedures()[0].watched,false);
   assert.deepEqual(errors,[]);
-  console.log("Studio passed · move, copy, delete, drag, snap, contacts, collisions, undo, redo, brief, plan, Walk/Fly, time of day, opaque and transparent sky exports, lighting, lamp, fixture batch, agent lighting preview, stable stats, smoothing, bookmarks, overlay, PNG, scoped comment, picks, separate outlines, item comparison, accept, reject, step progression");
+  console.log("Studio passed · reference geometry, links, search, reuse, citations, suggestions, move, copy, delete, drag, snap, contacts, collisions, undo, redo, brief, plan, Walk/Fly, time of day, opaque and transparent sky exports, lighting, lamp, fixture batch, agent lighting preview, stable stats, smoothing, bookmarks, overlay, PNG, scoped comment, picks, separate outlines, item comparison, accept, reject, step progression");
 } finally {
   ws?.close();
   chrome.kill();

@@ -113,6 +113,7 @@ export interface Calculation {
   params?:unknown;
   rows?:Args;
   library?:{id:string;code:string}[];
+  mark?:(id:unknown)=>unknown;
   result?:(id:unknown)=>Pick<Computed,"value"|"dependencies">;
 }
 export interface Computed { value:unknown; dependencies:Dependencies; queries:number }
@@ -158,7 +159,11 @@ export function compute(world:World, task:Calculation):Promise<Computed> {
         if (Object.hasOwn(message,"value")) return finish(undefined,message.value);
         if (!Array.isArray(message.query) || ++count>1024) return finish("Invalid query or 1,024 query limit exceeded.");
         let value:unknown;
-        if (message.query[0]==="result") {
+        if (message.query[0]==="mark") {
+          if (!task.mark) throw Error("Reference marks are available only in scratch calculations.");
+          value=task.mark(message.query[1]);
+          api.deps.all=api.deps.groups=true;
+        } else if (message.query[0]==="result") {
           if (!task.result) throw Error("Turn results are available only in scratch calculations.");
           const prior=task.result(message.query[1]);
           // Propagate reads through chained results and into saved plan rows.

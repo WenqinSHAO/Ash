@@ -816,6 +816,7 @@
 <div id="lightbox"><img id="lightboxImg" alt="" /></div>
 
 <script type="module">
+import { createAnnotations } from "/annotations.js";
 import { adjustEnvironment, clearDay } from "/environment.js";
 import { daylight, lightTargets, lampsOf, withLamps, switchFixtures, anchorKey } from "/fixtures.js";
 import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
@@ -899,6 +900,15 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     viewSig: "",
   };
 
+  const annotations = createAnnotations({state,fetchJson,refreshState,toast,
+    attach(ref, text) {
+      if (ref && !state.pendingRefs.some(r=>r.id===ref.id)) state.pendingRefs.push({id:ref.id,meta:ref});
+      const box=$("chatInput");
+      if(text) box.value=[box.value.trim(),text].filter(Boolean).join(" ")+" ";
+      renderComposer();
+      box.focus();
+    },
+  });
   const vp = {
     nav: null, // { yaw, elevation, center: [m,m,m]|null, scale: pxPerM|null, framed }
     meta: null,
@@ -1141,6 +1151,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     const prev = state.data;
     state.data = data;
     if (!prev || prev.project.id !== data.project.id) {
+      annotations.reset();
       $("briefDialog").close();
       lightEpoch++;
       light = structuredClone(data.sceneLight.lighting ?? defaultLook);
@@ -1624,7 +1635,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     const tabTitles = {
       instances: "Placements of objects in the world (position + rotation). The same object can be placed many times.",
       objects: "Reusable voxel models: scripts, geometry, density and semantic parts. Place them as instances to put them in the scene.",
-      references: "Reference images uploaded or fetched for the agent.",
+      references: "Open an image to mark, link or reuse it in chat.",
       views: "Save cameras, align a reference and revisit the current scene.",
       history: "Concise summary of recent accepted revisions, proposals and plans.",
     };
@@ -1840,14 +1851,23 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
         return;
       }
       body.innerHTML = "";
+      body.appendChild(annotations.searchBox());
       for (const r of d.references) {
         const div = document.createElement("div");
         div.className = "ref-item";
+        div.tabIndex=0;
+        div.setAttribute("role","button");
+        div.onkeydown=e=>{if(e.key==="Enter" || e.key===" "){e.preventDefault();div.click()}};
         div.innerHTML =
           `<img src="${esc(r.url)}" alt="" loading="lazy" />` +
           `<div><div class="title">${esc(r.title || r.id)} <span class="badge">${esc(r.kind)}</span></div>` +
-          `<div class="sub">${esc(r.caption || "")}${r.sourceUrl ? `<br />${esc(r.sourceUrl)}` : ""}</div></div>`;
-        div.addEventListener("click", () => openLightbox(r.url, r.title || r.id));
+          `<div class="sub">${r.title ? esc(r.id)+" · " : ""}${esc(r.caption || "")}${r.sourceUrl ? `<br />${esc(r.sourceUrl)}` : ""}</div></div>`;
+        const count=document.createElement("span");
+        count.className="badge"+(r.suggested?" pending":"");
+        count.textContent=r.marks ? r.marks+(r.marks===1?" mark":" marks")+(r.suggested?" · "+r.suggested+" to review":"") : "Annotate";
+
+        div.lastElementChild.append(count);
+        div.addEventListener("click", () => annotations.open(r));
         body.appendChild(div);
       }
     } else if (state.tab === "history") {
@@ -5226,6 +5246,13 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       text.className = "msg-text";
       text.innerHTML = renderText(m.text || "");
       div.appendChild(text);
+      for(const id of [...new Set(m.text?.match(/\bmark-\d+\b/g) ?? [])].slice(0,8)) {
+        const b=document.createElement("button");
+        b.textContent="↗ "+id;
+        b.title="Inspect reference mark";
+        b.onclick=()=>annotations.locate(id);
+        div.append(b);
+      }
 
       if (m.role === "user" && m.referenceIds && m.referenceIds.length > 0) {
         const imgs = document.createElement("div");
@@ -5236,8 +5263,8 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
           const img = document.createElement("img");
           img.src = r.url;
           img.alt = r.title || r.caption || id;
-          img.title = r.title || r.caption || id;
-          img.addEventListener("click", () => openLightbox(r.url, img.alt));
+          img.title = "Annotate · "+(r.title || r.caption || id);
+          img.addEventListener("click", () => annotations.open(r));
           imgs.appendChild(img);
         }
         div.appendChild(imgs);
@@ -5280,7 +5307,8 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
           const card = document.createElement("div");
           card.className = "ref-card";
           card.innerHTML = `<img src="${esc(r.url)}" alt="" loading="lazy" /><div class="cap">${esc(r.title || r.caption || r.id)}</div>`;
-          card.addEventListener("click", () => openLightbox(r.url, r.title || r.id));
+          card.addEventListener("click", () => annotations.open(r));
+          if (r.suggested) card.querySelector(".cap").textContent += " · "+r.suggested+" to review";
           grid.appendChild(card);
         }
         div.appendChild(grid);
@@ -5563,7 +5591,13 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       const chip = document.createElement("span");
       chip.className = "chip";
       chip.innerHTML = `<img src="${esc(ref.meta.url)}" alt="" /><span>${esc(ref.meta.title || ref.meta.filename || ref.id)}</span><button type="button" title="Remove attachment">×</button>`;
-      chip.querySelector("button").addEventListener("click", () => {
+      const edit=document.createElement("button");
+      edit.textContent="Mark";
+      edit.title="Annotate or link this image";
+      edit.onclick=()=>annotations.open(refById(ref.id) || ref.meta);
+      chip.querySelector("img").onclick=edit.onclick;
+      chip.querySelector("button").before(edit);
+      chip.lastElementChild.addEventListener("click", () => {
         state.pendingRefs = state.pendingRefs.filter((r) => r.id !== ref.id);
         renderComposer();
         updateSendDisabled();
@@ -5600,6 +5634,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
         headers: {
           "Content-Type": file.type || "application/octet-stream",
           "x-filename": encodeURIComponent(file.name || "image"),
+          "x-reuse":"true",
         },
         body: file,
       });
@@ -5607,7 +5642,8 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       if (!res.ok) throw new Error(text || "HTTP " + res.status);
       const data = JSON.parse(text);
       if (data && data.ok && data.reference) {
-        state.pendingRefs.push({ id: data.reference.id, meta: data.reference });
+        if (!state.pendingRefs.some(r=>r.id===data.reference.id)) state.pendingRefs.push({ id: data.reference.id, meta: data.reference });
+        if (data.reused) toast("Reused "+data.reference.id+" with its existing marks.");
         await refreshState();
       }
     } catch (err) {

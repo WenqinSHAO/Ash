@@ -1,3 +1,4 @@
+import { changeMarks, evidence, searchMarks } from "../agent/annotations.ts";
 // M1 app server: serves the browser app, project state, chat, review actions,
 // uploads, preview/reference images and live viewport renders.
 
@@ -204,6 +205,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
   const environmentModule = stripTypeScriptTypes(fs.readFileSync(path.join(HERE, "../core/environment.ts"), "utf8"));
   const fixturesModule = stripTypeScriptTypes(fs.readFileSync(path.join(HERE, "../core/fixtures.ts"), "utf8"));
   const walkModule = stripTypeScriptTypes(fs.readFileSync(path.join(HERE, "../core/walk.ts"), "utf8"));
+  const annotationModule = fs.readFileSync(path.join(HERE,"annotations.js"),"utf8");
   const indexHtml = fs.readFileSync(INDEX_HTML_PATH, "utf8");
   const makeClient = options.makeClient ?? ((): AgentClient => (mock ? new MockDeepSeekClient() : new DeepSeekClient()));
 
@@ -274,7 +276,14 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
     const proposals = (store.listProposals() as unknown as ProposalRecord[])
       .slice()
       .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
-    const references = store.listReferences().map((r) => ({ ...r, url: `/references/${r.filename}` }));
+    const counts=new Map<string,{marks:number,suggested:number}>();
+    for (const m of store.loadAnnotations().marks) {
+      const row=counts.get(m.ref) ?? {marks:0,suggested:0};
+      row.marks++;
+      if(m.source==="suggested") row.suggested++;
+      counts.set(m.ref,row);
+    }
+    const references = store.listReferences().map((r) => ({ ...r, ...counts.get(r.id), url: `/references/${r.filename}` }));
     const chat = store.loadChat();
     const proposalStatusById = new Map(proposals.map((p) => [p.id, p.status]));
     const plans = store
@@ -957,6 +966,27 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         sendJson(res,200,{lighting:run.lightPreview});
         return;
       }
+      if (url.pathname === "/annotations.js") {
+        res.writeHead(200, { "Content-Type":"text/javascript","Cache-Control":"no-store" });
+        res.end(annotationModule);
+        return;
+      }
+      if (url.pathname === "/api/annotations/search") {
+        const query=url.searchParams.get("q") ?? "";
+        try {
+          sendJson(res,200,searchMarks(store.loadAnnotations(),query,undefined,intParam(url,"offset",0)));
+        } catch(e) { throw new HttpError(400,e instanceof Error ? e.message : "Invalid search."); }
+        return;
+      }
+      if (url.pathname === "/api/annotations") {
+        const ref=url.searchParams.get("ref");
+        if (!ref || !store.getReference(ref)) throw new HttpError(404,"Unknown reference.");
+        const {version,marks}=store.loadAnnotations(), world=store.loadCurrentWorld();
+        sendJson(res,200,{ref,projectId:path.basename(projectDir),snapshot:store.snapshotId(),version,
+          marks:marks.filter(m=>m.ref===ref).map(m=>evidence(m,world)),
+          peers:marks.filter(m=>m.ref!==ref).map(({ref,id,label,peer,source})=>({ref,id,label,peer,source}))});
+        return;
+      }
       if (url.pathname === "/walk.js" || url.pathname === "/fixtures.js" || url.pathname === "/environment.js") {
         res.writeHead(200, { "Content-Type": "text/javascript", "Cache-Control": "no-store" });
         res.end(url.pathname === "/walk.js" ? walkModule : url.pathname === "/fixtures.js" ? fixturesModule : environmentModule);
@@ -1126,6 +1156,15 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       if (!mime) throw new HttpError(400, "only PNG, JPEG, WebP or GIF images are supported");
       const rawName = headerDecoded(req, "x-filename") ?? "upload";
       const caption = headerDecoded(req, "x-caption");
+      // Studio can reuse an upload without merging independently captioned sources.
+      if (req.headers["x-reuse"]==="true" && !caption) {
+        const same=store.listReferences().find(r=>r.kind==="upload" && !r.caption && r.size===bytes.length &&
+          fs.existsSync(store.referencePath(r)) && store.readReferenceBytes(r).equals(bytes));
+        if(same) {
+          sendJson(res,200,{ok:true,reused:true,reference:{...same,url:"/references/"+same.filename}});
+          return;
+        }
+      }
       const meta = store.addReference({
         bytes,
         mime,
@@ -1202,6 +1241,16 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       return;
     }
 
+    if (url.pathname === "/api/annotations") {
+      const body=await mutationBody(req);
+      if (body.projectId!==path.basename(projectDir) || body.snapshot!==store.snapshotId() ||
+          body.version!==store.loadAnnotations().version) throw new HttpError(409,"Project, scene or marks changed. Reopen this reference.");
+      try {
+        const ids=changeMarks(store,store.loadCurrentWorld(),body);
+        sendJson(res,200,{ok:true,ids});
+      } catch(e) { throw new HttpError(400,e instanceof Error ? e.message : "Invalid mark."); }
+      return;
+    }
     if (url.pathname === "/api/brief") {
       const body = await mutationBody(req);
       if (body.projectId !== path.basename(projectDir) || body.version !== store.loadBrief().version) {

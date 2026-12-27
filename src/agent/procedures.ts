@@ -1,3 +1,4 @@
+import { evidence } from "./annotations.ts";
 import { compute, fingerprint, type Dependencies } from "./computation.ts";
 import { modelIds, type planWorkspace } from "./workspace.ts";
 import type { TurnSession } from "./session.ts";
@@ -76,7 +77,7 @@ export function procedureRuntime(session:TurnSession,planId?:string,workspace?:R
     const action=args.action ?? "list";
     if (action==="api") return {
       inputs:"params (JSON), placements (instances for models, empty if omitted), rows (optional plan artifact). No I/O. Use Math. 1,024 scene queries per run.",
-      scratch:"Use scene.result(resultId) inside scratch code to reuse an earlier value this turn. compact:true returns a handle only. Save reusable keyed rows via id before editing.",
+      scratch:"scene.mark(markId) reads one reference mark with normalized image points and scene links. Use scene.result(resultId) inside scratch code to reuse an earlier value this turn. compact:true returns a handle only. Save reusable keyed rows via id before editing.",
       instances:"scene.instances() or (modelId) or ({group:id}) returns [{id,objectId,yaw,min,max,center}] in metres. Z up. For a vertical move use anchor:'origin' and [min[0],min[1],newZ].",
       inspect:"scene.models() lists id, dimensions in voxels and density. scene.groups() returns group records with bounds and count. scene.parts(instanceId) returns local boxes and world bounds.",
       geometry:"scene.measure(idOrPoint,other?) returns min,max,size or distance,gap,overlap. scene.contacts(id) gives supports,touches,complete (12 maximum). scene.sample(modelId,[x,y,z]) returns hex or null for a local voxel.",
@@ -149,7 +150,14 @@ export function procedureRuntime(session:TurnSession,planId?:string,workspace?:R
       if (items.length>=128 || items.filter(visible).length>=64) throw Error("Procedure library full.");
       if (input) throw Error("Store code separately from plan data. Use params or scene queries.");
     }
+    let marks:ReturnType<typeof store.loadAnnotations>|undefined;
     const {value,dependencies,queries}=await compute(world,{code,params,models,rows:input?.rows,library:helpers,
+      mark:saved || saveAs!==undefined ? undefined : id=>{
+        marks ??= store.loadAnnotations();
+        const m=marks.marks.find(item=>item.id===id);
+        if (!m) throw Error("Unknown reference mark.");
+        return evidence(m,world);
+      },
       result:saved || saveAs!==undefined ? undefined : recall});
     if (input) {
       if (!input.models.length) dependencies.all=dependencies.groups=true;
