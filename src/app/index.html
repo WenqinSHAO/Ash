@@ -901,6 +901,18 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   };
 
   const annotations = createAnnotations({state,fetchJson,refreshState,toast,
+    compare(ref,mark) {
+      const box=$("chatInput");
+      if (state.chatTab!=="scene" || state.composerTarget || state.pendingRefs.some(r=>r.id!==ref.id) ||
+          state.selections.some(s=>s.proposalId) || box.value.trim()) {
+        toast("Use an empty Scene message with no review target or other images to compare.",true);
+        return false;
+      }
+      box.value="/compare "+ref.id+(mark?" "+mark:"")+" Check the accepted scene against this reference. Flag gaps and uncertainties.";
+      if(!state.pendingRefs.length) state.pendingRefs.push({id:ref.id,meta:ref});
+      renderComposer();
+      return true;
+    },
     attach(ref, text) {
       if (ref && !state.pendingRefs.some(r=>r.id===ref.id)) state.pendingRefs.push({id:ref.id,meta:ref});
       const box=$("chatInput");

@@ -10,7 +10,9 @@ import { instanceBoundsMetres, measure, probe } from "../core/spatial.ts";
 import { compactSuggestion, describeSuggestion, nestRegions, suggestGroups, type Suggestion } from "./suggestions.ts";
 import { groupSummaries, resolveGroups, updateGroups, type SceneGroup } from "../core/groups.ts";
 import { validateScene, type CheckOptions } from "../core/validation.ts";
-import { encodePng } from "../core/png.ts";
+import { fitColour, rotateBox } from "../core/reference-geometry.ts";
+import { compareMarks, comparisonPage, comparisonImage } from "./comparison.ts";
+import { encodePng, readPlanPixels } from "../core/png.ts";
 import { toHex } from "../core/color.ts";
 import {
   instanceScale,
@@ -178,6 +180,7 @@ export class TurnSession {
   groups: SceneGroup[];
   submitted: ProposalRecord | null = null;
   addedReferenceIds: string[] = [];
+  private pixelCache?:{id:string;image:ReturnType<typeof readPlanPixels>};
   readonly seenReferences = new Set<string>();
   // Object editing uses an isolated one-model world. Links still describe the scene.
   referenceWorld?: World;
@@ -1612,6 +1615,35 @@ export class TurnSession {
         return this.inspectObjectTool(args);
       case "edit_scene":
         return this.editSceneTool(args);
+      case "reference_geometry":
+      case "compare_reference":
+        try {
+          const ref=args.ref;
+          if(typeof ref!=="string" || !this.seenReferences.has(ref)) return err("View this reference first.");
+          if(name==="reference_geometry") {
+            if(this.pixelCache?.id!==ref) {
+              const meta=this.store.getReference(ref);
+              if(!meta || meta.mime!=="image/png")return err("Use an RGB(A) PNG or trace a four-point polygon.");
+              this.pixelCache={id:ref,image:readPlanPixels(this.store.readReferenceBytes(meta))};
+            }
+            const image=this.pixelCache.image;
+            const size:[number,number]=[image.width,image.height];
+            const result=args.box ? {shape:"polygon",points:rotateBox(size,args.box,args.angle)} :
+              fitColour(image,args.seeds,args.tolerance);
+            return ok(JSON.stringify({size,...result}));
+          }
+          const world=this.currentWorld();
+          const marks=this.store.loadAnnotations().marks.filter(m=>m.ref===ref);
+          const id=typeof args.mark==="string" ? args.mark : undefined;
+          if(id && !marks.some(m=>m.id===id))return err("Unknown mark on this reference.");
+          const report=compareMarks(world,marks);
+          const page=comparisonPage(report,Number(args.offset??0),id);
+          if(args.view!==true)return ok(JSON.stringify(page));
+          if(this.renderCount>=this.budgets.maxRenders)return err("Render budget reached.");
+          this.renderCount++;
+          const frame=comparisonImage(world,report,new Set(),id);
+          return ok(JSON.stringify({...page,view:frame?{aligned:frame.aligned,centerM:frame.centerM,yaw:frame.yaw}:"Empty scene"}),frame?.url);
+        } catch(e) { return err(e instanceof Error ? e.message : String(e)); }
       case "suggest_marks":
         try {
           if (typeof args.ref!=="string" || !this.seenReferences.has(args.ref)) return err("View this reference first.");

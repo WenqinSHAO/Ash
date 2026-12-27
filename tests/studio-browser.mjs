@@ -153,6 +153,31 @@ try {
   await run("markLabel.value='Panel';markLabel.dispatchEvent(new Event('input',{bubbles:true}));markSave.click()");
   await until("markList.innerText.includes('Panel')");
   assert(Math.abs(app.store.loadAnnotations().marks[2].points[0][0]-200)<4);
+  await click("#markList button");
+  await until("!markRotation.hidden");
+  await run("markAngle.value=25;markAngle.dispatchEvent(new Event('input',{bubbles:true})); markDecision.value='track'; markSave.click()");
+  await until("markKind.textContent.startsWith('Polygon') && markSave.disabled && !markForm.inert");
+  assert.equal(app.store.loadAnnotations().marks[0].points.length,4);
+  assert.equal(app.store.loadAnnotations().marks[0].decision,"track");
+  await click("#markCompare");
+  await until("!markInspection.hidden && markScene.naturalWidth>0 && markResults.innerText.includes('Floor colour')");
+  assert.equal(await run("markMatch.hidden"),true);
+  assert.equal(await run("markOverlay.querySelectorAll('g').length"),1);
+  assert.equal(await run("markTraces.querySelectorAll('rect').length"),2);
+  assert.equal(await run("markStage.clientHeight > markEditor.clientHeight/2"),true);
+  await click("#markAudit");
+  await until("!markEditor.open && chatInput.value.startsWith('/compare ref-0001 mark-1')");
+  await run("chatInput.value='';chatInput.blur(); document.querySelector('.chip img').parentElement.lastElementChild.click()");
+  for(const [k,[x,y]] of [[100,100],[900,100],[500,800]].entries()) {
+    changeMarks(app.store,world,{action:"save",ref:"ref-0001",shape:"point",points:[[x,y]],label:"Corner "+k,
+      planSize:[12,9],target:{worldMetres:[.004*x-1.5,.003*y-1,0]}});
+  }
+  await click(".ref-item");
+  await until("markEditor.open && markList.children.length===6");
+  await click("#markCompare");
+  await until("!markInspection.hidden && !markMatch.hidden && markMatch.naturalWidth>0");
+  assert.equal(await run("markRegistration.innerText.includes('held-out')"),true);
+  await click("#markCompare");
   await click("#markClose");
   await click('[data-tab="instances"]');
   await click("#briefBtn");

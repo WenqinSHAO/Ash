@@ -139,3 +139,42 @@ export function composeSheet(images: Image[], opts: SheetOptions): Image {
   }
   return sheet;
 }
+
+// Bounded decoding for colour measurements on ordinary RGB(A) PNG plans.
+// Other formats remain viewable in Studio and never enter this decoder.
+export function readPlanPixels(bytes:Buffer) {
+  if(bytes.length<33 || bytes.toString("hex",0,8)!=="89504e470d0a1a0a" || bytes.toString("ascii",12,16)!=="IHDR" ||
+      bytes[24]!==8 || ![2,6].includes(bytes[25]) || bytes[26] || bytes[27] || bytes[28])
+    throw Error("Pixel fitting requires an 8-bit non-interlaced RGB or RGBA PNG.");
+  const width=bytes.readUInt32BE(16),height=bytes.readUInt32BE(20);
+  if(!width || !height || width>8192 || height>8192 || width*height>8_000_000) throw Error("Image too large for pixel fitting.");
+  const chunks:Buffer[]=[];
+  for(let offset=8;offset+12<=bytes.length;) {
+    const end=offset+8+bytes.readUInt32BE(offset),type=bytes.toString("ascii",offset+4,offset+8);
+    if(end+4>bytes.length || crc32(bytes.subarray(offset+4,end))!==bytes.readUInt32BE(end)) throw Error("Corrupt PNG.");
+    if(type==="IDAT") chunks.push(bytes.subarray(offset+8,end));
+    if(type==="IEND") break;
+    if(chunks.length>8192) throw Error("Too many PNG chunks.");
+    offset=end+4;
+  }
+  const channels=bytes[25]===6?4:3,stride=width*channels+1;
+  const raw=zlib.inflateSync(Buffer.concat(chunks),{maxOutputLength:height*stride});
+  if(raw.length!==height*stride) throw Error("Invalid PNG size.");
+  const data=new Uint8Array(width*height*4);
+  for(let y=0;y<height;y++) {
+    const filter=raw[y*stride];
+    if(filter>4) throw Error("Invalid PNG filter.");
+    for(let x=0;x<width*channels;x++) {
+      const i=y*stride+1+x;
+      const a=x>=channels?raw[i-channels]:0,b=y?raw[i-stride]:0,c=y && x>=channels?raw[i-stride-channels]:0;
+      const pa=Math.abs(b-c),pb=Math.abs(a-c),pc=Math.abs(a+b-2*c);
+      const prediction=filter===0?0:filter===1?a:filter===2?b:filter===3?(a+b)>>1:
+        pa<=pb && pa<=pc?a:pb<=pc?b:c;
+      const dst=(y*width+Math.floor(x/channels))*4;
+      raw[i]+=prediction;
+      data[dst+x%channels]=raw[i];
+      if(channels===3)data[dst+3]=255;
+    }
+  }
+  return {width,height,data};
+}

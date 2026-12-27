@@ -303,7 +303,19 @@ export function buildToolSchemas(webEnabled: boolean, planningOnly = false): Ope
         properties: { id:{type:"string"}, mark:{type:"string"}, find:{type:"string"}, marksOnly:{type:"boolean"}, offset:{type:"integer",minimum:0} },
       },
     ),
-    fn("suggest_marks","When asked to annotate or resolve an important ambiguity, append 1–12 hypotheses on a viewed image for user review. Image [x,y] 0–1000 per axis from top left. Whole 0 points, point 1, line/arrow/box 2, polygon 3–24. Optional peer is a mark ID on another image. Use only accepted scene targets.", {
+    fn("reference_geometry","For viewed RGB(A) PNGs. Give seeds inside flat colours for an oriented enclosing polygon and long axis, or box (opposite corners) and clockwise angle. All XY are 0–1000 per axis. Check fillFraction, edges and labels before suggesting.",{
+      type:"object",additionalProperties:false,required:["ref"],properties:{
+        ref:{type:"string"},angle:{type:"number"},tolerance:{type:"integer",minimum:0,maximum:48},
+        ...Object.fromEntries(["seeds","box"].map(k=>[k,{type:"array",maxItems:k==="box"?2:6,
+          items:{type:"array",minItems:2,maxItems:2,items:{type:"number",minimum:0,maximum:1000}}}])),
+      }
+    }),
+    fn("compare_reference","Check marks against scene targets and candidate bounds (metres). Optional mark first, offset for more, view:true for a focused scene top image. XY offset = scene bounds centre minus projected mark centre. Name matches are uncertain.",{
+      type:"object",additionalProperties:false,required:["ref"],properties:{
+        ref:{type:"string"},mark:{type:"string"},offset:{type:"integer",minimum:0},view:{type:"boolean"},
+      }
+    }),
+    fn("suggest_marks","When asked to annotate or resolve an important ambiguity, append 1–12 hypotheses on a viewed image for user review. Image [x,y] 0–1000 per axis from top left. Whole 0 points, point 1, line/arrow/axis-aligned box 2, polygon 3–24. Use four polygon corners for a rotated rectangle. Optional peer is a mark ID on another image. Use only accepted scene targets.", {
       type:"object",additionalProperties:false,required:["ref","marks"],properties:{
         ref:{type:"string"},marks:{type:"array",minItems:1,maxItems:12,items:{
           type:"object",additionalProperties:false,required:["label","shape"],properties:{
@@ -437,6 +449,7 @@ const OBJECT_EDIT_TOOL_NAMES = new Set([
   "read_object_script",
   "read_reference",
   "suggest_marks",
+  "reference_geometry",
   "add_reference",
   "web_search",
   "web_fetch",

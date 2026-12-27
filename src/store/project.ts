@@ -97,6 +97,9 @@ export interface ChatRecord {
 }
 
 export interface RunRecord {
+  comparison?:{ref:string;revision:number;snapshot:string;version:number;
+    frame?:{aligned:boolean;centerM?:number[];yaw:number;pixelsPerM?:number;path:string};
+    page:ReturnType<typeof import("../agent/comparison.ts").comparisonPage>};
   lightPreview?: import("../core/lighting.ts").Lighting;
   id: string;
   createdAt: string;

@@ -1,3 +1,4 @@
+import { compareMarks, comparisonImage } from "../agent/comparison.ts";
 import { changeMarks, evidence, searchMarks } from "../agent/annotations.ts";
 // M1 app server: serves the browser app, project state, chat, review actions,
 // uploads, preview/reference images and live viewport renders.
@@ -205,6 +206,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
   const environmentModule = stripTypeScriptTypes(fs.readFileSync(path.join(HERE, "../core/environment.ts"), "utf8"));
   const fixturesModule = stripTypeScriptTypes(fs.readFileSync(path.join(HERE, "../core/fixtures.ts"), "utf8"));
   const walkModule = stripTypeScriptTypes(fs.readFileSync(path.join(HERE, "../core/walk.ts"), "utf8"));
+  const geometryModule = stripTypeScriptTypes(fs.readFileSync(path.join(HERE,"../core/reference-geometry.ts"),"utf8"));
   const annotationModule = fs.readFileSync(path.join(HERE,"annotations.js"),"utf8");
   const indexHtml = fs.readFileSync(INDEX_HTML_PATH, "utf8");
   const makeClient = options.makeClient ?? ((): AgentClient => (mock ? new MockDeepSeekClient() : new DeepSeekClient()));
@@ -964,6 +966,22 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         const run = store.getRun(url.searchParams.get("runId") ?? "");
         if (!run?.lightPreview) throw new HttpError(404,"Lighting preview unavailable");
         sendJson(res,200,{lighting:run.lightPreview});
+        return;
+      }
+      if (url.pathname === "/api/annotations/compare") {
+        const ref=url.searchParams.get("ref"), mark=url.searchParams.get("mark") ?? undefined;
+        if(!ref || !store.getReference(ref))throw new HttpError(404,"Unknown reference.");
+        const {version,marks}=store.loadAnnotations();
+        if(url.searchParams.get("snapshot")!==store.snapshotId() || intParam(url,"version",-1)!==version ||
+          url.searchParams.get("projectId")!==path.basename(projectDir)) throw new HttpError(409,"Reopen the reference to compare the latest scene.");
+        const world=store.loadCurrentWorld(), report=compareMarks(world,marks.filter(m=>m.ref===ref));
+        const frame=comparisonImage(world,report,new Set(),mark);
+        sendJson(res,200,{revision:store.info().currentRevision,calibration:report.calibration,rows:report.rows,frame});
+        return;
+      }
+      if (url.pathname === "/reference-geometry.js") {
+        res.writeHead(200, { "Content-Type":"text/javascript","Cache-Control":"no-store" });
+        res.end(geometryModule);
         return;
       }
       if (url.pathname === "/annotations.js") {

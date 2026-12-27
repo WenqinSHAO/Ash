@@ -50,6 +50,14 @@ Open **Refs**, click a picture in chat or choose **Mark** on an upload. Use **No
 
 Ash receives a bounded selection of relevant evidence and can use `read_reference` with `find`, `mark`, or `id` and `marksOnly` to retrieve more. Scratch calculations can call `scene.mark("mark-7")`. Image points use 0–1000 along each axis from the top left. Scene coordinates use metres. [Design and evaluation notes](REFERENCE_ANNOTATIONS.md).
 
+### Comparing a reference with the scene
+
+Choose **Compare scene** in an image, then select a mark. Studio shows the accepted scene from above, flags conflicting records and suggests possible matches. Select a match to review its link before saving. Record **Track a gap** or **Keep an intentional difference** to guide future work. **Ask Ash to compare** drafts a read-only Scene message such as `/compare ref-0042 mark-9 Check the east frontage`. The local comparison works without a model.
+
+For a top-down plan, link points to scene pins or XYZ coordinates and enable **Use for top-down plan alignment**. Two separated points give a provisional overlay. With at least three spread across the plan, Ash predicts each point from the others and reports the worst error. Check that they identify the same landmarks before relying on distances. The overlay assumes uniform scale and no perspective.
+
+Rotate a **Box** to make an editable polygon. On a flat-colour map choose **Fit colour** and sample one or more areas inside the feature. Check the corners before saving. Street labels, connected background colours and shadows can distort the fit.
+
 ### Reviewing and navigating large scenes
 
 - Click an instance or mark a **Pin** or **Area**, then press **F** or **Focus** to frame the selection. Picks use the camera and clip plane of the displayed image. A revision change clears stale marks.

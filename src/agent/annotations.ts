@@ -6,7 +6,7 @@ import type { ProjectStore } from "../store/project.ts";
 import type { sceneFocus } from "./scene-focus.ts";
 
 type Args = Record<string,unknown>;
-type Target = {
+export type Target = {
   instanceIds?:string[]; objectId?:string; partId?:string; groupId?:string;
   worldMetres?:number[];
 };
@@ -22,6 +22,9 @@ export interface Mark {
   intent:typeof intents[number];
   target?:Target;
   peer?:string;
+  // Only a user can declare an overhead control point or a design exception.
+  planSize?:[number,number];
+  decision?:"track"|"intentional";
   source:"user"|"suggested"|"confirmed";
   runId?:string;
   signature?:string;
@@ -69,7 +72,7 @@ function signature(world:World,target:Target) {
 
 export function evidence(m:Mark,world:World) {
   const {signature:original,runId,...fields}=m;
-  if (!m.target) return fields;
+  if (!m.target) return {...fields,link:undefined};
   const current=signature(world,m.target);
   return {...fields,link:!current ? "missing" : current!==original ? "changed" : "current"};
 }
@@ -130,6 +133,16 @@ export function changeMarks(store:ProjectStore,world:World,args:Args,runId?:stri
       saved.push(prior);
     } else if (action==="save") {
       const next=parseMark(args,book,world,ref,prior?.id ?? "mark-"+book.version);
+      if (args.planSize!==undefined) {
+        const size=args.planSize;
+        if(!Array.isArray(size) || size.length!==2 || !size.every(n=>Number.isInteger(n) && n>0 && n<=100000) ||
+          next.shape!=="point" || !next.target?.worldMetres) throw Error("Plan anchors require a point with world coordinates.");
+        next.planSize=[size[0],size[1]];
+      }
+      if(args.decision!==undefined) {
+        if(args.decision!=="track" && args.decision!=="intentional") throw Error("Unknown comparison decision.");
+        next.decision=args.decision;
+      }
       if (prior) {
         if(prior.runId) next.runId=prior.runId;
         if(prior.target && JSON.stringify(next.target)===JSON.stringify(prior.target) &&
@@ -197,6 +210,6 @@ export function markContext(book:Annotations,world:World,focus:ReturnType<typeof
     bytes+=size;
   }
   return ["REFERENCE MARKS ("+rows.length+"/"+scores.size+" relevant, read_reference with marksOnly for more). "+coordinates,
-    "Suggested marks are unconfirmed hypotheses. Recheck changed or missing links. Respect each mark's scope and the current request.",
+    "Suggested marks are unconfirmed hypotheses. Recheck changed or missing links. Track means investigate. Intentional means preserve that difference. Respect scope and current requests.",
     ...rows].join("\n");
 }

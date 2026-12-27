@@ -1871,3 +1871,44 @@ test("dense reference marks are paged, searchable, byte-bounded and prioritise e
   assert.equal(markPage(book,world,ref,30).marks?.length,2);
   assert.throws(()=>markPage(book,world,ref,-1));
 });
+
+test("comparison sends actual scene evidence even for a direct answer, blocks writes including plan_tasks",async()=>{
+  const store=tempStore(),ref=markImage(store);
+  await setupAcceptedCube(store,"chair");
+  const w=store.loadCurrentWorld(),snapshot=store.snapshotId();
+  changeMarks(store,w,{ref,action:"save",label:"Chair",intent:"layout",target:{instanceIds:["chair#1"]},decision:"intentional"});
+  const client=new ScriptedClient([
+    {name:"plan_tasks",args:planCall.args},
+    {name:"suggest_marks",args:{ref,marks:[{label:"Unsafe correction"}]}},
+    {name:"edit_scene",args:{ops:[{op:"remove",id:"chair#1"}]}},
+    {name:"remember_instruction",args:{scope:"project",quote:"always plan"}},
+    {name:"submit_proposal",args:{summary:"Changed chair"}},
+    {name:"compare_reference",args:{ref}},
+    {name:"reference_geometry",args:{ref,box:[[250,250],[750,750]],angle:23}},
+    "This placement is intentional."
+  ]);
+  const result=await runAgentTurn({store,userText:"/compare "+ref+" mark-1 always plan step by step",client});
+  assert.equal(result.run.status,"ok");
+  assert.equal(result.run.modelCalls?.[0].images,2);
+  assert.equal(result.run.comparison?.page.rows[0].status,"intentional");
+  assert.equal(result.run.comparison?.snapshot,snapshot);
+  assert.equal(result.run.comparison?.frame?.aligned,false);
+  const file=store.resolveProjectFile(result.run.comparison!.frame!.path);
+  assert(file && fs.existsSync(file));
+  assert.equal(fs.readFileSync(file).toString("base64"),(client.seen[0][1].content as any)[2].image_url.url.split(",")[1]);
+  await assert.rejects(runAgentTurn({store,userText:"/compare adjust the chair",client}),/Use \/compare/);
+  await assert.rejects(runAgentTurn({store,userText:"/compare "+ref+" mark-99",client}),/Unknown mark/);
+  assert.match(firstUserText(client.seen[0]),/accepted scene overhead/);
+  assert.ok(!client.toolNamesSeen[0].includes("edit_scene"));
+  assert.deepEqual(result.run.toolCalls.map(t=>!!t.error),[true,true,true,true,true,false,false]);
+  assert.match(result.run.toolCalls[6].resultText! ,/polygon/);
+  assert.equal(store.snapshotId(),snapshot);
+  assert.equal(store.loadAnnotations().marks.length,1);
+  assert.equal(store.listPlans().length,0);
+  assert.equal(store.loadBrief().version,0);
+  const direct=new ScriptedClient(["No measurement with this reference."]);
+  await runAgentTurn({store,userText:"/compare "+ref,client:direct});
+  assert.equal(direct.seen.length,1);
+  assert.equal((direct.seen[0][1].content as unknown[]).length,3);
+  assert.ok(String(direct.seen[0][0].content).length<1500);
+});

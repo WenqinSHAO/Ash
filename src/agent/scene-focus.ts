@@ -1,7 +1,15 @@
 import { inside, resolveGroups } from "../core/groups.ts";
+import {instanceBoundsMetres} from "../core/spatial.ts";
 import type { AABB, World } from "../core/model.ts";
 import type { ProposalChange } from "./changes.ts";
 import type { SelectionGroup } from "./selection.ts";
+
+// Only distinctive whole tokens. Never assign a group rule from a fuzzy label.
+const generic=new Set("area scene whole image reference mark marks model object room street road house building floor wall door window tree place group part light layout block view north south east west left right front back".split(" "));
+export function nameTokens(value:string) {
+  return new Set(value.normalize("NFD").replace(/\p{M}/gu,"").toLowerCase().split(/[^\p{L}\p{N}]+/u)
+    .filter(w=>(w.length>=4 || /[\p{Script=Han}]/u.test(w)) && !generic.has(w)));
+}
 
 function touches(a: AABB, b: AABB) {
   return a.min.every((v,i) => v <= b.max[i] && a.max[i] >= b.min[i]);
@@ -49,6 +57,21 @@ export function sceneFocus(world: World, selections: SelectionGroup[],
     }
     for (const hit of s.hits ?? []) placements.add(hit.instanceId);
     if (s.boundsMetres) boxes.push(s.boundsMetres);
+  }
+  // In a large scene "cathedral area" may refer to a family such as
+  // cathedral-facade + cathedral-choir. Ignore broad or ambiguous matches.
+  if(world.instances.length>40 && !placements.size && !models.size && !named.size && !selections.length) {
+    const terms=nameTokens(request);
+    const matches=Object.values(world.objects).filter(o=>
+      [...nameTokens(o.id+" "+o.name)].some(t=>terms.has(t)));
+    if(matches.length && matches.length<=6) {
+      const ids=new Set(matches.map(m=>m.id));
+      const hits=world.instances.filter(i=>ids.has(i.objectId));
+      if(hits.length<=12) for(const i of hits) {
+        placements.add(i.id);
+        boxes.push(instanceBoundsMetres(world.objects[i.objectId],i,world));
+      }
+    }
   }
   const groups = world.groups?.length ? resolveGroups(world) : [];
   const byId = new Map(groups.map(r => [r.group.id, r]));
