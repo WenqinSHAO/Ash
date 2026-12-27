@@ -213,3 +213,18 @@ export function markContext(book:Annotations,world:World,focus:ReturnType<typeof
     "Suggested marks are unconfirmed hypotheses. Recheck changed or missing links. Track means investigate. Intentional means preserve that difference. Respect scope and current requests.",
     ...rows].join("\n");
 }
+
+// Validate the user's unsaved draft and the optional model patch through the
+// same geometry checks as Save. The agent cannot change identity or authority.
+export function correctionDraft(book:Annotations,world:World,input:Args,patch?:Args) {
+  const prior=book.marks.find(m=>m.id===input.id && m.ref===input.ref);
+  if(!prior) throw Error("Choose an existing mark.");
+  if(patch && (!Object.keys(patch).length || Object.keys(patch).some(k=>!["label","note","shape","points"].includes(k))))
+    throw Error("Only change the label, note or geometry.");
+  const mark=parseMark({...input,...patch},book,world,prior.ref,prior.id);
+  if(prior.planSize && mark.shape!=="point")throw Error("Keep an alignment point as a point.");
+  if(prior.target && JSON.stringify(mark.target)===JSON.stringify(prior.target) &&
+      prior.signature!==mark.signature && input.relink!==true)throw Error("Review the changed scene link before asking for a correction.");
+  const {signature:_,...draft}=mark;
+  return {...draft,source:prior.source,decision:prior.decision};
+}

@@ -14,6 +14,7 @@ import { startAppServer } from "../src/app/server.ts";
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ash-studio-"));
 const models = ["red", "blue"];
 const turns = [
+  [["revise_mark",{label:"Stone floor",shape:"box",points:[[220,200],[600,620]]}]],
   [["plan_tasks", { goal:"Two lamps", subtasks:[
     { id:"build", title:"Build the lamps", instruction:"Place two lamps." },
     { id:"check", title:"Check spacing", instruction:"Check the distance." },
@@ -105,13 +106,24 @@ try {
   await drawAt("mouseMoved",.6,.7);
   await drawAt("mouseReleased",.6,.7);
   await run(`markLabel.value='Floor colour'; markNote.value='Use the muted grey';
-    markIntent.value='appearance'; markTarget.selectedIndex=markTarget.options.length-1;
-    markLabel.dispatchEvent(new Event('input',{bubbles:true})); markSave.click()`);
+    markIntent.value='appearance'; markLabel.dispatchEvent(new Event('input',{bubbles:true})); markPick.click()`);
+  await until("!markEditor.open && !markPicker.hidden && !!tabBody.querySelector('[data-instance]')");
+  await click('[data-instance="floor"]');
+  await until("!!markPicker.querySelector('.choice')");
+  await click("#markPicker .choice");
+  await until("markEditor.open && markContext.innerText.includes('floor') && !composerChips.querySelector('.sel')");
+  assert.equal(await run("markNote.value"),"Use the muted grey");
+  await click("#markSave");
   await until("markList.innerText.includes('Floor colour')");
   const mark=app.store.loadAnnotations().marks[0];
   assert.deepEqual(mark.target,{instanceIds:["floor"]});
   assert.equal(mark.intent,"appearance");
   assert(Math.abs(mark.points[1][1]-700)<3);
+  await run(`markFeedback.value="Adjust the box to the stone edge";markFeedback.dispatchEvent(new Event('input',{bubbles:true}));markRevise.click()`);
+  await until("!markForm.inert && markLabel.value==='Stone floor'");
+  assert.equal(app.store.loadAnnotations().marks.length,1);
+  await click("#markRevert");
+  assert.equal(await run("markLabel.value"),"Floor colour");
   await click("#markIn");
   await click("#markFit");
   await click("#markUse");
@@ -147,6 +159,13 @@ try {
     await drawAt("mouseReleased",x,y);
   }
   await click("#markFinish");
+  await drawAt("mousePressed",.35,.24);
+  await drawAt("mouseMoved",.4,.29);
+  await drawAt("mouseReleased",.4,.29);
+  assert.equal(await run("Math.round(Number(markOverlay.querySelector('[data-handle]').getAttribute('cx'))/markFrame.clientWidth*100)"),15);
+  await drawAt("mousePressed",.15,.15);
+  await drawAt("mouseMoved",.1,.1);
+  await drawAt("mouseReleased",.1,.1);
   await drawAt("mousePressed",.1,.1);
   await drawAt("mouseMoved",.2,.15);
   await drawAt("mouseReleased",.2,.15);
@@ -178,6 +197,18 @@ try {
   await until("!markInspection.hidden && !markMatch.hidden && markMatch.naturalWidth>0");
   assert.equal(await run("markRegistration.innerText.includes('held-out')"),true);
   await click("#markCompare");
+  await click("#markList button:nth-child(2)");
+  await click("#markPick");
+  await until("!markPicker.hidden && vpStats.innerText.includes('accepted world')");
+  await click("#selectModes button:nth-child(3)");
+  const pinCentre=await run("(()=>{const b=vpCanvas.getBoundingClientRect();return {x:b.x+b.width/2,y:b.y+b.height/2}})()");
+  for(const type of ["mousePressed","mouseReleased"])await send("Input.dispatchMouseEvent",{type,...pinCentre,button:"left",clickCount:1});
+  await until("markPicker.innerText.includes('Use pin')");
+  await click("#markPicker .choice");
+  await until("markEditor.open && !markAnchorBox.hidden && markContext.textContent.includes('floor')");
+  await click("#markSave");
+  await until("!markForm.inert && markSave.disabled");
+  assert.equal(app.store.loadAnnotations().marks[1].target.worldMetres.length,3);
   await click("#markClose");
   await click('[data-tab="instances"]');
   await click("#briefBtn");
@@ -622,7 +653,7 @@ try {
   await until("!document.querySelector('#procedures button')");
   assert.equal(app.store.procedures()[0].watched,false);
   assert.deepEqual(errors,[]);
-  console.log("Studio passed · reference geometry, links, search, reuse, citations, suggestions, move, copy, delete, drag, snap, contacts, collisions, undo, redo, brief, plan, Walk/Fly, time of day, opaque and transparent sky exports, lighting, lamp, fixture batch, agent lighting preview, stable stats, smoothing, bookmarks, overlay, PNG, scoped comment, picks, separate outlines, item comparison, accept, reject, step progression");
+  console.log("Studio passed · reference geometry, scene picker, pin links, inline correction, comparison, search, reuse, citations, suggestions, move, copy, delete, drag, snap, contacts, collisions, undo, redo, brief, plan, Walk/Fly, time of day, opaque and transparent sky exports, lighting, lamp, fixture batch, agent lighting preview, stable stats, smoothing, bookmarks, overlay, PNG, scoped comment, picks, separate outlines, item comparison, accept, reject, step progression");
 } finally {
   ws?.close();
   chrome.kill();

@@ -97,6 +97,7 @@ export interface ChatRecord {
 }
 
 export interface RunRecord {
+  correction?:{draft:import("../agent/annotations.ts").Mark;preview?:import("../agent/annotations.ts").Mark};
   comparison?:{ref:string;revision:number;snapshot:string;version:number;
     frame?:{aligned:boolean;centerM?:number[];yaw:number;pixelsPerM?:number;path:string};
     page:ReturnType<typeof import("../agent/comparison.ts").comparisonPage>};

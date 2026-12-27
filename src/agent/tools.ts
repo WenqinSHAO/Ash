@@ -607,3 +607,13 @@ export function procedureTools(plan:boolean) {
     })
   ];
 }
+
+export function correctionTool() {
+  return fn("revise_mark","Return just the changed fields for the current mark. For geometry provide the full replacement points. Use a four-corner polygon for a rotated box.",{
+    type:"object",additionalProperties:false,properties:{
+      label:{type:"string",maxLength:80},note:{type:"string",maxLength:480},
+      shape:{type:"string",enum:shapes},points:{type:"array",maxItems:24,items:{
+        type:"array",minItems:2,maxItems:2,items:{type:"number",minimum:0,maximum:1000}}},
+    }
+  });
+}

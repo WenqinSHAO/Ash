@@ -900,7 +900,50 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     viewSig: "",
   };
 
-  const annotations = createAnnotations({state,fetchJson,refreshState,toast,
+  // Borrow the scene's existing selectors. Keep temporary picks separate
+  // from chat chips and restore the previous view on return.
+  let markPick;
+  function pickScene(update) {
+    if(!update) {
+      if(!markPick)return;
+      const saved=markPick;
+      markPick=null;
+      selectionEpoch++;
+      document.body.classList.remove("linking-mark");
+      document.querySelector("header.top").inert=false;
+      if(state.data.project.id!==saved.project)return;
+      state.walkKeys.clear();
+      state.selections=saved.selections.filter(g=>g.sceneKey===sceneKey(g.proposalId));
+      state.tab=saved.tab;
+      fixtureFilter=saved.filter;
+      state.inspectedObjectId=saved.inspector;
+      $("sceneGroups").open=saved.groups;
+      Object.assign(vp,saved.view);
+      setSelectMode(saved.mode);
+      renderAllUi();
+      ensureViewportAfterState();
+      return;
+    }
+    if(placementEdit || state.chatTab!=="scene")return false;
+    markPick={update,project:state.data.project.id,selections:state.selections,tab:state.tab,mode:state.selectMode,
+      filter:fixtureFilter,inspector:state.inspectedObjectId,groups:$("sceneGroups").open,
+      view:{mode:vp.mode,proposalId:vp.proposalId,objectId:vp.objectId,objectVariant:vp.objectVariant}};
+    selectionEpoch++;
+    state.selections=[];
+    state.tab="instances";
+    state.inspectedObjectId=null;
+    fixtureFilter=false;
+    vp.mode="accepted";
+    vp.proposalId=null;
+    document.body.classList.add("linking-mark");
+    document.querySelector("header.top").inert=true;
+    setSelectMode("object");
+    renderAllUi();
+    ensureViewportAfterState();
+    update();
+    return true;
+  }
+  const annotations = createAnnotations({state,fetchJson,refreshState,toast,pickScene,
     compare(ref,mark) {
       const box=$("chatInput");
       if (state.chatTab!=="scene" || state.composerTarget || state.pendingRefs.some(r=>r.id!==ref.id) ||
@@ -1057,6 +1100,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   });
   window.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
+      if(markPick){annotations.returnToMark();return;}
       if (placementEdit) cancelPlacement();
       $("lightbox").classList.remove("on");
       const dlg = $("projectDialog");
@@ -1854,7 +1898,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
         div.innerHTML =
           sprite(o) + `<div class="title">${esc(o.id)}${editRec?.candidate ? ' <span class="badge pending">candidate</span>' : ""}</div>` +
           `<div class="sub">${fmtM(o.metres[0])}×${fmtM(o.metres[1])}×${fmtM(o.metres[2])} m · ${uses} placement${uses === 1 ? "" : "s"}${(o.parts || []).length ? ` · ${(o.parts || []).length} parts` : ""}<br />${o.w}×${o.d}×${o.h} vox @ ${o.density} vox/m · ${o.voxels} vox · ${o.colors} colours</div>`;
-        div.addEventListener("click", () => openInspector(o.id));
+        div.addEventListener("click", () => markPick ? toggleObjectSelection(o.id) : openInspector(o.id));
         body.appendChild(div);
       }
     } else if (state.tab === "references") {
@@ -3528,6 +3572,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   let placementEdit, placementSaving = false;
   const deltaInputs = ["deltaX","deltaY","deltaZ"].map($);
   function placementTarget() {
+    if(markPick)return;
     if (!state.data || state.chatTab!=="scene" || vp.mode!=="accepted" ||
         state.data.activeRun || state.selections.length!==1 || activeReviewProposal()) return;
     const g = state.selections[0];
@@ -4111,6 +4156,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   }
 
   function selectionsChanged() {
+    markPick?.update();
     const proposalId = currentProposalViewId();
     if (proposalId && state.selections.some(g => g.proposalId === proposalId)) {
       state.composerTarget = { type: "proposal", id: proposalId };

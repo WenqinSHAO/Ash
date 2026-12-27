@@ -1263,6 +1263,19 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       const body=await mutationBody(req);
       if (body.projectId!==path.basename(projectDir) || body.snapshot!==store.snapshotId() ||
           body.version!==store.loadAnnotations().version) throw new HttpError(409,"Project, scene or marks changed. Reopen this reference.");
+      if(body.action==="preview") {
+        const feedback=typeof body.feedback==="string"?body.feedback.trim():"";
+        if(!feedback || feedback.length>800)throw new HttpError(400,"Give Ash a short correction.");
+        const runId=newId("run");
+        activeRun={id:runId,startedAt:new Date().toISOString(),request:"Correct reference mark",activity:[]};
+        try {
+          const result=await runAgentTurn({store,runId,client:makeClient(),webEnabled:false,userText:feedback,correction:body,
+            budgets:{maxSteps:6,maxToolCalls:10,maxRenders:2},onActivity:entry=>activeRun?.activity.push(entry)});
+          if(result.error)throw new HttpError(502,result.error);
+          sendJson(res,200,{preview:result.run.correction?.preview,answer:result.answer});
+        } finally {activeRun=null;}
+        return;
+      }
       try {
         const ids=changeMarks(store,store.loadCurrentWorld(),body);
         sendJson(res,200,{ok:true,ids});

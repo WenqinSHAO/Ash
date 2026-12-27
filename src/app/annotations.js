@@ -41,6 +41,27 @@ const style=`
 #markEditor label{font-size:12px;margin:9px 0}
 #markEditor input:not([type=checkbox]),#markEditor textarea,#markEditor select{font:13px/1.4 system-ui;width:100%;padding:6px 8px;background:var(--bg);border:1px solid var(--line);display:block;margin-top:3px;color:var(--text)}
 #markEditor textarea{resize:vertical;min-height:56px}
+#markEditor #markLabel,#markEditor #markNote{field-sizing:content;min-height:32px;max-height:150px;resize:vertical}
+#markForm .title button{padding:3px 8px}
+#markForm .actions:empty{display:none}
+#markForm details{margin:10px 0;border-block:1px solid var(--line);padding:9px 0}
+#markForm summary{font-size:12px;cursor:pointer;color:var(--muted)}
+#markForm #markContext{font-size:12px;overflow-wrap:anywhere;color:var(--accent)}
+#markEditor #markFeedback{min-height:44px}
+#markAssist{padding:10px;background:#191917;border:1px solid var(--line)}
+#markAssist label{margin:0 0 6px}
+#markAssist p{font-size:12px;margin:6px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+#markChoices button,#markPicker button{white-space:normal;overflow-wrap:anywhere;text-align:left}
+#markPicker{background:var(--panel);padding:14px;overflow:auto;min-width:0;overflow-wrap:anywhere;border-left:1px solid var(--line)}
+#markPicker small{display:block;color:var(--accent);font:11px var(--mono);letter-spacing:.08em}
+#markPicker p{font-size:13px;line-height:1.55}
+#markPicker .preview{position:relative;margin:12px auto;max-height:38vh}
+#markPicker .preview img,#markPicker .preview svg{position:absolute;width:100%;height:100%;inset:0;object-fit:contain}
+#markPicker .preview svg{pointer-events:none}
+#markPicker button{margin:4px 0}
+#markPicker .choice{width:100%;padding:10px}
+#markPicker .choice small{margin:4px 0}
+body.linking-mark :is(section.chat,#reviewPanel,#viewModes,#fixtureTools,#lightButton,#editModeBar,.tabs button:not([data-tab=instances],[data-tab=objects])){display:none!important}
 #markEditor .actions{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0}
 #markEditor .entry{width:100%;text-align:left;padding:9px;margin:0 0 5px;overflow-wrap:anywhere;white-space:normal}
 #markEditor .entry[aria-current=true]{border-color:var(--accent);background:#423329}
@@ -60,7 +81,7 @@ function selectionTarget({raw,pin,hits}) {
   if(pin) return {instanceIds:[pin.instanceId],worldMetres:pin.worldMetres};
   if(raw.kind==="group") return {groupId:raw.groupId};
   if(raw.kind==="part") return {objectId:raw.objectId,partId:raw.partId,...(raw.instanceId?{instanceIds:[raw.instanceId]}:{})};
-  if(raw.kind==="object" && raw.objectIds.length===1) return {objectId:raw.objectIds[0]};
+  if(raw.kind==="object") return raw.objectIds.length===1?{objectId:raw.objectIds[0]}:undefined;
   const ids=raw.instanceIds ?? hits?.map(h=>h.instanceId);
   if(ids?.length && ids.length<=32) return {instanceIds:ids};
 }
@@ -69,7 +90,7 @@ function describe(t) {
   return [t.groupId,t.objectId,t.partId,t.instanceIds?.join(", "),t.worldMetres?.map(n=>Number(n.toFixed(3))).join(", ")].filter(Boolean).join(" · ");
 }
 
-export function createAnnotations({state,fetchJson,refreshState,toast,attach,compare}) {
+export function createAnnotations({state,fetchJson,refreshState,toast,attach,compare,pickScene}) {
   const dialog=document.createElement("dialog");
   dialog.id="markEditor";
   dialog.setAttribute("aria-label","Reference annotations");
@@ -98,35 +119,52 @@ export function createAnnotations({state,fetchJson,refreshState,toast,attach,com
           <div id="markResults"></div>
         </div>
         <div id="markForm" hidden>
-          <div class="title"><strong id="markKind"></strong><small id="markSource"></small></div>
+          <div class="title"><strong id="markKind"></strong><small id="markSource"></small>
+            <span id="markStep"><button id="markPrev" aria-label="Previous mark">‹</button> <button id="markNext" aria-label="Next mark">›</button></span></div>
           <div id="markDraw" class="actions"><button id="markUndo">Undo corner</button><button id="markFinish">Finish polygon</button></div>
+          <label>Label<textarea rows="1" id="markLabel" maxlength="80" placeholder="Optional with a note or scene link"></textarea></label>
+          <label>Saved guidance<textarea id="markNote" rows="2" maxlength="480" placeholder="What matters here? A few words are enough."></textarea></label>
+          <div id="markContext"></div>
+          <div class="actions"><button id="markPick">Pick in scene</button><button id="markUnlink">Unlink</button>
+            <button id="markRedraw">Redraw</button></div>
+          <div id="markChoices" class="actions"></div>
+          <div id="markStale" class="warning"></div>
+          <label id="markRelinkBox" hidden><input type="checkbox" id="markRelink"> I checked the changed target</label>
+          <div class="actions">
+            <button id="markSave" class="primary">Save</button><button id="markCancel">Cancel</button>
+            <button id="markRemove" class="reject">Delete</button>
+          </div>
+          <div id="markAssist">
+            <label>Ask Ash for a correction<textarea id="markFeedback" rows="2" maxlength="800" placeholder="e.g. Follow the green edge and leave out the road"></textarea></label>
+            <button id="markRevise">Ask Ash</button>
+            <button id="markRevert" hidden>Undo suggestion</button>
+            <p id="markReply" role="status"></p>
+          </div>
+          <details id="markMore"><summary>Shape, coordinates &amp; intent</summary>
           <label id="markRotation" hidden>Clockwise · <span id="markAngleRead"></span><input type="range" id="markAngle" min="-90" max="90" step=".5"></label>
           <div id="markFitting" hidden><button id="markSample">Fit colour</button><small id="markFitInfo"></small></div>
-          <label>What is this?<input id="markLabel" maxlength="80" placeholder="e.g. Walnut cabinet"></label>
           <label>How should Ash use it?<select id="markIntent">
             <option value="observe">Observation</option><option value="match">Match closely</option>
             <option value="layout">Preserve layout</option><option value="appearance">Appearance only</option>
             <option value="inspire">Inspiration</option><option value="invent">Free to invent</option>
           </select></label>
-          <label>Note for Ash<textarea id="markNote" rows="3" maxlength="480" placeholder="Keep the proportions. Invent the details."></textarea></label>
-          <label>Scene link<select id="markTarget"></select></label>
+
+          <button id="markCoords">Enter XYZ</button>
           <label id="markXYZBox" hidden>World X, Y, Z in metres<input id="markXYZ" placeholder="1.25, 2, 0"></label>
           <label id="markAnchorBox" hidden><input type="checkbox" id="markAnchor"> Use for top-down plan alignment</label>
-          <div id="markStale" class="warning"></div>
-          <label id="markRelinkBox" hidden><input type="checkbox" id="markRelink"> I checked the changed target</label>
           <label>Comparison decision<select id="markDecision">
             <option value="">No decision</option><option value="track">Track a gap</option><option value="intentional">Keep an intentional difference</option>
           </select></label>
           <label>Related mark<select id="markPeer"></select></label>
           <div id="markRelated" class="actions"></div>
+          </details>
           <div class="actions">
-            <button id="markSave" class="primary">Save</button><button id="markUse" title="Cite this mark and attach its image">Use in chat</button>
+            <button id="markUse" title="Cite this mark and attach its image">Use in chat</button>
             <button id="markCite" title="Insert the mark ID alone, without attaching an image">Cite only</button>
-            <button id="markRemove" class="reject">Delete</button><button id="markCancel">Cancel</button>
           </div><hr>
         </div>
         <div class="title"><strong id="markCount">Marks</strong></div>
-        <p class="subtle" id="markIntro">Add a note for the whole image or draw around a detail. Select something in the scene before opening a reference to link it here.</p>
+        <p class="subtle" id="markIntro">Add a note for the whole image or draw around a detail. Drag a mark to move it. Select a mark to refine it or ask Ash.</p>
         <div id="markList"></div>
       </div>
     </div>`;
@@ -135,6 +173,71 @@ export function createAnnotations({state,fetchJson,refreshState,toast,attach,com
   const stage=el("Stage"),frame=el("Frame"),img=frame.querySelector("img"),svg=el("Overlay");
   const panel=dialog.querySelector(".panel");
   let ref,book,draft,dirty=false,saving=false,epoch=0,zoom=1,drawing=false,drag;
+  const picker=document.createElement("aside");
+  picker.id="markPicker";
+  picker.hidden=true;
+  picker.innerHTML=`<small>LINK TO REFERENCE</small><h3></h3><div class="preview"></div>
+    <p>Pick in the viewport or use Scene, its parts, Models or Scene groups. Choose a selection below to bring it back.</p>
+    <div class="targets"></div><button>← Back without linking</button>`;
+  document.querySelector(".layout").append(picker);
+  picker.querySelector("button").onclick=()=>returnToMark();
+  function choice(parent,g,select) {
+    if(g.proposalId || g.sceneKey!==book.snapshot)return;
+    const target=selectionTarget(g);
+    const b=document.createElement("button");
+    b.className="choice";
+    b.disabled=!target;
+    b.textContent=target?"Use "+g.kind+" · "+describe(target):"Choose one model or up to 32 placements";
+    b.onclick=()=>select(target);
+    parent.append(b);
+    if(!g.pin && g.kind!=="area")return;
+    for(const part of (g.snappedParts??[]).slice(0,3)) {
+      const partButton=document.createElement("button");
+      partButton.className="choice";
+      partButton.textContent="Use part · "+(part.label||part.partId);
+      partButton.onclick=()=>select({objectId:part.objectId,partId:part.partId,
+        ...(part.instanceId?{instanceIds:[part.instanceId]}:{})});
+      parent.append(partButton);
+    }
+  }
+  let targetValue="";
+  function setTarget(t) {
+    targetValue=t==="xyz"?"xyz":t?JSON.stringify(t):"";
+    el("Relink").checked=false;
+    el("Anchor").checked=false;
+    dirty=true;sync();
+  }
+  function returnToMark(target) {
+    if(picker.hidden)return;
+    pickScene(null);
+    picker.hidden=true;
+    dialog.showModal();
+    if(target)setTarget(target);
+    resize();
+  }
+  el("Pick").onclick=()=>{
+    if(!img.naturalWidth || !frame.clientWidth)return;
+    const ok=pickScene(()=>{
+      const targets=picker.querySelector(".targets");
+      targets.replaceChildren();
+      for(const g of state.selections)choice(targets,g,returnToMark);
+    });
+    if(!ok){el("Error").textContent="Return to Scene and finish placement first.";panel.scrollTop=0;return;}
+    picker.querySelector("h3").textContent=el("Label").value||ref.id;
+    const overlay=svg.cloneNode(true);
+    overlay.removeAttribute("id");
+    for(const path of overlay.querySelectorAll("path"))path.setAttribute("vector-effect","non-scaling-stroke");
+    overlay.style.display="block";
+    overlay.setAttribute("viewBox","0 0 "+frame.clientWidth+" "+frame.clientHeight);
+    for(const shape of overlay.querySelectorAll("g"))if(shape.dataset.id!==(draft.id||""))shape.remove();
+    const preview=picker.querySelector(".preview");
+    preview.style.aspectRatio=img.naturalWidth+"/"+img.naturalHeight;
+    preview.replaceChildren(img.cloneNode(),overlay);
+    dialog.close();
+    picker.hidden=false;
+  };
+  el("Unlink").onclick=()=>setTarget();
+  el("Coords").onclick=()=>{setTarget("xyz");el("XYZ").focus();};
   const buttons={};
   for(const [key,title] of Object.entries(tools)) {
     const b=buttons[key]=document.createElement("button");
@@ -182,11 +285,14 @@ export function createAnnotations({state,fetchJson,refreshState,toast,attach,com
       traces.setAttribute("viewBox","0 0 "+w+" "+h);
       const boxes=row.linked?[row.linked]:row.candidates.slice(0,row.warning?2:1).map(c=>c.xy);
       for(const [[x,y],[u,v]] of boxes) {
+        const point=x===u && y===v;
         const color=outlines.length?"#7cf2ff":"#ffb579";
         outlines.push(color);
         for(const [stroke,width] of [["#151618",6],[color,3]]) {
-          const rect=document.createElementNS(svg.namespaceURI,"rect");
-          for(const [key,val] of Object.entries({x:w/2+(x-cx)*k,y:h/2+(y-cy)*k,width:(u-x)*k,height:(v-y)*k,
+          const rect=document.createElementNS(svg.namespaceURI,point?"circle":"rect");
+          const left=w/2+(x-cx)*k,top=h/2+(y-cy)*k;
+          const geometry=point?{cx:left,cy:top,r:10}:{x:left,y:top,width:(u-x)*k,height:(v-y)*k};
+          for(const [key,val] of Object.entries({...geometry,
             fill:"none",stroke,"stroke-width":width,"stroke-dasharray":row.linked?"none":"10 5"}))rect.setAttribute(key,val);
           traces.append(rect);
         }
@@ -210,7 +316,8 @@ export function createAnnotations({state,fetchJson,refreshState,toast,attach,com
       line(card,"small",[row.status,row.intent].join(" · "));
       if(row.warning)line(card,"p",row.warning,"warning");
       if(row.linked) {
-        const linked=line(card,"div","Linked bounds "+row.linked.map(p=>p.join(", ")).join(" → ")+" m","subtle");
+        const linked=line(card,"div",(row.target?.worldMetres?"Linked point "+describe(row.target):
+          "Linked bounds "+row.linked.map(p=>p.join(", ")).join(" → "))+" m","subtle");
         if(row.id===selected && outlines.length)linked.style.color=outlines[0];
       }
       if(row.offsetXYM) line(card,"p","Scene centre minus mark centre (X, Y) "+row.offsetXYM.join(", ")+" m");
@@ -220,11 +327,8 @@ export function createAnnotations({state,fetchJson,refreshState,toast,attach,com
         const change=(candidate)=>{
           stopCompare();edit(item);
           if(!candidate)return;
-          const sel=el("Target"),value=JSON.stringify(candidate.target);
-          if(![...sel.options].some(o=>o.value===value))sel.add(new Option(describe(candidate.target),value));
-          sel.value=value;
-          sel.dispatchEvent(new Event("input",{bubbles:true}));
-          sel.focus();
+          setTarget(candidate.target);
+          el("Save").focus();
         };
         line(card,"button","Edit / record decision").onclick=()=>change();
         if(row.candidates.length)line(card,"p","Possible matches · select to review");
@@ -267,7 +371,7 @@ export function createAnnotations({state,fetchJson,refreshState,toast,attach,com
     }
   }
   el("Compare").onclick=()=>{
-    if(saving || dirty){el("Error").textContent="Save or cancel this mark first.";panel.scrollTop=0;return;}
+    if(saving || dirty || el("Feedback").value.trim()){el("Error").textContent="Save or cancel this mark first.";panel.scrollTop=0;return;}
     if(comparing) {
       stopCompare();
       edit(book.marks.find(m=>m.id===draft?.id));
@@ -332,8 +436,8 @@ export function createAnnotations({state,fetchJson,refreshState,toast,attach,com
     } catch(e) {el("FitInfo").textContent=e.message;}
   }
 
-  function canLeave() {return !saving && (!dirty || confirm("Discard unsaved changes to this mark?"))}
-  function reset() {stopCompare();epoch++;dialog.close();book=ref=draft=drag=null;dirty=saving=false;img.removeAttribute("src")}
+  function canLeave() {return !saving && ((!dirty && !el("Feedback").value.trim()) || confirm("Discard unsaved changes to this mark?"))}
+  function reset() {if(!picker.hidden){pickScene(null);picker.hidden=true;}stopCompare();epoch++;dialog.close();book=ref=draft=drag=null;dirty=saving=false;img.removeAttribute("src")}
   dialog.oncancel=e=>{e.preventDefault();if(canLeave())reset()};
   dialog.onkeydown=e=>e.stopPropagation();
   el("Close").onclick=()=>{if(canLeave())reset()};
@@ -411,25 +515,9 @@ export function createAnnotations({state,fetchJson,refreshState,toast,attach,com
   }
 
   function populateLinks(m) {
-    const select=el("Target");
-    select.replaceChildren(new Option("No scene link",""));
-    const choices=new Set();
-    function add(label,target) {
-      const value=JSON.stringify(target);
-      if(!choices.has(value)) select.add(new Option(label,value));
-      choices.add(value);
-    }
-    if(m.target) add(describe(m.target),m.target);
-    for(const g of state.selections) {
-      if(g.proposalId || g.sceneKey!==book.snapshot) continue;
-      const t=selectionTarget(g);
-      if(t) add("Selection · "+describe(t),t);
-    }
-    select.add(new Option("XYZ coordinates…","xyz"));
-    for(const g of state.data.brief.groups) add("Group · "+g.label,{groupId:g.id});
-    for(const o of state.data.world.objects) add("Model · "+o.id,{objectId:o.id});
-    for(const i of state.data.world.instances) add("Instance · "+i.id,{instanceIds:[i.id]});
-    select.value=m.target?JSON.stringify(m.target):"";
+    el("Choices").replaceChildren();
+    for(const g of state.selections)choice(el("Choices"),g,setTarget);
+    targetValue=m.target?JSON.stringify(m.target):"";
     el("XYZ").value=m.target?.worldMetres?.join(", ") || "";
     el("Relink").checked=false;
     const peer=el("Peer");
@@ -446,7 +534,24 @@ export function createAnnotations({state,fetchJson,refreshState,toast,attach,com
     peer.value=m.peer||"";
   }
 
+  function stepMark(delta) {
+    if(!canLeave())return;
+    const marks=book.marks,i=marks.findIndex(m=>m.id===draft.id);
+    edit(marks[(i+marks.length+delta)%marks.length]);
+  }
+  el("Next").onclick=()=>stepMark(1);
+  el("Prev").onclick=()=>stepMark(-1);
+  function labelText() {
+    const t=targetValue && targetValue!=="xyz" && JSON.parse(targetValue);
+    return (el("Label").value.trim() || el("Note").value.trim().split("\n")[0] ||
+      (t && describe(t)) || (targetValue==="xyz"?"World point":"")).slice(0,80);
+  }
+  let original;
   function edit(m) {
+    original=null;
+    el("Reply").textContent=el("Feedback").value="";
+    el("Revert").hidden=true;
+    el("More").open=false;
     geometryReset();
     draft=m && structuredClone(m);
     dirty=false;
@@ -495,19 +600,26 @@ export function createAnnotations({state,fetchJson,refreshState,toast,attach,com
 
   function sync() {
     const fresh=draft?.source==="suggested" && !dirty;
-    el("Cancel").textContent=dirty || !draft?.id ? "Cancel" : "Done";
-    const linked=draft?.target && JSON.stringify(draft.target)===el("Target").value;
+    el("Cancel").textContent=dirty || !draft?.id ? "Cancel" : "All marks";
+    const linked=draft?.target && JSON.stringify(draft.target)===targetValue;
     const stale=linked && draft.link!=="current";
-    const target=el("Target").value;
+    const target=targetValue;
     el("XYZBox").hidden=target!=="xyz";
+    el("Context").textContent=target==="xyz"?"XYZ · "+el("XYZ").value:target?"Linked · "+describe(JSON.parse(target)):"";
+    el("Unlink").hidden=!target;
+    el("Redraw").hidden=!draft?.id || draft.shape==="whole" || drawing;
+    el("Assist").hidden=!draft?.id;
+    el("Step").hidden=!draft?.id || book.marks.length<2;
+    el("Revise").disabled=saving || drawing || !el("Feedback").value.trim() || !labelText() ||
+      (stale && (draft.link==="missing" || !el("Relink").checked));
     el("AnchorBox").hidden=draft?.shape!=="point" || (target!=="xyz" && !(target && JSON.parse(target).worldMetres));
     el("Rotation").hidden=drawing || !(draft?.shape==="box" || rotateFrom);
     el("Fitting").hidden=!["box","polygon"].includes(draft?.shape);
     if(draft)el("Kind").textContent=tools[draft.shape]+" · "+(draft.id||"New");
     el("Stale").textContent=!stale?"":draft.link==="missing"?"Target missing. Replace or remove the link.":"Target changed since this mark was saved.";
     el("RelinkBox").hidden=!stale || draft.link!=="changed";
-    el("Save").textContent=fresh?"Confirm":draft?.id?"Save changes":"Save mark";
-    el("Save").disabled=saving || drawing || !el("Label").value.trim() || (!!draft?.id && !fresh && !dirty) ||
+    el("Save").textContent=original?"Save correction":fresh?"Confirm":draft?.id?"Save changes":"Save mark";
+    el("Save").disabled=saving || drawing || !!el("Feedback").value.trim() || !labelText() || (!!draft?.id && !fresh && !dirty) ||
       (stale && (draft.link==="missing" || !el("Relink").checked));
     el("Cite").disabled=el("Use").disabled=dirty;
     el("Remove").disabled=saving;
@@ -515,14 +627,48 @@ export function createAnnotations({state,fetchJson,refreshState,toast,attach,com
     el("Finish").disabled=(draft?.points.length||0)<3;
     el("Undo").disabled=!draft?.points.length;
     el("Hint").textContent=drawing?hints[draft.shape]:draft && draft.shape!=="whole"?
-      "Drag a handle to correct the shape. Scroll to zoom.":"Choose a tool or select a mark. Scroll to zoom and drag to pan.";
+      "Drag the shape to move it or a handle to adjust it. Scroll to zoom.":"Choose a tool or select a mark. Scroll to zoom and drag to pan.";
     svg.style.cursor=drawing?"crosshair":zoom>1?"grab":"default";
   }
-  el("Form").oninput=()=>{dirty=true;sync()};
+  el("Form").oninput=e=>{if(e.target!==el("Feedback"))dirty=true;sync()};
   el("Cancel").onclick=()=>edit();
   el("Undo").onclick=()=>{draft.points.pop();paint();sync()};
   el("Finish").onclick=()=>{drawing=false;sync();paint();el("Label").focus()};
 
+  el("Redraw").onclick=()=>{
+    geometryReset();
+    draft.points=[];
+    drawing=dirty=true;
+    if(svg.hidden)el("Visibility").click();
+    sync();paint();
+  };
+  function applyPreview(next) {
+    geometryReset();
+    drawing=false;
+    draft.shape=next.shape;
+    draft.points=structuredClone(next.points);
+    el("Label").value=next.label;
+    el("Note").value=next.note;
+    dirty=true;
+    sync();paint();
+  }
+  el("Revert").onclick=()=>{
+    const old=original;
+    original=null;
+    el("Revert").hidden=true;
+    el("Reply").textContent="";
+    applyPreview(old);
+    dirty=old.dirty || old.links!==linkFields();
+    sync();
+  };
+  function linkFields() {
+    return JSON.stringify([targetValue,el("Intent").value,el("XYZ").value,el("Peer").value,
+      el("Anchor").checked,el("Decision").value,el("Relink").checked]);
+  }
+  el("Revise").onclick=()=>mutate("preview");
+  el("Feedback").onkeydown=e=>{
+    if(e.key==="Enter" && !e.shiftKey && !e.isComposing) {e.preventDefault();el("Revise").click();}
+  };
   async function mutate(action) {
     if(saving || !draft) return;
     const token=epoch;
@@ -532,16 +678,38 @@ export function createAnnotations({state,fetchJson,refreshState,toast,attach,com
     sync();
     el("Form").inert=true;
     try {
-      if(action==="save") {
-        const value=el("Target").value;
+      if(action==="preview") {
+        data.feedback=el("Feedback").value;
+        el("Reply").textContent="Ash is checking this mark…";
+      }
+      if(action==="save" || action==="preview") {
+        const value=targetValue;
         const xyz=el("XYZ").value.trim().split(/[,\s]+/).filter(Boolean).map(Number);
         const target=value==="xyz"?{worldMetres:xyz}:value?JSON.parse(value):undefined;
-        Object.assign(data,{shape:draft.shape,points:draft.points,label:el("Label").value,
+        Object.assign(data,{shape:draft.shape,points:draft.points,label:labelText(),
           note:el("Note").value,intent:el("Intent").value,peer:el("Peer").value||undefined,
           target,relink:el("Relink").checked,decision:el("Decision").value||undefined,
           planSize:!el("AnchorBox").hidden && el("Anchor").checked ? [img.naturalWidth,img.naturalHeight] : undefined});
       }
       const result=await fetchJson("/api/annotations",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)});
+      if(token!==epoch) return;
+      if(action==="preview") {
+        saving=false;
+        if(!result.preview) {
+          el("Reply").textContent=result.answer;
+          sync();
+          return;
+        }
+        original={shape:data.shape,points:data.points,label:data.label,note:data.note,dirty,links:linkFields()};
+        el("Feedback").value="";
+        el("Revert").hidden=false;
+        el("Reply").textContent="Unsaved suggestion. Save to keep it."+
+          (data.label!==result.preview.label?"\nPrevious label · "+data.label:"")+
+          (data.note!==result.preview.note?"\nPrevious note · "+(data.note||"none"):"");
+        if(svg.hidden)el("Visibility").click();
+        applyPreview(result.preview);
+        return;
+      }
       await refreshState();
       if(token!==epoch) return;
       saving=false;
@@ -549,6 +717,7 @@ export function createAnnotations({state,fetchJson,refreshState,toast,attach,com
     } catch(e) {
       if(token!==epoch) return;
       saving=false;
+      if(action==="preview")el("Reply").textContent="";
       el("Error").textContent=e.message;
       panel.scrollTop=0;
       sync();
@@ -574,7 +743,7 @@ export function createAnnotations({state,fetchJson,refreshState,toast,attach,com
       const pts=m.points.map(([x,y])=>[x*w/1000,y*h/1000]);
       const [x,y]=pts[0];
       const color=active?"#ffb579":m.source==="suggested"?"#ffe182":"#99f7cd";
-      const group=draw("g",{"data-id":m.id||"",cursor:drawing?"crosshair":"pointer"});
+      const group=draw("g",{"data-id":m.id||"",cursor:drawing?"crosshair":active && !comparing?"move":"pointer"});
       let d="M"+pts.join(" L");
       if(m.shape==="box" && pts.length===2) d="M"+x+","+y+" H"+pts[1][0]+" V"+pts[1][1]+" H"+x+" Z";
       if(m.shape==="polygon" && !(active && drawing)) d+=" Z";
@@ -586,7 +755,7 @@ export function createAnnotations({state,fetchJson,refreshState,toast,attach,com
         draw("path",{d,stroke,"stroke-width":width,fill:d.endsWith("Z")?color+"18":"none",
           "stroke-dasharray":m.source==="suggested"?"8 5":"none"},group);
       }
-      if(m.id) {
+      if(m.id && !(active && !comparing)) {
         const text=m.id.slice(5)+(active || book.marks.length<=6?" · "+m.label.slice(0,22):"");
         const length=text.length*7+12,tx=Math.max(0,Math.min(w-length,x+9)),ty=y<26?y+10:y-25;
         draw("rect",{x:tx,y:ty,width:length,height:19,fill:"#181818ec",stroke:color},group);
@@ -595,7 +764,16 @@ export function createAnnotations({state,fetchJson,refreshState,toast,attach,com
       pts.forEach(([cx,cy],i)=>draw("circle",{cx,cy,r:active?6:4,stroke:"#171713","stroke-width":2,
         fill:color,...(active && !drawing && !comparing?{"data-handle":i,cursor:"move"}:{})},group));
     }
-    if(!comparing || !draft?.id) for(const m of book.marks) if(m.id!==draft?.id)render(m,false);
+    if(!draft || (!comparing && !original && !drawing && book.marks.length<=6)) for(const m of book.marks) if(m.id!==draft?.id)render(m,false);
+    if(original && !drawing) {
+      render({...original,source:"confirmed"},false);
+      const ghost=svg.lastElementChild;
+      if(ghost && original.points.length) {
+        ghost.style.pointerEvents="none";
+        ghost.style.opacity=.6;
+        for(const p of ghost.querySelectorAll("path"))p.setAttribute("stroke-dasharray","4 6");
+      }
+    }
     if(draft)render(draft,true);
   }
 
@@ -625,8 +803,12 @@ export function createAnnotations({state,fetchJson,refreshState,toast,attach,com
       }
       paint();sync();
     } else if(e.target.hasAttribute("data-handle")) drag={handle:Number(e.target.dataset.handle)};
-    else if(id) {
-      if(id!==draft?.id && canLeave()) edit(book.marks.find(m=>m.id===id));
+    else if(id || e.target.closest("[data-id]") && draft) {
+      if(id && id!==draft?.id) {
+        if(!canLeave())return;
+        edit(book.marks.find(m=>m.id===id));
+      }
+      drag={translate:true,start:p,points:structuredClone(draft.points)};
     } else drag={pan:true};
     if(drag) {
       Object.assign(drag,{id:e.pointerId,x:e.clientX+stage.scrollLeft,y:e.clientY+stage.scrollTop});
@@ -639,8 +821,16 @@ export function createAnnotations({state,fetchJson,refreshState,toast,attach,com
       stage.scrollTo(drag.x-e.clientX,drag.y-e.clientY);
       return;
     }
-    if(rotateFrom)geometryReset();
-    draft.points[drag.handle]=xy(e);
+    if(rotateFrom || seeds)geometryReset();
+    if(drag.translate) {
+      const delta=xy(e).map((v,i)=>{
+        const a=drag.points.map(p=>p[i]);
+        return Math.min(1000-Math.max(...a),Math.max(-Math.min(...a),v-drag.start[i]));
+      });
+      if(!delta.some(Boolean) && !drag.moved)return;
+      drag.moved=true;
+      draft.points=drag.points.map(p=>p.map((v,i)=>Math.round((v+delta[i])*10)/10));
+    } else draft.points[drag.handle]=xy(e);
     dirty=true;paint();sync();
   };
   frame.onpointerup=frame.onpointercancel=e=>{
@@ -703,5 +893,5 @@ export function createAnnotations({state,fetchJson,refreshState,toast,attach,com
       await open(state.data.references.find(r=>r.id===match.ref),id);
     } catch(e) { toast(e.message,true); }
   }
-  return {open,reset,searchBox,locate};
+  return {open,reset,searchBox,locate,returnToMark};
 }

@@ -13,6 +13,12 @@ The Saint-Louis failure makes the distinction important. At revisions 37–39 th
 3. Give Ash a bounded read interface and a suggestion tool. Rank explicit marks, attached images, linked scene targets, related marks and matching labels. Include provenance and flag missing or changed scene links. Give planning, building and object editing access to the same evidence. No automatic expansion into a gallery of images.
 4. Exercise persistence, rejection, changing scene targets, context budgets, reference reuse, and browser interactions on disposable projects. Benchmark with unrelated annotations and no network calls.
 
+## Correcting one mark
+
+Keep permanent guidance separate from the one-off instruction to edit a mark. Studio offers existing selections directly or temporarily replaces chat with the marked image while the user picks in the accepted scene. Restore chat selections on return. A snapped semantic part and the exact pin are separate choices.
+
+The inline correction uses the existing agent loop with one reference, validated unsaved geometry, optional linked target and bounds, and the user's words. It omits the ordinary chat transcript, unrelated marks and project overview. The dedicated `revise_mark` tool can return replacement geometry, label or note. Scene inspection is available. The tool cannot replace the link, change design authority or write marks. The run log captures the input draft, tool calls and preview. No chat messages are appended. Saving follows the existing project, snapshot and mark version checks. Previewing requires an existing mark. An unsaved preview is local to the editor.
+
 ## Comparing evidence
 
 Studio compares marks with accepted placements, groups and parts. The separate `/compare` turn sends the chosen reference, a scene render and the first eight ranked rows even if the model makes no tool calls. The run stores the scene snapshot, mark version, evidence page and rendered PNG. Only inspection tools are available. When building, Ash can request `compare_reference` against its draft and page through the results. Name matches are leads only. A gap between parallel named strips describes the two scene records. It does not establish a map discrepancy.

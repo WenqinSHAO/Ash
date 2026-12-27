@@ -135,17 +135,22 @@ function indexScene(world:World,focus?:AABB|null) {
     }
     return ranked.slice(0,3);
   }
-  function linked(t:Target) {
-    if(t.groupId) return groups.find(r=>r.group.id===t.groupId)?.bounds;
-    const hosts=world.instances.filter(i=>t.instanceIds ? t.instanceIds.includes(i.id):i.objectId===t.objectId);
-    if(!hosts.length || (!t.instanceIds && hosts.length!==1)) return;
-    if(t.partId && t.objectId) {
-      const model=world.objects[t.objectId],part=model?.parts?.find(p=>p.id===t.partId);
-      return part && boxesWorldBoundsMetres(model,part.boxes,hosts,world);
-    }
-    return unionAABB(hosts.map(i=>instanceBoundsMetres(world.objects[i.objectId],i,world)))??undefined;
+  return {candidates,linked:(target:Target)=>linkedBounds(world,target,groups)};
+}
+
+export function linkedBounds(world:World,t:Target,groups?:ReturnType<typeof resolveGroups>):AABB|undefined {
+  if(t.worldMetres) {
+    const [x,y,z]=t.worldMetres;
+    return {min:[x,y,z],max:[x,y,z]};
   }
-  return {candidates,linked};
+  if(t.groupId) return (groups??resolveGroups(world)).find(r=>r.group.id===t.groupId)?.bounds ?? undefined;
+  const hosts=world.instances.filter(i=>t.instanceIds ? t.instanceIds.includes(i.id):i.objectId===t.objectId);
+  if(!hosts.length || (!t.instanceIds && hosts.length!==1)) return;
+  if(t.partId && t.objectId) {
+    const model=world.objects[t.objectId],part=model?.parts?.find(p=>p.id===t.partId);
+    return part && boxesWorldBoundsMetres(model,part.boxes,hosts,world);
+  }
+  return unionAABB(hosts.map(i=>instanceBoundsMetres(world.objects[i.objectId],i,world)))??undefined;
 }
 function xyBounds(b:AABB){return [b.min.slice(0,2).map(round),b.max.slice(0,2).map(round)]}
 function center(b:AABB) {return mean([b.min,b.max])}
@@ -219,7 +224,8 @@ export function comparisonImage(world:World,report:ReturnType<typeof compareMark
     if(bounds) {
       const [[x,y],[u,v]]=bounds;
       target=[(u+x)/2/mpu,(v+y)/2/mpu,0];
-      scale=.65*mpu*Math.min(size[0]/Math.max(.1,u-x),size[1]/Math.max(.1,v-y));
+      const minSpan=x===u && y===v?3:.1;
+      scale=.65*mpu*Math.min(size[0]/Math.max(minSpan,u-x),size[1]/Math.max(minSpan,v-y));
     }
   }
   const result=renderWorld(world,{camera:{target,scale,yaw,elevation:90},size});

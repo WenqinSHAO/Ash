@@ -1912,3 +1912,47 @@ test("comparison sends actual scene evidence even for a direct answer, blocks wr
   assert.equal((direct.seen[0][1].content as unknown[]).length,3);
   assert.ok(String(direct.seen[0][0].content).length<1500);
 });
+
+test("inline correction uses the draft and linked bounds, blocks unrelated writes and leaves approval to the user",async()=>{
+  const store=tempStore(),ref=markImage(store);
+  await setupAcceptedCube(store,"chair");
+  const w=store.loadCurrentWorld(),snapshot=store.snapshotId();
+  changeMarks(store,w,{ref,marks:[{label:"Corner",shape:"point",points:[[90,430]]}]},"ash-previous");
+  changeMarks(store,w,{ref,action:"save",label:"Unrelated note"});
+  const book=store.loadAnnotations(),chat=store.loadChat();
+  const client=new ScriptedClient([
+    {name:"plan_tasks",args:planCall.args},
+    {name:"edit_scene",args:{ops:[{op:"remove",id:"chair#1"}]}},
+    {name:"suggest_marks",args:{ref,marks:[{label:"Copy"}]}},
+    {name:"revise_mark",args:{target:{instanceIds:["chair#1"]}}},
+    {name:"revise_mark",args:{points:[[1200,480]]}},
+    {name:"revise_mark",args:{points:[[140,480]]}},
+  ]);
+  const correction={id:"mark-1",ref,points:[[110,430]],label:"Corner",shape:"point",note:"Preserve this detail",
+    target:{instanceIds:["chair#1"],worldMetres:[.5,.5,0]}};
+  const result=await runAgentTurn({store,userText:"Move down toward the pin in two steps",correction,client});
+  assert.equal(result.run.status,"ok");
+  assert.deepEqual(result.run.toolCalls.map(c=>!!c.error),[true,true,true,true,true,false]);
+  const input=JSON.parse(firstUserText(client.seen[0]));
+  assert.deepEqual(input.draft.points,correction.points);
+  assert.deepEqual(input.draft.target,correction.target);
+  assert.match(input.feedback,/toward the pin/);
+  assert.deepEqual(input.linkedBoundsMetres.min,[.5,.5,0]);
+  assert.deepEqual(input.linkedBoundsMetres.min,input.linkedBoundsMetres.max);
+  assert(!firstUserText(client.seen[0]).includes("Unrelated note"));
+  assert.equal(result.run.modelCalls?.[0].images,1);
+  assert(client.toolNamesSeen[0].includes("revise_mark"));
+  assert(!client.toolNamesSeen[0].includes("suggest_marks"));
+  const preview=store.getRun(result.runId)!.correction!.preview!;
+  assert.deepEqual(preview.points,[[140,480]]);
+  assert.equal(preview.note,correction.note);
+  assert.deepEqual(preview.target,correction.target);
+  assert.deepEqual(store.loadAnnotations(),book);
+  assert.deepEqual(store.loadChat(),chat);
+  assert.equal(store.snapshotId(),snapshot);
+  const textOnly=new ScriptedClient([{name:"revise_mark",args:{label:"Right corner"}}]);
+  const other=await runAgentTurn({store,client:textOnly,userText:"Use a better label",correction:{...correction,target:undefined}});
+  assert.equal(other.run.correction?.preview?.label,"Right corner");
+  assert.equal(other.run.correction?.preview?.target,undefined);
+  assert.deepEqual(store.loadAnnotations(),book);
+});
