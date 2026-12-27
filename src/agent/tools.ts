@@ -40,7 +40,7 @@ export function buildToolSchemas(webEnabled: boolean, planningOnly = false): Ope
     fn("read_history","Retrieve up to six earlier messages in this chat if a follow-up needs them. Offset counts messages backwards from the start of this turn.", {
       type:"object", additionalProperties:false, properties:{ offset:{type:"integer",minimum:0} },
     }),
-    fn("scene_lighting","List fixtures by model, classify shared emitter regions or adjust a lighting preview. List with includeUnmatched for discovery, objectId for local details. Classify replaces anchors of those models with named parts or inclusive local voxel boxes (one per bulb), or excludes a model. Adjust on/power by all, model or instance IDs. Preview only.", {
+    fn("scene_lighting","List fixtures by model, classify shared emitter regions or adjust a lighting preview. List with includeUnmatched for discovery, objectId for local details and sampled light escape at 0.5 m for the first placement (down is straight down, lower/upper are fractions of rays in each hemisphere with shadows). Classify replaces anchors of those models with named parts or inclusive local voxel boxes (one per bulb), or excludes a model. Adjust on/power by all, model or instance IDs. Preview only.", {
       type:"object",additionalProperties:false,required:["action"],properties:{
         action:{type:"string",enum:["list","classify","adjust"]},
         includeUnmatched:{type:"boolean"},offset:{type:"integer",minimum:0},
@@ -49,6 +49,8 @@ export function buildToolSchemas(webEnabled: boolean, planningOnly = false): Ope
         sky:{type:"number",minimum:0,maximum:1.5},sun:{type:"number",minimum:0,maximum:1.5},
         azimuth:{type:"number",minimum:0,maximum:360},elevation:{type:"number",minimum:5,maximum:90},
         shadows:{type:"boolean"},haze:{type:"number",minimum:0,maximum:1},
+        bounce:{type:"number",minimum:0,maximum:2,description:"Indirect lamp fill within annotated room volumes. 1 is normal, 0 disables."},
+        ceilings:{type:"boolean",description:"Fill missing ceilings over indoor Walk/Fly cameras. Display only."},
         environment:{type:"object",additionalProperties:false,
           description:"World sky. Hour sets fill, sun angle and strength, and haze before explicit overrides. Keep lamps independent. Clouds control coverage. Colours use #RRGGBB.",
           properties:{

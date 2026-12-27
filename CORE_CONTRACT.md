@@ -87,6 +87,16 @@ fixture scenes.
   the time-dependent surface tint and haze colour for transparent PNGs.
   Older lighting records without an environment retain their original
   colours and transparent backgrounds.
+- Optional `lighting.bounce` (0–2) adds approximate diffuse fill from
+  active lamps in the same `kind:"room"` volume. New studio setups use
+  1. Absent fields preserve legacy settings. Room boxes transform with
+  their placement. Their union must describe the interior air. The
+  implementation skips volumes below 1 m³ by summed box volume, chooses
+  the smallest containing room, samples shell wall colours and attenuates
+  fill by distance. With shadows enabled, local obstruction reduces fill.
+  Optional `ceilings` fills uncovered rays over an indoor perspective eye
+  at the top of its room. Clipping and transparent export suppress this
+  backdrop. It has no collision, light blocking, pick or geometry coverage.
 - Optional `quality` uses subpixel rays. `edges` refines a diagonal pair
   where colours disagree or depth, face or instance changes. `full` uses
   a 2 × 2 grid everywhere. Fractional output alpha represents sample
@@ -121,6 +131,14 @@ fixture scenes.
   model's anchor definitions. `adjust` accepts environment settings or
   switches and power for exactly one of `all:true`, `objectId` or
   `instanceIds`. No geometry proposal is needed for display settings.
+- With `objectId`, `scene_lighting list` reports `escapeAtHalfMetre` for
+  up to eight sources of the first matching placement, including when
+  switched off. Each sample checks straight down and 64 directions per
+  hemisphere over 0.5 m using the renderer's shadow and emitter rules.
+  Fractions include nearby blockers and depend on the defined source.
+  They describe geometric clearance, not luminous output. The check
+  leaves the staged settings unchanged. Use `adjust` with `bounce` and
+  `ceilings` to tune indoor presentation.
 - `adjust` accepts a partial `environment`. Decimal `hour` (0–24) sets
   ambient fill, direct strength, angle and haze. Explicit settings in
   the same call take precedence. Lamp switches stay independent. The

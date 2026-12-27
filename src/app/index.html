@@ -600,6 +600,12 @@
           <details>
             <summary>Fine lighting controls</summary>
             <div id="lightSliders"></div>
+            <div id="roomTools" hidden>
+              <label>Room bounce <output id="bounceValue"></output>
+                <input id="bounce" type="range" min="0" max="2" step=".05" /></label>
+              <label><input id="ceilings" type="checkbox" /> Preview ceilings indoors</label>
+              <p>Lamps softly light their annotated room. Ceilings fill open sky in Walk and Fly.</p>
+            </div>
             <label><input id="shadows" type="checkbox" /> Cast shadows</label>
             <p>Moving the clock resets sun, sky fill and haze. Lamp switches stay as set.</p>
           </details>
@@ -2357,7 +2363,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   $("lit").onclick = () => changeLight(true);
   for (const [id,hour] of Object.entries({daylight:12,outdoor:14,dusk:17.75,night:22})) {
     $(id).onclick = () => {
-      light = adjustEnvironment({...light,environment:undefined,shadows:true},{hour});
+      light = adjustEnvironment({...daylight,...light,environment:undefined,shadows:true},{hour});
       if (id==="daylight") light.haze = 0;
       changeLight(true);
     };
@@ -2374,6 +2380,8 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     light = adjustEnvironment(light,{clouds:Number(e.target.value)/100,visible:true});
     changeLight(true,true);
   };
+  $("bounce").oninput = e => { light.bounce = Number(e.target.value); changeLight(true,true); };
+  $("ceilings").onchange = e => { light.ceilings = e.target.checked; changeLight(true); };
   $("shadows").onchange = e => { light.shadows = e.target.checked; changeLight(true); };
   $("smoothEdges").onchange = e => { smooth = e.target.checked; changeLight(lit); };
 
@@ -2431,7 +2439,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   };
   async function tryLighting(runId) {
     const project = state.data.project.id;
-    const previousSky = light.environment;
+    const before = light;
     try {
       if (previousLook?.runId === runId) {
         light = previousLook.light;
@@ -2446,7 +2454,8 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       }
       if (state.diff) compare("after");
       changeLight(lit);
-      if (JSON.stringify(light.environment) !== JSON.stringify(previousSky)) {
+      if (light.bounce!==before.bounce || light.ceilings!==before.ceilings ||
+          JSON.stringify(light.environment) !== JSON.stringify(before.environment)) {
         state.tab = "light";
         renderSidebar();
       } else showFixtures(true);
@@ -2479,6 +2488,10 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     $("cloudValue").textContent = $("cloudCover").value+"%";
     $("cloudControl").hidden = state.cameraMode !== "walk" || !light.environment?.visible;
     $("skyHint").hidden = state.cameraMode === "walk";
+    $("roomTools").hidden = vp.mode==="object" || !state.data.world.objects.some(o=>o.parts.some(p=>p.kind==="room"));
+    $("bounce").value = light.bounce ?? 0;
+    $("bounceValue").textContent = Math.round((light.bounce ?? 0)*100)+"%";
+    $("ceilings").checked = !!light.ceilings;
     $("shadows").checked = light.shadows;
     $("smoothEdges").checked = smooth;
     $("lampSection").hidden = vp.mode === "object";
@@ -2638,6 +2651,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     if ($("transparentPng").checked && q.has("lighting")) {
       const setup = JSON.parse(q.get("lighting"));
       if (setup.environment) setup.environment.visible = false;
+      if (setup.ceilings) setup.ceilings = false;
       q.set("lighting",JSON.stringify(setup));
     }
     if ($("smoothPng").checked && !vp.meta.diff) q.set("quality","full");

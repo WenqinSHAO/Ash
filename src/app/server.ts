@@ -405,7 +405,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
     const key = sceneKey(proposalId, item);
     const object = objectId ? world.objects[objectId] : undefined;
     // Part boxes may change independently from the geometry snapshot.
-    const parts = Object.values(world.objects).map(o=>o.parts?.map(p=>[p.id,p.boxes]));
+    const parts = Object.values(world.objects).map(o=>o.parts?.map(p=>[p.id,p.kind,p.boxes]));
     const renderKey = JSON.stringify([projectDir, key, objectId, variant, object?.hash, object?.density,parts]);
     const projection = url.searchParams.get("projection") ?? "orthographic";
     if (projection !== "orthographic" && projection !== "perspective") {

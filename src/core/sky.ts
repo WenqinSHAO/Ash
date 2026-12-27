@@ -94,22 +94,26 @@ export function skySampler(light: Lighting, env: Environment) {
 
 type SkyCamera = {elevation:number; perspective?:{yaw:number;pitch:number;fov:number}};
 
-export function compositeSky(image: Image, camera: SkyCamera, light?: Lighting) {
+export function compositeSky(image: Image, camera: SkyCamera, light?: Lighting, ceiling?: (dir:Vec3)=>number) {
   const env = light?.environment;
   const cam = camera.perspective;
-  if (!light || !env?.visible || (!cam && camera.elevation===90)) return;
-  const sky = skySampler(light,env);
+  if (!light || (!env?.visible && !ceiling) || (!cam && camera.elevation===90)) return;
+  const sky = env?.visible ? skySampler(light,env) : undefined;
   const {width:w,height:h,pixels} = image;
   const basis = cam && perspectiveBasis(cam.yaw,cam.pitch);
   for (let y=0;y<h;y++) {
     // Orthographic rays are parallel. Use a gentle illustration backdrop.
-    const row = sky.gradient(.55*(1-(y+.5)/h)**2);
+    const row = sky?.gradient(.55*(1-(y+.5)/h)**2) ?? 0;
     for (let x=0;x<w;x++) {
       const i = x+y*w;
       const coverage = alpha(pixels[i]);
       if (coverage===255) continue;
-      const bg = basis && cam ? sky.direction(perspectiveRayDirection(basis,cam.fov,w/h,
-        2*(x+.5)/w-1,1-2*(y+.5)/h)) : row;
+      let bg = row;
+      if (basis && cam) {
+        const dir = perspectiveRayDirection(basis,cam.fov,w/h,2*(x+.5)/w-1,1-2*(y+.5)/h);
+        bg = ceiling?.(dir) || sky?.direction(dir) || 0;
+      }
+      if (!bg) continue;
       pixels[i] = coverage ? mix(bg,pixels[i],coverage/255) : bg;
     }
   }

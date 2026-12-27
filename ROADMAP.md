@@ -146,6 +146,25 @@ cached surface shading. Recheck wide-open views before adding moving clouds
 or atmospheric effects. Scripted checks cover agent preview, independent
 lamp states, camera recall, transparent and opaque PNG pixels, and Diff.
 
+#### Branch 2 follow-up · Indoor light
+
+Run `node tests/room-bench.mjs /tmp/ash-rooms` against apartment revision
+57 and Saint-Louis revision 10. The indoor sheets compare direct lamps
+with room fill and preview ceilings. In the bedroom triptych the third
+frame also narrows the emitter from the whole shade to the bulb, using a
+temporary model rule. The hall cone passes 15 of 64 downward rays over
+0.5 m. The bedroom default passes all 64 because the entire shade is the
+emitter. Check source definitions before editing geometry.
+
+The warm apartment pan with nine active fixtures measured 68 / 67 ms at
+200 × 150 and 380 / 370 ms at 480 × 360 (direct / room fill). These are
+local medians over 16 alternating pairs with PNG encoding, after three
+warm-up poses. Treat the differences as timing noise. Geometry coverage
+matched and the fixed Saint-Louis night view was pixel-identical.
+Cold lighting changes do extra work to sample obstructions. Examine
+larger annotated buildings before scaling this approach. For open plans
+or irregular rooms, evaluate sparse irradiance probes against this baseline.
+
 ### 3 · Navigation and physical behaviour
 
 - A small floor slice can show walls, the current camera cone, saved views and the active change. Use a coarse extent or tiles for the overview. The rolling Walk grid covers only the immediate neighbourhood. Render the selected floor band so a roof or upper floor cannot obscure the room. Distinguish unknown space from empty space.

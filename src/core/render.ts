@@ -3,6 +3,7 @@
 // Each opaque pixel of layer z is the unit cube [x,x+1] × [y,y+1] × [z,z+1].
 // The default is one unlit ray per pixel. Presentation passes are opt-in.
 import { LAMP_RADIUS_M, makeShader, resolveLamps, type Source, type Lighting, type RenderItem, type Emitter, type Blocked } from "./lighting.ts";
+import { findRooms, roomLighting } from "./rooms.ts";
 import { compositeSky } from "./sky.ts";
 import { multisample, type Sample } from "./sampling.ts";
 
@@ -357,6 +358,33 @@ function shadowTest(items: RenderItem[], bounds: AABB, options: RenderOptions,
   };
 }
 
+// A small deterministic sample of solid angle. Count directions reaching
+// clear air beyond the emitter, including a separate straight-down test.
+// This measures obstruction near a source, independently of lamp power.
+export function lightEscape(source:Source, blocked:Blocked, metres:number) {
+  const count = 64;
+  const free = (dir:Vec3)=>!blocked(source.center,dir,.5/metres,source);
+  let lower=0, upper=0;
+  for (let i=0;i<count;i++) {
+    const z = (i+.5)/count;
+    const r = Math.sqrt(1-z*z), a = i*2.39996323;
+    const x = r*Math.cos(a), y = r*Math.sin(a);
+    if (free([x,y,-z])) lower++;
+    if (free([x,y,z])) upper++;
+  }
+  return {down:free([0,0,-1]),lower:lower/count,upper:upper/count};
+}
+
+export function inspectFixture(world:World, light:Lighting, instanceId:string) {
+  const items = renderItems(world);
+  const {sources} = resolveLamps(items,light);
+  const metres = world.metersPerUnit ?? 1;
+  const blocked = shadowTest(items,unionAABB(items.map(it=>it.aabb))!,{lighting:light},metres);
+  return sources.filter(s=>s.item.id===instanceId).slice(0,8).map(s=>({
+    centerMetres:s.center.map(x=>Number((x*metres).toFixed(6))), ...lightEscape(s,blocked,metres),
+  }));
+}
+
 type Shader = ReturnType<typeof makeShader>;
 
 function renderPerspectiveItems(items: RenderItem[], bounds: AABB, options: RenderOptions, sample: Sample, shader?: Shader): RenderResult {
@@ -549,12 +577,14 @@ function renderPerspectiveItems(items: RenderItem[], bounds: AABB, options: Rend
 
 // A worker owns an immutable snapshot. Hold only its most recent lighting
 // setup. Camera, resolution and sampling changes can reuse the same faces.
-function rendererForItems(items: RenderItem[], metres: number) {
+function rendererForItems(items: RenderItem[], metres: number, worldView=false) {
   const bounds = unionAABB(items.map(it => it.aabb));
   if (!bounds) throw new Error("nothing to render");
   let previous: string | undefined;
   let shade: Shader | undefined;
   let activeLamps = 0;
+  let rooms: ReturnType<typeof findRooms> | undefined;
+  let indoors: ReturnType<typeof roomLighting> | undefined;
   return (options: RenderOptions): RenderResult => {
     const [w,h] = validateSize(options.size);
     // Background-only edits (e.g. cloud cover) can reuse cached face lighting.
@@ -565,7 +595,18 @@ function rendererForItems(items: RenderItem[], metres: number) {
     if (key !== previous) {
       const lamps = resolveLamps(items,options.lighting,options.clip);
       const blocked = options.lighting?.shadows ? shadowTest(items,bounds,options,metres) : undefined;
-      shade = key ? makeShader(items,metres,options.lighting,lamps.sources,blocked) : undefined;
+      indoors = undefined;
+      const light = options.lighting;
+      if (worldView && light && (light.ceilings || light.bounce && lamps.count)) {
+        rooms ??= findRooms(items,metres);
+        if (rooms.length) indoors = roomLighting(rooms,lamps.sources,light,metres,source=>{
+          if (!blocked) return 1;
+          const {lower,upper} = lightEscape(source,blocked,metres);
+          // A downward-facing open shade can still light a room well.
+          return Math.min(1,1.25*(lower+upper));
+        });
+      }
+      shade = key ? makeShader(items,metres,light,lamps.sources,blocked,indoors?.bounce) : undefined;
       activeLamps = lamps.count;
       previous = key;
     }
@@ -578,6 +619,11 @@ function rendererForItems(items: RenderItem[], metres: number) {
     if (options.lighting?.lamp || options.lighting?.lamps) {
       result.meta.lampActive = activeLamps>0;
       result.meta.activeLamps = activeLamps;
+    }
+    if (worldView) {
+      const cam = result.meta.perspective;
+      const ceiling = cam && !options.clip ? indoors?.ceiling(cam.eye,cam.near,cam.far) : undefined;
+      compositeSky(result,result.meta,options.lighting,ceiling);
     }
     return result;
   };
@@ -753,7 +799,11 @@ export function renderWorld(world: World, options: RenderOptions = {}): RenderRe
 /** For repeated views of one immutable scene. Discard on any world edit. */
 export function rendererForSnapshot(world: World) {
   if (world.instances.length === 0) throw new Error("world has no placed instances");
-  const items: RenderItem[] = world.instances.map((inst: Instance, i: number) => {
+  return rendererForItems(renderItems(world), world.metersPerUnit ?? 1,true);
+}
+
+function renderItems(world:World): RenderItem[] {
+  return world.instances.map((inst: Instance, i: number) => {
     const object = world.objects[inst.objectId];
     if (!object) throw new Error(`instance "${inst.id}" references unknown object "${inst.objectId}"`);
     const scale = instanceScale(object, world);
@@ -767,12 +817,6 @@ export function rendererForSnapshot(world: World) {
       order: i,
     };
   });
-  const render = rendererForItems(items, world.metersPerUnit ?? 1);
-  return (options: RenderOptions) => {
-    const frame = render(options);
-    compositeSky(frame,frame.meta,options.lighting);
-    return frame;
-  };
 }
 
 // --- picking -----------------------------------------------------------------

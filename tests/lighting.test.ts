@@ -281,3 +281,69 @@ test("sky fills uncovered samples only, leaving geometry, Diff, top and isolated
   assert.deepEqual(renderObject(w.objects.floor,{...opts,lighting}),renderObject(w.objects.floor,{...opts,lighting:hidden}));
   assert.deepEqual(renderComparison(w,w,{...opts,lighting}),renderComparison(w,w,opts));
 });
+
+// A rotated shell with two touching rooms and a 5 cm fixture. Leave the
+// centre open so the same camera can see floor or missing ceiling.
+function indoorScene(enclosed=false,wall=rgba(230,225,222)) {
+  const w = createWorld({metersPerUnit:.001});
+  const shell = box(w,"shell",40,20,21);
+  shell.voxels.fill(0);
+  shell.voxels.fill(grey,0,800);
+  for (let z=1;z<21;z++) for (let x=0;x<40;x++) {
+    shell.voxels[x+40*(20*z)] = shell.voxels[x+40*(19+20*z)] = wall;
+  }
+  shell.parts = [
+    {id:"west",kind:"room",source:"script",boxes:[[0,1,1,19,18,20]]},
+    {id:"east",kind:"room",source:"script",boxes:[[20,1,1,39,18,20]]},
+  ];
+  placeInstance(w,{id:"house",objectId:"shell",at:[-1000,-1000,-100],yaw:90});
+  const bulb = box(w,"lamp",3,3,3,20);
+  if (!enclosed) bulb.voxels.fill(0);
+  bulb.voxels[13] = rgba(255,230,200);
+  bulb.parts = [{id:"bulb",kind:"bulb",boxes:[[1,1,1,1,1,1]],source:"script"}];
+  placeInstance(w,{id:"a",objectId:"lamp",at:[-450,0,1200]});
+  return w;
+}
+
+test("room fill follows transformed room boundaries, emitter occlusion, wall reflectance and clip",()=>{
+  const w = indoorScene();
+  const base = {...sky,lamp};
+  const lit = {...base,bounce:1};
+  const a = floor(w,lit);
+  assert.ok(red(a)>red(floor(w,base)));
+  assert.ok(red(a)>red(floor(indoorScene(false,rgba(20,20,20)),lit)));
+  const other:RenderOptions = {...floorView,perspective:{...floorView.perspective!,eye:[50,1300,300]}};
+  assert.deepEqual(renderWorld(w,{...other,lighting:lit}),renderWorld(w,{...other,lighting:base}));
+  assert.equal(floor(w,lit,[-100,900]),floor(w,base,[-100,900]));
+  const sealed = indoorScene(true);
+  assert.equal(floor(sealed,lit),floor(sealed,sky));
+  const inspect = (world: World) => JSON.parse(sceneLighting(world,sky,{action:"list",objectId:"lamp"}).text).rows[0];
+  const trapped = inspect(sealed);
+  assert.equal(trapped.on,0);
+  assert.equal(trapped.sampleInstance,"a");
+  assert.deepEqual(trapped.escapeAtHalfMetre[0],{centerMetres:[-.375,.075,1.275],down:false,lower:0,upper:0});
+  assert.equal(inspect(w).escapeAtHalfMetre[0].down,true);
+  const simple = room();
+  assert.deepEqual(renderWorld(simple,{...floorView,lighting:lit}),renderWorld(simple,{...floorView,lighting:base}));
+});
+
+test("preview ceilings are indoor backgrounds only and changing rooms refreshes a warm renderer",()=>{
+  const w = indoorScene();
+  const render = rendererForSnapshot(w);
+  const lighting = sceneLighting(w,{...sky,lamp},{action:"adjust",ceilings:true,bounce:.75}).preview!;
+  const off = {...lighting,ceilings:false};
+  const up:RenderOptions = {size:[1,1],perspective:{...floorView.perspective!,pitch:90}};
+  const a = render({...up,lighting});
+  assert.ok(a.pixels[0]);
+  assert.equal(a.meta.opaquePixels,0);
+  assert.equal(render({...up,lighting:off}).pixels[0],0);
+  assert.deepEqual(render({...up,lighting}),a);
+  assert.equal(render({...up,lighting,clip:[0,1500]}).pixels[0],0);
+  assert.equal(render({...up,lighting,perspective:{...up.perspective!,eye:[0,0,2300]}}).pixels[0],0);
+  assert.deepEqual(render({size:[24,24],camera:"iso",lighting}),render({size:[24,24],camera:"iso",lighting:off}));
+  assert.deepEqual(renderComparison(w,w,{...up,lighting}),renderComparison(w,w,up));
+  assert.deepEqual(render({...floorView,lighting}),render({...floorView,lighting:off}));
+  for (const patch of [{bounce:-.01},{bounce:2.1},{bounce:NaN},{ceilings:"on"}]) {
+    assert.throws(()=>sceneLighting(w,sky,{action:"adjust",...patch}));
+  }
+});

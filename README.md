@@ -113,6 +113,12 @@ can carry forward the previous request, photos and current revision marks.
   brightens even a shaded face. **Sun strength** controls direct light
   from the chosen direction. Moving the clock resets fill, sun and haze.
   Daylight starts without haze for interiors.
+- In rooms, choose **Night** and turn on the fixtures. New lighting setups
+  add warm fill from nearby lamps inside each annotated room. Under **Fine
+  lighting controls**, **Room bounce** adjusts the strength and **Preview
+  ceilings indoors** covers missing sky-facing ceilings in Walk and Fly.
+  These controls appear with room annotations. Older saved lighting keeps
+  its original appearance until you choose a preset or enable the effects.
 - For a lamp, select a bulb with **Part** on a placed model, then click
   **Use …** in Light. In the apartment kitchen, try the pendant's
   `pendant:bulb` part and lower Sky fill to about 53%. Toggle the lamp
@@ -136,7 +142,9 @@ can carry forward the previous request, photos and current revision marks.
   at power 1.2 and check the result from here.” Ash can tune cloud scale
   and opacity, stars, horizon and overhead colours, and inspect its preview.
   Click **Preview lighting** on the reply to try the result, or **Undo
-  lighting preview** to return to the previous settings.
+  lighting preview** to return to the previous settings. If a lamp seems
+  trapped, ask Ash to check how much light escapes the fixture, inspect
+  the bulb annotation and preview a corrected emitter before remodelling.
 - **Light → Save for scene** stores the light setup, model rules and
   switches in this project's `lighting.json`. **Restore scene** returns to
   the saved default, which is loaded on project open. Existing projects

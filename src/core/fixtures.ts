@@ -3,7 +3,7 @@ import type { Lamp, Lighting } from "./lighting.ts";
 import type { PartBox } from "./semantic.ts";
 import type { World } from "./model.ts";
 
-export const daylight: Lighting = {sky:.78,sun:.52,azimuth:310,elevation:40,haze:0,shadows:true};
+export const daylight: Lighting = {sky:.78,sun:.52,azimuth:310,elevation:40,haze:0,shadows:true,bounce:1,ceilings:true};
 export interface FixtureRule {
   objectId: string;
   parts?: string[];

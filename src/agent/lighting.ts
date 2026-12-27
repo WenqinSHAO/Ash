@@ -1,6 +1,7 @@
 import { adjustEnvironment } from "../core/environment.ts";
 import { lampsOf, lightTargets, switchFixtures, withLamps, type FixtureRule } from "../core/fixtures.ts";
 import { brightRegions, validateLighting, type Lighting } from "../core/lighting.ts";
+import { inspectFixture } from "../core/render.ts";
 import type { World } from "../core/model.ts";
 
 function groupBy<T>(items: T[], key: (item:T)=>string) {
@@ -31,13 +32,20 @@ export function sceneLighting(world: World, current: Lighting, args: Record<stri
       const group = groups.get(id) ?? [];
       const obj = world.objects[id];
       const rule = current.rules?.find(r=>r.objectId===id);
+      const sample = objectId && group[0];
+      const escape = sample ? inspectFixture(world,
+        switchFixtures(withLamps(current,lampsOf(current).filter(l=>l.instanceId===sample.instanceId)),[sample],true,1),
+        sample.instanceId) : undefined;
       return {id,count:models.get(id),on:group.filter(f=>enabled.has(f.instanceId)).length,
         source:rule ?? (group[0]?.automatic ? "inferred" : group[0]?.parts ?? null),
         ...(objectId ? {size:[obj.w,obj.d,obj.h],parts:obj.parts?.map(p=>p.id).slice(0,40),
+          ...(sample ? {sampleInstance:sample.instanceId,escapeAtHalfMetre:escape} : {}),
           inferredBoxes:group[0]?.automatic && !rule ? brightRegions(obj) : undefined} : {})};
     });
     const {sky,sun,azimuth,elevation,haze,shadows} = current;
-    return {text:JSON.stringify({sky,sun,azimuth,elevation,haze,shadows,environment:current.environment ?? null,rows,
+    const rooms = world.instances.reduce((n,i)=>n+(world.objects[i.objectId].parts?.filter(p=>p.kind==="room").length ?? 0),0);
+    return {text:JSON.stringify({sky,sun,azimuth,elevation,haze,shadows,roomAnnotations:rooms,
+      bounce:current.bounce ?? 0,ceilings:current.ceilings ?? false,environment:current.environment ?? null,rows,
       nextOffset:offset+rows.length<ids.length ? offset+rows.length : undefined})};
   }
 
@@ -65,7 +73,7 @@ export function sceneLighting(world: World, current: Lighting, args: Record<stri
       preview = switchFixtures(preview,[target],prior.some(l=>l.on),prior[0].power);
     }
   } else if (action === "adjust") {
-    const patch = Object.fromEntries(Object.entries(args).filter(([k])=>["sky","sun","haze","azimuth","elevation","shadows"].includes(k)));
+    const patch = Object.fromEntries(Object.entries(args).filter(([k])=>["sky","sun","haze","azimuth","elevation","shadows","bounce","ceilings"].includes(k)));
     if (on !== undefined || power !== undefined) {
       if ((on!==undefined && typeof on!=="boolean") ||
           (power!==undefined && (typeof power!=="number" || !(power>=0 && power<=3)))) throw Error("Invalid switch or power");
@@ -90,6 +98,6 @@ export function sceneLighting(world: World, current: Lighting, args: Record<stri
     preview = {...preview,...patch};
   } else throw Error("Expected list, classify or adjust");
   preview = validateLighting(preview);
-  return {preview,text:JSON.stringify({preview:true,environment:preview.environment,fixtures:lightTargets(world,preview).length,
+  return {preview,text:JSON.stringify({preview:true,bounce:preview.bounce,ceilings:preview.ceilings,environment:preview.environment,fixtures:lightTargets(world,preview).length,
     enabled:lampsOf(preview).filter(l=>l.on && l.power).length,classified:preview.rules?.length ?? 0})};
 }

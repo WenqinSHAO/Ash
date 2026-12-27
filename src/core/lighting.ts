@@ -19,6 +19,8 @@ export interface Lamp {
 }
 export interface Lighting {
   environment?: Environment;
+  bounce?: number;
+  ceilings?: boolean;
   sky: number;
   sun: number;
   azimuth: number;
@@ -38,12 +40,20 @@ export function validateLighting(value: unknown): Lighting {
     return typeof s === "string" && s.length > 0 && s.length <= 160 && !/[\x00-\x1f]/.test(s);
   }
   if (!value || typeof value !== "object") throw Error("Expected lighting settings");
-  const {sky,sun,azimuth,elevation,haze,shadows,lamp,lamps,rules,environment} = value as Lighting;
+  const {sky,sun,azimuth,elevation,haze,shadows,lamp,lamps,rules,environment,bounce,ceilings} = value as Lighting;
   if (!range(sky,0,1.5) || !range(sun,0,1.5) || !range(azimuth,0,360) ||
       !range(elevation,5,90) || !range(haze,0,1) || typeof shadows !== "boolean") {
     throw Error("Invalid sky, sun or haze settings");
   }
   const settings: Lighting = {sky,sun,azimuth,elevation,haze,shadows};
+  if (bounce !== undefined) {
+    if (!range(bounce,0,2)) throw Error("Indoor bounce must be between 0 and 2");
+    settings.bounce = bounce;
+  }
+  if (ceilings !== undefined) {
+    if (typeof ceilings !== "boolean") throw Error("Expected a ceiling switch");
+    settings.ceilings = ceilings;
+  }
   if (environment !== undefined) settings.environment = environmentSettings(environment);
   if (lamps !== undefined && (!Array.isArray(lamps) || lamps.length>1024 || lamp !== undefined)) {
     throw Error("Expected at most 1024 light anchors");
@@ -217,7 +227,7 @@ const byte = (n: number) => Math.min(255,Math.round(n));
 // Shade a voxel face once per lighting setup. Blocky, camera-independent light samples
 // keep surfaces stable in motion. Haze is evaluated per ray after the cache.
 export function makeShader(items: RenderItem[], metres: number, light: Lighting | undefined,
-    lamps: Source[], blocked?: Blocked) {
+    lamps: Source[], blocked?: Blocked, bounce?: (p:Vec3)=>Vec3 | undefined) {
   const palette = light?.environment && skyPalette(light.environment);
   const horizon = palette?.horizon ?? rgba(184,207,224);
   const warmSun = palette?.warmth ?? 0;
@@ -254,10 +264,11 @@ export function makeShader(items: RenderItem[], metres: number, light: Lighting 
         }
       }
     }
+    const fill = bounce?.(point);
     const lit = rgba(
-      byte(red(color)*(sky*(.97-.26*night)+direct*(1.08+.28*warmSun)+warm)+glow*210),
-      byte(green(color)*(sky*(1-.12*night)+direct*(1-.13*warmSun)+warm*.68)+glow*145),
-      byte(blue(color)*(sky*(1.06+.29*night)+direct*(.84-.35*warmSun)+warm*.36)+glow*64));
+      byte(red(color)*(sky*(.97-.26*night)+direct*(1.08+.28*warmSun)+warm+(fill?.[0] ?? 0))+glow*210),
+      byte(green(color)*(sky*(1-.12*night)+direct*(1-.13*warmSun)+warm*.68+(fill?.[1] ?? 0))+glow*145),
+      byte(blue(color)*(sky*(1.06+.29*night)+direct*(.84-.35*warmSun)+warm*.36+(fill?.[2] ?? 0))+glow*64));
     // Bound a long walk across a large city. Start filling near the new
     // viewpoint after saturation so the cache cannot freeze on old streets.
     if (entries >= 150_000) {

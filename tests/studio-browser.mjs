@@ -150,6 +150,7 @@ try {
   await until("vpCanvas.width===480 && performance.getEntriesByType('resource').some(e=>e.name.includes('fov=61') && e.name.includes('w=480')) && !viewPhoto.hidden && viewPhoto.naturalWidth");
   await click("#lightButton");
   await click("#daylight");
+  assert.ok(await run("roomTools.hidden"));
   await until("vpStats.innerText.endsWith(' · lit')");
   await run("clock.value='17.75'; clock.dispatchEvent(new Event('input')); cloudCover.value=62; cloudCover.dispatchEvent(new Event('input'))");
   await until("clockValue.textContent==='17:45' && cloudValue.textContent==='62%' && !cloudControl.hidden && vpCanvas.width===480 && performance.getEntriesByType('resource').some(e=>e.name.includes('w=480') && e.name.includes('17.75') && e.name.includes('0.62'))");
@@ -367,16 +368,16 @@ try {
   await click(".light-preview");
   await until("vpStats.innerText.includes('128 lights')");
   turns.push([
-    ["scene_lighting",{action:"adjust",environment:{hour:22,clouds:.2,stars:.85}}],
+    ["scene_lighting",{action:"adjust",bounce:.7,ceilings:false,environment:{hour:22,clouds:.2,stars:.85}}],
     ["render_view",{camera:"user",appearance:"environment",size:[160,120]}],
   ]);
   await run("chatInput.value='Preview a starry night'; chatInput.dispatchEvent(new Event('input')); sendBtn.click()");
   await until("document.querySelectorAll('.light-preview').length===2");
   await run("document.querySelectorAll('.light-preview')[1].click()");
-  await until("!lightTools.hidden && clockValue.textContent==='22:00' && showSky.checked && cloudValue.textContent==='20%'");
+  await until("!lightTools.hidden && clockValue.textContent==='22:00' && showSky.checked && cloudValue.textContent==='20%' && bounceValue.textContent==='70%' && !ceilings.checked");
   assert.equal(app.store.loadSceneLight().lighting.environment.hour,12);
   await run("document.querySelectorAll('.light-preview')[1].click()");
-  await until("!lightTools.hidden && clockValue.textContent==='12:00' && vpStats.innerText.includes('128 lights')");
+  await until("!lightTools.hidden && clockValue.textContent==='12:00' && bounceValue.textContent==='100%' && ceilings.checked && vpStats.innerText.includes('128 lights')");
   assert.deepEqual(errors,[]);
   console.log("Studio passed · brief, plan, Walk/Fly, time of day, opaque and transparent sky exports, lighting, lamp, fixture batch, agent lighting preview, stable stats, smoothing, bookmarks, overlay, PNG, scoped comment, picks, separate outlines, item comparison, accept, reject, step progression");
 } finally {
