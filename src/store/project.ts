@@ -68,6 +68,7 @@ export interface ChatMessage {
   alignment?:import("../agent/alignment.ts").AlignmentFeedback;
   workspaceStep?: {planId:string;subtaskId:string};
   viewTitles?:string[];
+  viewRefs?:string[];
   lightPreview?: boolean;
   id: string;
   role: "user" | "assistant";

@@ -2064,3 +2064,63 @@ test("alignment checks stay local, preserve exceptions and recall exact picks wi
   assert.equal(step.run.modelCalls?.[0].images,1);
   assert.equal(step.run.sceneContext?.alignmentBytes,undefined);
 });
+
+test("illustrated alignment fits square renders, tolerates verbose captions and verifies both sides",async()=>{
+  const {alignmentFeedback}=await import("../src/agent/alignment.ts");
+  const store=tempStore(),ref=markImage(store);
+  await setupAcceptedCube(store,"chair");
+  const w=store.loadCurrentWorld(),snapshot=store.snapshotId();
+  changeMarks(store,w,{ref,action:"save",label:"Backrest",shape:"point",points:[[400,300]],intent:"layout"});
+  const offer={viewId:"view-2",ref,title:"Seat",reason:"The back of the chair. ".repeat(24),
+    uncertainty:"The photo crops the feet. ".repeat(15)};
+  const share=(...landmarks:unknown[])=>({name:"present_alignment",args:{...offer,landmarks}});
+  const a={mark:"mark-1",instanceId:"chair#1",note:"Check the seat."},b={at:[150,330],worldMetres:[.5,.5,.1]};
+  const client=new ScriptedClient([
+    {name:"render_view",args:{of:"base",view:"top",target:[.5,.5,0],widthMetres:2,size:[640,640]}},
+    share({...a,instanceId:"absent"}),share({...a,partId:"absent"}),share({...b,at:[1050,50]}),
+    share({...a,mark:"mark-77"}),share(a,b),"Compare A and B."
+  ]);
+  const result=await runAgentTurn({store,userText:"/compare "+ref,client});
+  assert.deepEqual(result.run.toolCalls.map(c=>!!c.error),[false,true,true,true,true,false]);
+  const view=result.run.presentation!.views[0],links=view.alignment!.landmarks!;
+  assert.equal(links.length,2);
+  assert.equal(links[0].source,"Ash");
+  assert.deepEqual(links[0].target,{instanceIds:["chair#1"]});
+  assert.deepEqual(links[1].bounds.min,b.worldMetres);
+  assert(view.camera.projection!=="perspective" && view.camera.scalePxPerM===300);
+  assert(view.reason.length<=400 && view.alignment!.uncertainty!.length<=240);
+  const input={ref,snapshot,gestures:[],runId:result.runId,index:0,letter:"B",target:"fake"};
+  const {invitation:invite,pairs}=alignmentFeedback(store,input);
+  assert(invite);
+  assert.deepEqual(pairs?.map(p=>p.letter),["A","B"]);
+  assert.equal(invite.mark,undefined);
+  assert.deepEqual(invite.landmark?.target,{worldMetres:b.worldMetres});
+  assert.throws(()=>alignmentFeedback(store,{...input,letter:"C"}));
+  assert.equal(store.loadAnnotations().marks.length,1);
+  assert.equal(store.snapshotId(),snapshot);
+});
+
+test("a text-only comparison supplies a labelled fallback and never invents model links",async()=>{
+  const {reviewPresentation,alignmentFeedback}=await import("../src/agent/alignment.ts");
+  const store=tempStore(),ref=markImage(store);
+  await setupAcceptedCube(store,"chair");
+  const world=store.loadCurrentWorld(),snapshot=store.snapshotId();
+  const [id]=changeMarks(store,world,{ref,action:"save",label:"Seat",shape:"point",points:[[50,10]],
+    intent:"layout",target:{instanceIds:["chair#1"]}});
+  const version=store.loadAnnotations().version;
+  const manual={ref,snapshot,gestures:[],mark:id,version};
+  assert.equal(alignmentFeedback(store,manual).mark,id);
+  assert.equal(alignmentFeedback(store,manual).pairs?.[0].source,"Linked");
+  assert.throws(()=>alignmentFeedback(store,{...manual,version:version-1}));
+  const client=new ScriptedClient(["Check mark-1."]);
+  const result=await runAgentTurn({store,userText:"/compare "+ref,client});
+  const view=reviewPresentation(store,result.run)!.views[0];
+  assert.equal(view.path,result.run.comparison?.frame?.path);
+  assert.match(view.reason,/Studio overview/);
+  assert.equal(view.alignment?.landmarks?.[0].source,"Linked");
+  assert.equal(result.run.toolCalls.length,0);
+  assert.equal(client.seen.length,1);
+  assert.equal(store.getRun(result.runId)!.presentation!.views[0].alignment?.landmarks,undefined);
+  changeMarks(store,world,{ref,id,action:"save",label:"Replacement"});
+  assert.throws(()=>alignmentFeedback(store,{ref,snapshot,gestures:[],runId:result.runId,index:0,letter:"A"}));
+});

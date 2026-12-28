@@ -42,7 +42,7 @@ type Scope={world:World;marks:Mark[];focus:ReturnType<typeof sceneFocus>;selecti
 // overlap, then nearby objects. Never merge disjoint picks into one huge box.
 export function alignmentLeads({world,marks,focus,selections,feedback,snapshot,revision}:Scope) {
   if(snapshot!==feedback.snapshot)return;
-  const mark=marks.find(m=>m.ref===feedback.ref && m.id===feedback.invitation?.mark);
+  const mark=marks.find(m=>m.ref===feedback.ref && m.id===(feedback.mark??feedback.invitation?.mark));
   if(mark && mark.source!=="suggested" &&
     (mark.decision==="intentional" || ["inspire","appearance","invent"].includes(mark.intent)))return;
   // Check for displaced or conflicting named strips even when the second

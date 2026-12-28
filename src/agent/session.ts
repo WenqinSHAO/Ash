@@ -197,6 +197,19 @@ export class TurnSession {
     this.deliveredRenders.add(path);
     return "comparison";
   }
+  ensureComparison(ref:string,mark?:string) {
+    if(this.views.some(v=>v.alignment?.ref===ref))return;
+    const frame=this.inspected.get("comparison");
+    if(!frame || !this.deliveredRenders.has(frame.path))return;
+    const view=offerView(frame,{title:"Scene overview",reason:"Studio overview for inspection. Ash did not select a matching view."});
+    view.alignment={ref};
+    const m=mark && this.store.loadAnnotations().marks.find(m=>m.id===mark && m.ref===ref);
+    if(m)view.alignment.mark={id:m.id,label:m.label,shape:m.shape,points:m.points};
+    const same=this.views.findIndex(v=>v.path===frame.path && !v.alignment);
+    if(same>=0)this.views[same]=view;
+    else if(this.views.length<4)this.views.push(view);
+    else this.views[3]=view;
+  }
   private readonly inspected=new Map<string,InspectedView>();
   readonly deliveredRenders=new Set<string>();
   readonly views:PresentedView[]=[];
@@ -1667,7 +1680,7 @@ export class TurnSession {
           const view=offerView(this.inspected.get(String(args.viewId)),args);
           if(!this.deliveredRenders.has(view.path))return err("Inspect this frame in a separate call before presenting it.");
           if(this.views.some(v=>v.path===view.path))return err("Already offered this view.");
-          if(name==="present_alignment")view.alignment=alignmentOffer(args,this.store,this.seenReferences);
+          if(name==="present_alignment")view.alignment=alignmentOffer(args,this.store,this.seenReferences,this.baseWorld);
           this.views.push(view);
           return ok("View offered in chat. The user chooses when to open it.");
         } catch(e) {return err(e instanceof Error?e.message:String(e));}

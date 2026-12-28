@@ -23,6 +23,8 @@ const turns = [
   ],
   [
     ["present_alignment",{viewId:"comparison",ref:"ref-0001",mark:"mark-1",title:"Floor match",
+        landmarks:[{mark:"mark-1",instanceId:"floor",note:"Look at the floor."},
+          {at:[120,230],worldMetres:[.5,.4,0],note:"Check this corner."}],
         reason:"I matched the floor boundaries.",uncertainty:"The top edge is unclear.",question:"Which corner?"}],
   ],
   [],
@@ -43,9 +45,10 @@ const turns = [
 const app = await startAppServer({ projectDir:path.join(tmp,"studio"), mock:true, port:0,
   makeClient() {
     const calls = turns.shift() ?? [];
+    const answer=calls[0]?.[0]==="present_alignment"?"Check mark-1. "+"A long explanation. ".repeat(32):"Done.";
     return { model:"scripted", backend:"scripted", async chat() {
       const next = calls.shift();
-      if (!next) return {content:"Done.",toolCalls:[],finish:"stop"};
+      if (!next) return {content:answer,toolCalls:[],finish:"stop"};
       const [name,args] = next;
       return {content:"",finish:"tool_calls",toolCalls:[{id:"t"+calls.length,type:"function",
         function:{name,arguments:JSON.stringify(args)}}]};
@@ -157,11 +160,33 @@ try {
   await run("const lookup=document.querySelector('#tabBody input[type=search]');lookup.value='corner';lookup.dispatchEvent(new Event('input'))");
   await until("document.querySelector('#tabBody button')?.innerText.includes('Corner')");
   await click("#tabBody button");
-  await until("markEditor.open && markLabel.value==='Corner'");
-  await click("#markCite");
-  await until("chatInput.value.includes('mark-2') && !markEditor.open");
-  assert.equal(await run("document.querySelectorAll('.chip img').length"),0);
-  await run("chatInput.value='';chatInput.blur()");
+  await until("!markEditor.open && !alignment.hidden && composerChips.innerText.includes('mark-2')");
+  await click("#alignBrowse");
+  await until("alignList.children.length===2 && !alignList.hidden");
+  await click("#alignList button:nth-child(2)");
+  await click("#alignAdjust");
+  await until("!alignEdit.hidden && alignLabel.value==='Corner'");
+  await until("alignment.querySelector('.frame').clientWidth>80 && !!alignment.querySelector('circle')");
+  const control=await run("alignment.querySelector('circle').getBoundingClientRect().toJSON()");
+  for(const [type,dx] of [["mousePressed",0],["mouseMoved",-20],["mouseReleased",-20]]) {
+    await send("Input.dispatchMouseEvent",{type,button:"left",clickCount:1,
+      x:control.x+control.width/2+dx,y:control.y+control.height/2});
+  }
+  await click('[data-tab="instances"]');
+  await click('[data-instance="floor"]');
+  await until("!!alignTargets.querySelector('button')");
+  await click("#alignTargets button");
+  await run("alignNote.value='The far corner';alignSave.click()");
+  await until("alignEdit.hidden && tourReason.textContent.includes('The far corner')");
+  assert.equal(app.store.loadAnnotations().marks[1].note,"The far corner");
+  assert(app.store.loadAnnotations().marks[1].points[0][0]<630);
+  assert(!await run("composerChips.innerText.includes('R1')"));
+  assert.deepEqual(app.store.loadAnnotations().marks[1].target.instanceIds,["floor"]);
+  await click('[data-instance="floor"]');
+  await until("!composerChips.querySelector('.sel')");
+  await click('[data-tab="references"]');
+  await click("#tourClose");
+  await until("alignment.hidden && !markEditor.open");
   await click(".ref-item");
   await until("markEditor.open && markFrame.clientWidth>150");
   await click('#markTools [data-shape="polygon"]');
@@ -243,8 +268,19 @@ try {
   await click("#alignAsk");
   await run("sendBtn.click()");
   await until("messages.querySelectorAll('.show-view').length===3");
+  await until("messages.querySelectorAll('.match-card img').length===2 && [...messages.querySelectorAll('.match-card img')].every(i=>i.naturalWidth)");
+  assert.equal(await run("messages.querySelector('.match-report').open"),false);
   await run("Array.from(messages.querySelectorAll('.show-view')).at(-1).click()");
   await until("tourTitle.innerText==='Floor match' && tourReason.innerText.includes('Which corner?')");
+  await click("#tourLinks button:nth-child(2)");
+  await until("tourDetail.innerText.includes('Check this corner') && composerChips.innerText.includes('alignment B')");
+  await click(".match-report summary");
+  await click(".match-report .mark-link");
+  await until("!markEditor.open && tourDetail.innerText.includes('Look at the floor') && composerChips.innerText.includes('alignment A')");
+  await click(".match-report summary");
+  await click("#tourFocus");
+  await until("tourOverlay.innerText==='Plan overlay' && !tourFocus.hidden");
+  await click("#tourHome");
   await click("#tourOverlay");
   await until("!viewPhoto.hidden && viewPhoto.naturalWidth");
   await click("#tourOverlay");
@@ -273,6 +309,7 @@ try {
   const feedback=app.store.loadChat().messages.findLast(m=>m.role==="user");
   assert.equal(feedback.alignment.gestures.length,2);
   assert.equal(feedback.alignment.invitation.mark,"mark-1");
+  assert.equal(feedback.alignment.invitation.landmark.letter,"A");
   assert.equal(feedback.alignment.gestures[1].shape,"box");
   assert(Math.abs(feedback.alignment.gestures[0].points[0][0]-200)<8);
   assert.deepEqual(feedback.referenceIds,["ref-0001"]);

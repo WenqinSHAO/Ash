@@ -730,7 +730,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
   const { text: contextText, sizes } = draft ? {
     text:inlineText,sizes:{overviewBytes:0,historyBytes:0,briefBytes:0,referenceBytes:Buffer.byteLength(JSON.stringify(draft)),contextBytes:Buffer.byteLength(inlineText)}
   } : buildContextText({
-    proposals: proposalsBefore, history, focus, markHints:[alignment?.invitation?.mark ?? "",...(workspace?.markHints ?? [])], procedureHints:planReason || compare ? "" : programs.context(),
+    proposals: proposalsBefore, history, focus, markHints:[alignment?.mark ?? alignment?.invitation?.mark ?? "",...(alignment?.pairs?.map(p=>p.mark??"")??[]),...(workspace?.markHints ?? [])], procedureHints:planReason || compare ? "" : programs.context(),
     ...(link ? {linkedWorkspace:"Related to ["+link.plan.subtasks[link.index].id+"] "+link.plan.subtasks[link.index].title+
       ". Only address the user's request. This does not run or advance the step.\n"+workspace!.context()} : {}),
     suggestionHints: hints.length ? "Temporary candidates (verify with query_scene using candidateId)\n" +
@@ -1240,9 +1240,10 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
   }
 
   const assistantText = answer || (proposal ? "Proposal submitted for review." : "Done.");
+  if(compare && !error)session.ensureComparison(compare,opts.userText.match(/\bmark-\d+\b/)?.[0]);
   const presentation=session.views.length && !error ? {snapshot:baseSnapshot,revision:baseRevision,views:session.views}:undefined;
   const assistantMessage: ChatMessage = {
-    ...(presentation?{viewTitles:presentation.views.map(v=>v.alignment?"Align · "+v.title:v.title)}:{}),
+    ...(presentation?{viewRefs:presentation.views.map(v=>v.alignment?.ref??""),viewTitles:presentation.views.map(v=>v.alignment?"Align · "+v.title:v.title)}:{}),
     ...(workspaceStep ? {workspaceStep} : {}),
     ...(lightPreview && !error ? {lightPreview:true} : {}),
     id: newId("m"),

@@ -1,5 +1,6 @@
 // A camera is proposed by referring to a render the agent actually received.
 // Store just the frames chosen for presentation, never a bitmap in chat.
+import {shortText} from "./landmarks.ts";
 import type { Lighting } from "../core/lighting.ts";
 import type { World } from "../core/model.ts";
 import type { RenderMeta } from "../core/render.ts";
@@ -43,13 +44,17 @@ export function inspectedView(meta:RenderMeta,mpu:number,path:string,clip:unknow
 export function offerView(view:InspectedView|undefined,args:Args):PresentedView {
   if(!view) throw Error("Choose a nonempty viewId returned by render_view of base earlier this turn.");
   const c=view.camera;
-  if(c.width*3!==c.height*4 || (c.projection!=="perspective" && c.clipMetres && c.clipMetres[0]!==0))
+  if(c.projection!=="perspective" && c.width*3!==c.height*4) {
+    // Preserve the full inspected area at uniform scale, adding context around it.
+    view={...view,camera:{...c,width:800,height:600,scalePxPerM:c.scalePxPerM*Math.min(800/c.width,600/c.height)}};
+  }
+  if(c.projection==="perspective" ? c.width*3!==c.height*4 : c.clipMetres && c.clipMetres[0]!==0)
     throw Error("Use Studio's 4:3 aspect (480 by 360) and omit clip or start it at zero.");
   function field(key:string,max:number) {
     const value=args[key];
-    if(typeof value!=="string" || !value.trim() || value.length>max)
+    if(typeof value!=="string" || !value.trim())
       throw Error("Give a "+key+" of 1–"+max+" characters.");
-    return value.trim();
+    return shortText(value,max);
   }
   return {...view,title:field("title",72),reason:field("reason",400)};
 }

@@ -1,5 +1,6 @@
+import {candidateLandmarks} from "../agent/landmarks.ts";
 import { compareMarks, comparisonImage } from "../agent/comparison.ts";
-import { alignmentFeedback,matchesOfferedMark } from "../agent/alignment.ts";
+import { alignmentFeedback,reviewPresentation } from "../agent/alignment.ts";
 import { changeMarks, evidence, searchMarks } from "../agent/annotations.ts";
 // M1 app server: serves the browser app, project state, chat, review actions,
 // uploads, preview/reference images and live viewport renders.
@@ -971,16 +972,22 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         return;
       }
       if (url.pathname === "/api/presentation") {
-        const presentation=store.getRun(url.searchParams.get("runId")??"")?.presentation;
-        if(!presentation)throw new HttpError(404,"Presentation unavailable.");
-        if(presentation.snapshot!==store.snapshotId())throw new HttpError(409,"The scene has changed since Ash inspected this view.");
-        if(presentation.views.some(v=>v.registration || v.alignment?.mark)) {
-          const book=store.loadAnnotations();
-          for(const v of presentation.views) {
-            if(v.registration && v.registration.version!==book.version)delete v.registration;
-            if(v.alignment && !matchesOfferedMark(v.alignment,book.marks))throw new HttpError(409,"The referenced mark changed. Ask for a new comparison.");
-          }
+        const run=store.getRun(url.searchParams.get("runId")??"");
+        if(!run?.presentation)throw new HttpError(404,"Presentation unavailable.");
+        // Chat shows the original render, even when the live scene has moved on.
+        const frame=url.searchParams.get("frame");
+        if(frame!==null) {
+          const file=run.presentation.views[Number(frame)]?.path;
+          if(!file || !/^renders\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+\.png$/.test(file))
+            throw new HttpError(404,"Missing view.");
+          res.writeHead(302,{Location:"/"+file,"Cache-Control":"no-store"});
+          res.end();
+          return;
         }
+        let presentation;
+        try {presentation=reviewPresentation(store,run);}
+        catch(e) {throw new HttpError(409,e instanceof Error?e.message:"Reopen alignment.");}
+        if(!presentation)throw new HttpError(409,"The scene has changed since Ash inspected this view.");
         sendJson(res,200,presentation);
         return;
       }
@@ -1009,6 +1016,15 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       if (url.pathname === "/annotations.js" || url.pathname === "/alignment.js") {
         res.writeHead(200, { "Content-Type":"text/javascript","Cache-Control":"no-store" });
         res.end(url.pathname==="/alignment.js"?alignmentModule:annotationModule);
+        return;
+      }
+      if (url.pathname === "/api/annotations/focus") {
+        const {version,marks}=store.loadAnnotations();
+        const mark=marks.find(m=>m.id===url.searchParams.get("id"));
+        if(!mark)throw new HttpError(404,"This mark is no longer available.");
+        const world=store.loadCurrentWorld();
+        sendJson(res,200,{ref:mark.ref,projectId:path.basename(projectDir),snapshot:store.snapshotId(),version,
+          mark:evidence(mark,world),landmarks:candidateLandmarks(mark.id,world,[mark],"")});
         return;
       }
       if (url.pathname === "/api/annotations/search") {

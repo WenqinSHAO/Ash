@@ -77,7 +77,7 @@ body.linking-mark :is(section.chat,#reviewPanel,#viewModes,#fixtureTools,#lightB
 @media(max-width:760px){#markEditor .work{grid-template-columns:1fr;grid-template-rows:55% 45%}#markEditor .panel{border-top:1px solid var(--line)}#markEditor .bar{padding:6px;gap:3px}#markEditor button{padding:4px 6px}}
 `;
 
-function selectionTarget({raw,pin,hits}) {
+export function selectionTarget({raw,pin,hits}) {
   if(pin) return {instanceIds:[pin.instanceId],worldMetres:pin.worldMetres};
   if(raw.kind==="group") return {groupId:raw.groupId};
   if(raw.kind==="part") return {objectId:raw.objectId,partId:raw.partId,...(raw.instanceId?{instanceIds:[raw.instanceId]}:{})};
@@ -90,7 +90,7 @@ function describe(t) {
   return [t.groupId,t.objectId,t.partId,t.instanceIds?.join(", "),t.worldMetres?.map(n=>Number(n.toFixed(3))).join(", ")].filter(Boolean).join(" · ");
 }
 
-export function createAnnotations({state,fetchJson,refreshState,toast,attach,compare,pickScene}) {
+export function createAnnotations({locate,state,fetchJson,refreshState,toast,attach,compare,pickScene}) {
   const dialog=document.createElement("dialog");
   dialog.id="markEditor";
   dialog.setAttribute("aria-label","Reference annotations");
@@ -862,7 +862,7 @@ export function createAnnotations({state,fetchJson,refreshState,toast,attach,com
           const b=document.createElement("button");
           b.textContent=m.ref+" · "+m.label;
           b.style.cssText="overflow-wrap:anywhere;text-align:left";
-          b.onclick=()=>open(state.data.references.find(r=>r.id===m.ref),m.id);
+          b.onclick=()=>locate(m.id);
           results.append(b);
         }
         if(page.nextOffset) {
@@ -882,16 +882,6 @@ export function createAnnotations({state,fetchJson,refreshState,toast,attach,com
     };
     wrap.append(input,results);
     return wrap;
-  }
-  async function locate(id) {
-    const project=state.data.project.id;
-    try {
-      const result=await fetchJson("/api/annotations/search?q="+encodeURIComponent(id));
-      if(project!==state.data.project.id)return;
-      const match=result.marks.find(m=>m.id===id);
-      if(!match) return toast("This reference mark is no longer available.",true);
-      await open(state.data.references.find(r=>r.id===match.ref),id);
-    } catch(e) { toast(e.message,true); }
   }
   return {open,reset,searchBox,locate,returnToMark};
 }

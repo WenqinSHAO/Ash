@@ -77,3 +77,39 @@ if(fs.existsSync(home) && ProjectStore.readOnly(home).info().currentRevision>=20
   assert(leads.overlapXY.includes("monitor-blue#1"));
   assert(![...leads.overlapXY,...leads.near].includes("bed-double#1"));
 } else console.log("Skipping missing apartment archive.");
+
+// Presentation regression. Use the actual first square view and oversized
+// explanations. Reuse snapshot evidence in memory even if the build progressed.
+const matchId="run-my75ea75-1732";
+if(fs.existsSync(root+"/runs/"+matchId+".json")) {
+  const {offerView}=await import("../src/agent/presentation.ts");
+  const {candidateLandmarks}=await import("../src/agent/landmarks.ts");
+  const store=ProjectStore.readOnly(root),run=store.getRun(matchId);
+  const attempts=run.toolCalls.filter(t=>t.name==="present_alignment");
+  const first=attempts[0],render=run.toolCalls.find(t=>t.name==="render_view" &&
+    JSON.parse(t.resultText).viewId===first.arguments.viewId);
+  assert(render);
+  const {target,widthMetres,size:[width,height]}=render.arguments;
+  const {views}=run.presentation;
+  const frame={camera:{width,height,elevation:90,yaw:0,centerMetres:target,scalePxPerM:width/widthMetres},path:"fixture"};
+  const offered=offerView(frame,first.arguments);
+  assert.equal(offered.camera.scalePxPerM,600/widthMetres);
+  assert(offered.reason.length<=400);
+  const book=store.loadAnnotations();
+  const metrics={model:run.model,attempts:attempts.length,failed:attempts.filter(t=>t.error).length,
+    originalCharacters:run.answer.length,originalViewCount:views.length};
+  if(book.version===run.comparison.version) {
+    const {alignmentOffer}=await import("../src/agent/alignment.ts");
+    const world=store.loadWorldAtRevision(run.comparison.revision);
+    const ref=run.comparison.ref;
+    const a=alignmentOffer(first.arguments,store,new Set([ref]),world);
+    assert(a.uncertainty.length<=240 && a.mark.id==="mark-19");
+    const pairs=candidateLandmarks(a.mark.id,world,book.marks.filter(m=>m.ref===ref),run.answer);
+    assert.equal(pairs.length,6);
+    assert.equal(pairs[0].target.groupId,"place-saint-louis");
+    assert.equal(pairs[1].target.partId,"road:saint-honore");
+    assert.equal(pairs.filter(p=>p.source==="Linked").length,1);
+    assert.equal(pairs.filter(p=>p.source==="Candidate").length,5);
+    console.log({...metrics,pairs:pairs.map(p=>[p.mark.id,p.source])});
+  } else console.log(metrics,"Reference marks changed. Skipping reconstructed pairs.");
+}

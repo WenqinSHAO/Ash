@@ -1,6 +1,8 @@
 // The reference stays next to the live canvas. Rough picks belong to the
 // current message only, and use image coordinates independent of zoom.
-export function createAlignment({state,refresh,ask,toast}) {
+import {selectionTarget} from "/annotations.js";
+
+export function createAlignment({state,refresh,ask,toast,redraw,fetchJson,refreshState,locate}) {
   const host=document.querySelector(".viewport-body");
   const side=document.createElement("section");
   side.id="alignment";
@@ -17,15 +19,32 @@ export function createAlignment({state,refresh,ask,toast}) {
     #alignment .surface{flex:1;min-height:0;overflow:auto;display:grid;place-items:safe center}
     #alignment .frame{position:relative;touch-action:none;user-select:none;cursor:crosshair}
     #alignment img,#alignment svg{position:absolute;width:100%;height:100%;inset:0;pointer-events:none}
+    #alignList{overflow:auto;max-height:34%;padding:0 6px}
+    #alignList button {display:block;text-align:left;width:100%;margin-bottom:3px;white-space:normal;overflow-wrap:anywhere}
+    #alignList button[aria-current=true] {border-color:#79ffe4;color:#79ffe4}
+    #alignEdit{overflow:auto;max-height:47%;padding:6px;display:grid;grid-template-columns:1fr auto;gap:4px;font-size:12px}
+    #alignEdit>* {min-width:0}
+    #alignEdit textarea,#alignEdit div,#alignEdit small {grid-column:1/-1}
+    #alignEdit input,#alignEdit select,#alignEdit textarea {background:var(--bg);color:var(--text);border:1px solid var(--line);padding:4px;font:12px system-ui}
+    #alignEdit #alignTarget{overflow-wrap:anywhere}
     #alignment small{padding:5px 8px;color:var(--muted);font:11px/1.35 var(--mono)}
     .chip.ref-pick{border-color:#b78456;color:var(--accent)}
     #tourReason{white-space:pre-line}
     .align-ref{margin:4px 0 0 4px;font-size:11px}
   </style>
   <div class="row"><b></b><button id="alignAsk">Ask Ash to match</button><button id="alignLayout">Stack</button>
-    <button id="alignFit">Fit</button><button id="alignUndo">Undo</button></div>
+    <button id="alignBrowse" aria-expanded="false">Marks</button><button id="alignAdjust" hidden>Edit mark</button><button id="alignFit">Fit</button><button id="alignUndo">Undo</button></div>
+  <div id="alignList" hidden></div>
   <div class="surface"><div class="frame"><img draggable="false" alt="Reference"><svg></svg></div></div>
-  <small>Click a point or drag a box · Scroll to zoom · Shift-drag to pan</small>`;
+  <form id="alignEdit" hidden>
+    <small>Drag vertices to adjust · Select a scene item to link</small>
+    <input id="alignLabel" aria-label="Mark label" required maxlength="80">
+    <select id="alignIntent" aria-label="Fidelity">${["observe","match","layout","appearance","inspire","invent"].map(s=>"<option>"+s+"</option>").join("")}</select>
+    <textarea id="alignNote" aria-label="Mark note" rows="2" maxlength="480" placeholder="Intent or exception"></textarea>
+    <div id="alignTarget"></div><div id="alignTargets"></div>
+    <button class="primary" id="alignSave">Save</button><button id="alignCancel" type="button">Cancel</button>
+  </form>
+  <small id="alignHint">Click a point or drag a box · Scroll to zoom · Shift-drag to pan</small>`;
   host.prepend(side);
   const el=q=>side.querySelector(q);
   const area=el(".surface"),frame=el(".frame"),image=el("img"),svg=el("svg");
@@ -53,8 +72,10 @@ export function createAlignment({state,refresh,ask,toast}) {
       draw("rect",{x:tx,y:ty-13,width:8*label.length+8,height:17,fill:"#191916"});
       draw("text",{x:tx+4,y:ty,fill:color,"font-size":12,"font-family":"monospace"},label);
     }
-    const mark=active?.mark;
-    if(mark)outline(mark.shape,mark.points,mark.id,"#79ffe4");
+    const selected=landmark();
+    const mark=editing?.mark || displayedMark();
+    if(mark)outline(mark.shape,mark.points,selected?active.letter+" · "+mark.id:mark.id,"#79ffe4");
+    if(!editing && selected?.at)outline("point",[selected.at],active.letter,"#79ffe4");
     picks.forEach(({points:p,id})=>outline(p.length===1?"point":"box",p,id,"#ffb579"));
     if(drag?.end)outline("box",[drag.start,drag.end],"R"+next,"#ffb579");
   }
@@ -68,26 +89,193 @@ export function createAlignment({state,refresh,ask,toast}) {
   new ResizeObserver(fit).observe(area);
   image.onload=fit;
   image.onerror=()=>{if(active)toast("Reference unavailable.",true)};
+  // Edits are explicit. Ordinary reference gestures remain temporary.
+  let editing=null;
+  const form=el("#alignEdit");
+  function displayedMark() {return landmark()?landmark().mark:active?.mark}
+  const list=el("#alignList"),browse=el("#alignBrowse");
+  function closeList() {
+    list.hidden=true;
+    browse.setAttribute("aria-expanded","false");
+  }
+  async function browseMarks() {
+    const current=active;
+    if(!current || side.hidden || preventSwitch())return;
+    if(!list.hidden){closeList();return}
+    try {
+      const data=await fetchJson("/api/annotations?ref="+encodeURIComponent(current.ref));
+      if(active!==current || editing || side.hidden || data.projectId!==state.data.project.id ||
+          data.snapshot!==current.snapshot)return;
+      list.replaceChildren();
+      for(const m of data.marks) {
+        const button=document.createElement("button");
+        button.textContent=m.id+" · "+m.label;
+        button.title=[m.source,m.intent,m.note].filter(Boolean).join(" · ");
+        button.setAttribute("aria-current",String(m.id===displayedMark()?.id));
+        button.onclick=()=>{closeList();locate(m.id)};
+        list.append(button);
+      }
+      list.hidden=false;
+      browse.setAttribute("aria-expanded","true");
+    } catch(e){toast(e.message,true)}
+  }
+  browse.onclick=browseMarks;
+  function editButton() {
+    const m=displayedMark();
+    browse.hidden=!!editing || !state.data?.references.find(r=>r.id===active?.ref)?.marks;
+    el("#alignHint").hidden=!!editing;
+    el("#alignAsk").disabled=!!editing;
+    el("#alignUndo").hidden=!!editing;
+    el("#alignAdjust").hidden=!m || !!editing;
+    el("#alignAdjust").textContent=m?"Edit "+m.id:"";
+  }
+  function finishEditing() {
+    editing=null;form.hidden=true;form.inert=false;
+    editButton();
+    paint();
+  }
+  function preventSwitch() {
+    if(!editing)return false;
+    toast("Save or cancel the open mark adjustment first.",true);
+    return true;
+  }
+  function choices() {
+    if(!editing)return;
+    const list=el("#alignTargets");
+    list.replaceChildren();
+    for(const g of state.selections) {
+      const t=selectionTarget(g);
+      if(!t || g.view==="proposal" || g.sceneKey!==active.snapshot)continue;
+      const button=document.createElement("button");
+      button.type="button";button.textContent="Link #"+g.index;button.title=g.summary;
+      button.onclick=()=>{
+        if(editing.mark.planSize && !t.worldMetres)return toast("A plan anchor requires a pin.",true);
+        editing.mark.target=t;
+        editing.relink=true;
+        el("#alignTarget").textContent="Link to #"+g.index+" · "+g.label;
+      };
+      list.append(button);
+    }
+  }
+  el("#alignAdjust").onclick=async()=>{
+    const current=active,id=displayedMark()?.id;
+    if(!id)return;
+    try {
+      const data=await fetchJson("/api/annotations/focus?id="+encodeURIComponent(id));
+      if(current!==active || id!==displayedMark()?.id || side.hidden || data.projectId!==state.data.project.id ||
+         data.snapshot!==active.snapshot)return;
+      closeList();
+      editing=data;
+      const m=data.mark;
+      el("#alignLabel").value=m.label;
+      el("#alignNote").value=m.note;
+      el("#alignIntent").value=m.intent;
+      el("#alignTarget").textContent=m.target?"Current link · "+(m.target.partId || m.target.groupId || m.target.instanceIds?.join(", ") || m.target.objectId || m.target.worldMetres?.join(", ")):"Select in the scene to link";
+      el("#alignSave").textContent=m.source==="suggested"?"Save as yours":"Save";
+      form.hidden=false;
+      choices();editButton();paint();
+    } catch(e){toast(e.message,true)}
+  };
+  el("#alignCancel").onclick=finishEditing;
+  form.onkeydown=e=>e.stopPropagation();
+  form.onsubmit=async e=>{
+    e.preventDefault();
+    const draft=editing;
+    if(!draft || form.inert)return;
+    const {mark,version,snapshot,projectId,relink}=draft;
+    form.inert=true;
+    try {
+      await fetchJson("/api/annotations",{method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({...mark,version,snapshot,projectId,relink,action:"save",
+          label:el("#alignLabel").value,note:el("#alignNote").value,intent:el("#alignIntent").value})});
+      if(editing!==draft)return;
+      finishEditing();
+      await refreshState();
+      if(state.data.project.id===projectId && state.data.revision.snapshotId===snapshot)await locate(mark.id,true);
+    } catch(e){toast(e.message,true)}
+    finally {form.inert=false}
+  };
+  function selectMark(id) {
+    if(side.hidden || !active)return false;
+    const index=active.landmarks?.findIndex(l=>l.mark?.id===id)??-1;
+    if(index<0) {
+      if(displayedMark()?.id!==id)return false;
+      zoom=1;send=true;fit();refresh();
+      return true;
+    }
+    const button=document.getElementById("tourLinks").children[index];
+    button.click();
+    button.scrollIntoView({block:"nearest",inline:"nearest"});
+    return true;
+  }
+  function focusPair() {
+    const link=landmark();
+    const points=link?.at?[link.at]:link?.mark?.points;
+    if(!points?.length || !image.naturalWidth)return;
+    const axis=i=>points.map(p=>p[i]);
+    const lo=[0,1].map(i=>Math.min(...axis(i))),hi=[0,1].map(i=>Math.max(...axis(i)));
+    zoom=1;fit();
+    const scale=Math.min(...[frame.clientWidth,frame.clientHeight].map((n,i)=>
+      (i===0?area.clientWidth:area.clientHeight)*.72/(n*Math.max(.1,(hi[i]-lo[i])/1000))));
+    zoom=Math.max(1,Math.min(8,scale));
+    fit();
+    const rect=frame.getBoundingClientRect(),host=area.getBoundingClientRect();
+    area.scrollBy(rect.left+(lo[0]+hi[0])*rect.width/2000-host.left-host.width/2,
+      rect.top+(lo[1]+hi[1])*rect.height/2000-host.top-host.height/2);
+  }
+  function landmark() {
+    return active?.letter && active.landmarks?.[active.letter.charCodeAt(0)-65];
+  }
+  function renderLinks() {
+    const links=document.getElementById("tourLinks"),detail=document.getElementById("tourDetail");
+    editButton();
+    links.replaceChildren();
+    links.hidden=detail.hidden=side.hidden || !active?.landmarks?.length;
+    if(links.hidden)return;
+    for(const [i,l] of active.landmarks.entries()) {
+      const letter=String.fromCharCode(65+i),t=l.target;
+      const name=t.partId || t.groupId || t.instanceIds?.join(", ") || "Scene point";
+      const label=l.mark?.label || name;
+      const button=document.createElement("button");
+      button.textContent=letter+" · "+label;
+      button.title=label;
+      button.setAttribute("aria-pressed",String(letter===active.letter));
+      const description=l.source+" · "+(l.mark?.id || "Image point")+" ↔ "+name+(l.note?" · "+l.note:"");
+      if(letter===active.letter)detail.textContent=description;
+      button.onclick=()=>{
+        if(preventSwitch())return;
+        active.letter=letter;editButton();
+        send=true;
+        for(const b of links.children)b.setAttribute("aria-pressed",String(b===button));
+        detail.textContent=description;
+        zoom=1;fit();redraw();refresh();
+      };
+      links.append(button);
+    }
+  }
   function canShow(view) {
+    if(preventSwitch())return false;
     if(!view.alignment || !active || active.ref===view.alignment.ref || !picks.length)return true;
     toast("Send or clear the picks on "+active.ref+" before opening another reference.",true);
     return false;
   }
   function show(view,tour) {
+    closeList();
     const next=view?.alignment;
     // Keep unsent picks in the composer when returning to the scene.
     if(!next && picks.length && active) {
-      side.hidden=true;host.classList.remove("aligning","stack");drag=null;refresh();return;
+      side.hidden=true;host.classList.remove("aligning","stack");drag=null;renderLinks();refresh();return;
     }
-    const same=!side.hidden && active && next && active.ref===next.ref && active.runId===tour.runId && active.index===tour.index;
-    if(same)return;
+    const same=!side.hidden && active && next && active.view===next;
+    if(same){zoom=1;fit();renderLinks();return;}
+    const last=active && next && active.runId && active.runId===tour.runId && active.index===tour.index && active.ref===next.ref ? active.letter:undefined;
     if(!next || next.ref!==active?.ref || tour.snapshot!==active.snapshot)reset();
     drag=null;
     side.hidden=!next;
     host.classList.toggle("aligning",!!next);
     if(next) {
       const ref=state.data.references.find(r=>r.id===next.ref);
-      active={...next,snapshot:tour.snapshot,runId:tour.runId,index:tour.index};
+      active={...next,view:next,letter:next.landmarks?.length?(last || "A"):undefined,snapshot:tour.snapshot,runId:tour.runId,index:tour.index};
       el("b").textContent=next.ref;
       el("b").title=next.mark?.label || ref.title || "";
       image.src=ref.url;
@@ -98,6 +286,7 @@ export function createAlignment({state,refresh,ask,toast}) {
       image.removeAttribute("src");
       host.classList.remove("stack");
     }
+    renderLinks();
     refresh();
   }
   function layout(stack) {
@@ -107,7 +296,7 @@ export function createAlignment({state,refresh,ask,toast}) {
   el("#alignLayout").onclick=()=>layout(!host.classList.contains("stack"));
   el("#alignFit").onclick=()=>{zoom=1;fit()};
   el("#alignUndo").onclick=()=>{picks.pop();paint();refresh()};
-  el("#alignAsk").onclick=()=>{if(ask(active.ref)){send=true;refresh()}};
+  el("#alignAsk").onclick=()=>{if(ask(active.ref,displayedMark()?.id)){send=true;refresh()}};
   function point(e) {
     const box=frame.getBoundingClientRect();
     const coord=v=>Math.max(0,Math.min(1000,Math.round(v*1000)));
@@ -117,11 +306,17 @@ export function createAlignment({state,refresh,ask,toast}) {
     if(drag || e.button>1)return;
     const pan=e.shiftKey || e.button===1;
     drag={id:e.pointerId,start:point(e),pan,x:e.clientX,y:e.clientY,left:area.scrollLeft,top:area.scrollTop};
+    if(editing && !pan) {
+      const [x,y]=drag.start;
+      drag.vertex=editing.mark.points.findIndex(([a,b])=>Math.hypot((a-x)*frame.clientWidth/1000,(b-y)*frame.clientHeight/1000)<14);
+      if(drag.vertex<0){drag=null;return}
+    }
     frame.setPointerCapture(e.pointerId);
   };
   frame.onpointermove=e=>{
     if(e.pointerId!==drag?.id)return;
     if(drag.pan)area.scrollTo(drag.left+drag.x-e.clientX,drag.top+drag.y-e.clientY);
+    else if(editing){editing.mark.points[drag.vertex]=point(e);paint()}
     else {drag.end=point(e);paint()}
   };
   frame.onpointercancel=()=>{drag=null;paint()};
@@ -129,7 +324,7 @@ export function createAlignment({state,refresh,ask,toast}) {
     if(e.pointerId!==drag?.id)return;
     const {pan,start,x,y}=drag;
     drag=null;
-    if(!pan) {
+    if(!pan && !editing) {
       if(picks.length>=8)toast("Use up to eight reference picks.",true);
       else {
         const box=Math.abs(e.clientX-x)>3 && Math.abs(e.clientY-y)>3;
@@ -149,6 +344,7 @@ export function createAlignment({state,refresh,ask,toast}) {
     area.scrollBy(box.left+x*box.width/1000-e.clientX,box.top+y*box.height/1000-e.clientY);
   };
   function chips(parent) {
+    choices();
     if(!active)return;
     function chip(text,action) {
       const node=document.createElement("span"),button=document.createElement("button");
@@ -167,12 +363,12 @@ export function createAlignment({state,refresh,ask,toast}) {
       parent.append(add);
       return;
     }
-    chip(active.ref+" · alignment",clear);
+    chip(active.ref+" · "+(active.manual?active.mark.id:"alignment"+(active.letter?" "+active.letter:"")),clear);
     picks.forEach(({points:p,id},i)=>chip(id+(p.length===1?" · point":" · box"),()=>{
       picks.splice(i,1);paint();refresh();
     }));
   }
-  function reset(){active=null;drag=null;picks=[];zoom=1;send=false;next=1}
+  function reset(){editing=null;form.hidden=true;active=null;drag=null;picks=[];zoom=1;send=false;next=1}
   function clear(){
     picks=[];send=false;next=1;
     if(side.hidden)reset();
@@ -181,7 +377,32 @@ export function createAlignment({state,refresh,ask,toast}) {
   function feedback() {
     if(!active || !send)return;
     const {ref,snapshot,runId,index}=active;
-    return {ref,snapshot,runId,index,gestures:picks};
+    if(active.manual)return {ref,snapshot,mark:active.mark.id,version:active.version,gestures:picks};
+    return {ref,snapshot,runId,index,letter:active.letter,gestures:picks};
   }
-  return {canShow,show,chips,feedback,clear,reset};
+  return {focusPair,browseMarks,visibleRef:()=>!side.hidden && active?.ref,preventSwitch,selectMark,landmark:()=>!side.hidden && landmark(),letter:()=>active?.letter,canShow,show,chips,feedback,clear,reset};
+}
+
+// Make the inspected pair the entry point, including older text-heavy runs.
+export function matchCard(runId,index,title,ref,open) {
+  const button=document.createElement("button");
+  button.className="show-view match-card";
+  button.onclick=open;
+  const row=document.createElement("span");
+  row.className="match-preview";
+  const picture=(src,label)=>{
+    const pane=document.createElement("span"),img=document.createElement("img"),caption=document.createElement("b");
+    img.alt=caption.textContent=label;
+    img.loading="lazy";
+    img.src=src;
+    pane.append(img,caption);
+    row.append(pane);
+  };
+  if(ref)picture(ref.url,ref.id);
+  picture("/api/presentation?runId="+encodeURIComponent(runId)+"&frame="+index,"Scene");
+  const heading=document.createElement("strong"),sub=document.createElement("span");
+  heading.textContent="Open visual comparison  ↗";
+  sub.textContent=title.replace(/^Align · /,"");
+  button.append(row,heading,sub);
+  return button;
 }
