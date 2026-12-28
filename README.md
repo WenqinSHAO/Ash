@@ -117,6 +117,14 @@ this feature. It can calculate from accepted placement bounds without
 creating temporary models. Saved results are advisory. The project brief
 remains the place for lasting design instructions.
 
+At the regular tool limit, an unedited plan step has one final call to
+save notes or split an eligible step. After scene edits, that call is for
+proposal submission. Saving notes still requires a final report within the
+turn’s time and model limits. On **Retry step**, Ash can recover a final
+JSON save blocked by the old tool limit from the same step's previous run.
+Recovered notes stay unverified. Ash can read them and check the evidence
+before saving fresh measurements. Recovery never replays code or edits.
+
 If step 5 is next, a message like “For step 5, use these photos to check
 the side elevation” shares that step's workspace when the match is
 unambiguous. It remains a separate request and leaves the step available

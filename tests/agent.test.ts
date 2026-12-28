@@ -2297,8 +2297,80 @@ test("an unedited step can spend its final reserve on a split, keeping approval 
   const result=await runAgentTurn({store,client,userText:plan.request.text,
     planStep:{planId:plan.id,index:0},budgets:{maxToolCalls:1}});
   assert.equal(result.error,undefined);
-  assert.deepEqual(client.toolNamesSeen[1],["refine_step"]);
+  assert.deepEqual(client.toolNamesSeen[1],["save_artifact","refine_step"]);
   assert.match(JSON.stringify(client.seen[1].at(-1)),/refine_step alone now/);
   assert.equal(result.refinement?.children.length,2);
+  assert.equal(store.listProposals().length,0);
+});
+
+test("a survey can checkpoint on its last call and report without a proposal, including on split leaves",async()=>{
+  for(const leaf of [false,true]) {
+    const store=tempStore(),plan=workPlan(store);
+    if(leaf)plan.subtasks[0].parentId="original";
+    store.savePlan(plan);
+    const rows={assemblies:{details:"a".repeat(4520)},issues:"z".repeat(4500)};
+    const client=new ScriptedClient([
+      {name:"query_scene",args:{}},
+      {name:"save_artifact",args:leaf?{id:"survey",summary:"Check seams",rows}:{key:"survey",value:rows}},
+      "Survey saved. Check seams."
+    ]);
+    const result=await runAgentTurn({store,client,userText:plan.request.text,
+      planStep:{planId:plan.id,index:0},budgets:{maxToolCalls:1}});
+    assert.equal(result.error,undefined);
+    assert.equal(result.answer,"Survey saved. Check seams.");
+    assert.deepEqual(client.toolNamesSeen[1],leaf?["save_artifact"]:["save_artifact","refine_step"]);
+    assert.deepEqual(client.toolNamesSeen[2],[]);
+    assert.deepEqual(result.run.toolBudget,{limit:1,used:1,reserveUsed:true});
+    assert.deepEqual(store.planArtifacts(plan.id)[0].rows,rows);
+    assert.equal(store.listProposals().length,0);
+    const reader=new ScriptedClient([{name:"read_artifact",args:{id:"survey"}},
+      {name:"read_artifact",args:{id:"survey",offset:1}},"Checked."]);
+    const next=await runAgentTurn({store,client:reader,userText:plan.request.text,planStep:{planId:plan.id,index:1}});
+    const [page1,page2]=next.run.toolCalls.map(t=>JSON.parse(t.resultText!));
+    assert.equal(page1.nextOffset,1);
+    assert.deepEqual({...page1.rows,...page2.rows},rows);
+  }
+});
+
+test("a failed final checkpoint reports the validation error, with no free extra calls or proposal",async()=>{
+  const store=tempStore(),plan=workPlan(store);
+  const client=new ScriptedClient([{name:"query_scene",args:{}},
+    {name:"save_artifact",args:{key:"bad",value:{row:"界".repeat(2000)}}}]);
+  const result=await runAgentTurn({store,client,userText:plan.request.text,
+    planStep:{planId:plan.id,index:0},budgets:{maxToolCalls:1}});
+  assert.match(result.error!,/5 KB/);
+  assert.doesNotMatch(result.error!,/without a submission/);
+  assert.equal(store.planArtifacts(plan.id).length,0);
+  assert.equal(client.seen.length,2);
+});
+
+test("retry recovers only the same step's blocked JSON as unverified, paged evidence",async()=>{
+  const store=tempStore(),plan=workPlan(store),prior=newId("run");
+  const blocked={key:"survey",value:{roof:{heightM:21},seams:["check"]}};
+  store.saveRun({id:prior,createdAt:"now",finishedAt:"now",model:"test",backend:"test",
+    request:{text:"Survey",referenceIds:[],planId:plan.id,subtaskId:"audit"},planId:plan.id,
+    status:"error",steps:19,toolCalls:[{index:65,name:"save_artifact",ms:0,
+      arguments:JSON.stringify(blocked),error:"Error: tool call budget reached (64)."}]});
+  const task=(index:number,client:ScriptedClient)=>runAgentTurn({store,client,userText:plan.request.text,
+    planStep:{planId:plan.id,index}});
+  plan.steps[1].previousRuns=[prior];
+  store.savePlan(plan);
+  await task(1,new ScriptedClient(["No notes."]));
+  assert.equal(store.planArtifacts(plan.id).length,0);
+  plan.steps[0].previousRuns=[prior];
+  store.savePlan(plan);
+  const retry=new ScriptedClient([{name:"read_artifact",args:{id:"survey",keys:["roof"]}},
+    {name:"calculate",args:{input:"survey",code:"return rows.roof.heightM;"}},"Reviewing recovered notes."]);
+  const result=await task(0,retry);
+  assert.match(firstUserText(retry.seen[0]),/Recovered notes/);
+  const page=JSON.parse(result.run.toolCalls[0].resultText!);
+  assert.equal(page.recoveredFrom,prior);
+  assert.equal(page.stale,true);
+  assert.deepEqual(page.rows,{roof:blocked.value.roof});
+  assert.match(result.run.toolCalls[1].error!,/stale/);
+  await task(0,new ScriptedClient(["Checked."]));
+  assert.equal(store.planArtifacts(plan.id).length,1);
+  assert.deepEqual(store.planArtifacts(plan.id)[0].rows,blocked.value);
+  assert.equal(store.getRun(prior)?.status,"error");
   assert.equal(store.listProposals().length,0);
 });

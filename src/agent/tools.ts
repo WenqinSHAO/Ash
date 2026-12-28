@@ -590,7 +590,7 @@ export function planTools(splittable:boolean) {
     fn("read_artifact","{} lists plan artifacts and follow-ups. Use id and optional keys for rows, step for a prior report, or runId for a linked follow-up. Search with find or continue with offset=nextOffset.",{
       type:"object",additionalProperties:false,properties:{id:name,keys:{type:"array",items:{type:"string"}},step:name,runId:name,find:{type:"string"},offset:{type:"integer",minimum:0}}
     }),
-    fn("save_artifact","Before editing, persist reusable keyed JSON rows for later steps in this plan. Use a fresh ID, include units and sources, distinguish measurements from assumptions. 4 KB per row, 48 KB total. No scene changes.",{
+    fn("save_artifact","Before editing, persist reusable keyed JSON rows for later steps in this plan. Use a fresh ID, include units and sources, distinguish measurements from assumptions. 5 KB per row, 48 KB total. No scene changes.",{
       type:"object",additionalProperties:false,required:["id","summary","rows"],properties:{...save,rows:{type:"object",additionalProperties:true}}
     }),
   ];

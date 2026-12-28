@@ -149,7 +149,7 @@ ${opts.objectEdit ? "" : "- Use calculate to program repeated scene queries, mea
 - After submit_proposal, do not edit further. Finish the turn with one short, helpful final message (in the user's language) summarising what you did, key dimensions/assumptions, and that the proposal awaits review.
 - If the user only asks a question, wants a reference, or discusses ideas, answer in a final message without submitting a proposal.
 - If a tool returns an error, read it and fix your script/arguments. Do not repeat the same failing call. Each turn allows ${budgets.maxScripts} scripts, ${budgets.maxRenders} renders, ${budgets.maxReferences} new references, ${maxToolCalls} tool calls, ${maxSteps} model steps and ${maxTotalMs / 60_000} minutes. Ask clarifying questions in a plain final message if the request is truly ambiguous; otherwise make reasonable assumptions and state them.
-${opts.objectEdit ? "" : "- One final tool attempt is reserved for submit_proposal after edits or refine_step on an eligible unedited step. Submit within the model and time limits. Unsubmitted scene edits expire at the end of the turn. Never promise to submit them next turn."}
+${opts.objectEdit ? "" : "- One final tool attempt is reserved for submit_proposal after edits, or save_artifact or eligible refine_step before editing an approved step. Submit within the model and time limits. Unsubmitted scene edits expire at the end of the turn. Never promise to submit them next turn."}
 
 PHYSICAL UNITS, DENSITY AND METRES
 - The world is metric (1 world unit = 1 mm). Scene tools (edit_scene, render_view targets/clip) use METRES. Objects declare a density in voxels per metre; the agent chooses it per object.
@@ -662,6 +662,14 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
         revisingProposalId ? history.findLast(m=>m.proposalId===revisingProposalId)?.workspaceStep : undefined) : undefined;
   const workspacePlan=stepPlan ?? link?.plan;
   const workspace=workspacePlan ? planWorkspace(store,workspacePlan,link?.index ?? stepIndex,baseWorld,runId,history,proposalsBefore) : undefined;
+  if(stepPlan && workspace && !opts.planStep?.splitOnly) {
+    try {
+      const notes=workspace.recoverBlockedNotes();
+      if(notes)emit("info","Recovered survey notes",notes.id+" · verify before reuse");
+    } catch(e) {
+      emit("info","Could not restore prior notes",e instanceof Error ? e.message : String(e));
+    }
+  }
   const workspaceStep=link && {planId:link.plan.id,subtaskId:link.plan.subtasks[link.index].id};
   const splittable = !!stepPlan && canSplit(stepPlan,stepIndex);
   let splitMode: "user" | "output-limit" | undefined = opts.planStep?.splitOnly ? "user" : undefined;
@@ -888,21 +896,26 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
   let usedReserve = false;
   let budgetHint: string | undefined;
   let checkedScope=false;
-  const canStillSplit=()=>splittable && !splitMode && !session.hasNewEdits() && !lightPreview && !session.submitted;
+  const canSaveNotes=()=>!!stepPlan && !splitMode && !session.hasNewEdits() && !lightPreview && !session.submitted;
+  const canStillSplit=()=>splittable && canSaveNotes();
+  function reserveOptions() {
+    if(inspecting || usedReserve || planCreatedId || session.submitted || splitMode)return [];
+    return canSaveNotes() ? ["save_artifact",...(canStillSplit()?["refine_step"]:[])] : ["submit_proposal"];
+  }
   function budgetError(name: string): ToolResult | undefined {
     if (toolCallCount < maxToolCalls) {
       toolCallCount++;
       return;
     }
-    // A batched reply can cross the cap before its final submit. Refused
+    // A batched reply can cross the cap before its final call. Refused
     // calls must never consume the reserve or bypass the usual lock checks.
-    const available = !inspecting && !usedReserve && !planCreatedId && !session.submitted;
-    if (available && (name === "submit_proposal" || name==="refine_step" && canStillSplit())) {
+    const available=reserveOptions();
+    if (available.includes(name)) {
       usedReserve = true;
       return;
     }
     return { error: true, text: `Error: tool call budget reached (${maxToolCalls}). ` +
-      (available && canStillSplit() ? "Finish the report or call refine_step alone before editing." : available ? "Only one submit_proposal attempt remains." : "No more tools are available.") };
+      (available.length ? "One final attempt remains: "+available.join(" or ")+"." : "No more tools are available.") };
   }
 
   const normalizeCalls = (calls: ToolCall[], tag: string): ToolCall[] =>
@@ -1156,10 +1169,11 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
       break;
     }
     steps++;
-    const submitOnly = toolCallCount >= maxToolCalls;
+    const atToolLimit = toolCallCount >= maxToolCalls;
     let reply: ModelReply;
     try {
-      const offered = planReason ? planningTools : submitOnly ? tools.filter(t => t.function.name === (canStillSplit()?"refine_step":"submit_proposal")) : tools;
+      const remainingTools=atToolLimit ? reserveOptions() : undefined;
+      const offered = planReason ? planningTools : remainingTools ? tools.filter(t=>remainingTools.includes(t.function.name)) : tools;
       reply = await chatStep(client, messages, session.seenReferences.size ? offered :
         offered.filter(t=>!["suggest_marks","reference_geometry","compare_reference","present_alignment"].includes(t.function.name)), modelCalls, budgetHint);
       // chatStep compacts older images before sending them. Only offer
@@ -1173,7 +1187,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
       // The provider discards a truncated tool call. Never replay mutations
       // or switch modes after any scene work has already been done.
       if (e instanceof OutputLengthError && splittable && !splitMode && !session.hasNewEdits() &&
-          !lightPreview && !session.submitted && steps<maxSteps && !submitOnly) {
+          !lightPreview && !session.submitted && steps<maxSteps && !atToolLimit) {
         splitMode = "output-limit";
         switchToSplit();
         budgetHint = undefined;
@@ -1181,7 +1195,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
         continue;
       }
       if (e instanceof OutputLengthError && newRequest && !skipPlan && !planReason && !session.hasNewEdits() &&
-          !planCreatedId && !session.submitted && steps < maxSteps && !submitOnly) {
+          !planCreatedId && !session.submitted && steps < maxSteps && !atToolLimit) {
         planReason = "output-limit";
         messages[0] = { role:"system", content:planningPrompt };
         emit("info", "Reply too long. Switching to a short plan for approval.");
@@ -1198,7 +1212,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
         break;
       }
       if (planReason && !planCreatedId) {
-        if (!reminded && steps < maxSteps && !submitOnly) {
+        if (!reminded && steps < maxSteps && !atToolLimit) {
           reminded = true;
           budgetHint = "A plan card is required. Call plan_tasks now.";
           continue;
@@ -1207,6 +1221,8 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
         break;
       }
       answer = (reply?.content ?? "").trim();
+      if(!answer && usedReserve && stepPlan && !session.submitted)
+        error="Notes saved, but the step ended without a final report. Retry to verify the saved work.";
       break;
     }
     const normalized = normalizeCalls(calls, String(steps));
@@ -1247,9 +1263,16 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
       error="Inspection tool budget reached. Try a more specific request.";
       break;
     }
-    if (usedReserve || submitOnly) {
-      error = recordedCalls.findLast(c => c.name === "submit_proposal")?.error ??
-        "The tool budget ended without a submission.";
+    if (usedReserve || atToolLimit) {
+      const last=recordedCalls.at(-1);
+      if(last?.name==="save_artifact" && !last.error && steps<maxSteps) {
+        // A checkpoint is durable, but does not by itself complete a step.
+        // Allow one final report with no more tools, even for a split leaf.
+        budgetHint="Artifact saved. No tools remain. Finish with a brief report of findings and unresolved work.";
+        continue;
+      }
+      error = recordedCalls.findLast(c => c.name === "submit_proposal")?.error ?? last?.error ??
+        "The tool budget ended before the final report.";
       break;
     }
     const remaining = maxToolCalls - toolCallCount;
@@ -1263,8 +1286,9 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
       emit("info","Step scope check",budgetHint);
     }
     if (stepsLeft > 0 && (remaining <= 8 || stepsLeft <= 3)) {
-      budgetHint = draft ? "Return a single revise_mark preview or explain what is unclear." : inspecting ? "Finish the comparison with the available evidence." : splitMode ? "Call refine_step alone now." : planReason ? "Call plan_tasks now." : canStillSplit() ?
-        "Finish a read-only report or call refine_step alone now for unfinished construction. Do not rush a simplified build." : `Ash budget — ${remaining} regular tool calls and ${stepsLeft} model steps left. ` +
+      budgetHint = draft ? "Return a single revise_mark preview or explain what is unclear." : inspecting ? "Finish the comparison with the available evidence." : splitMode ? "Call refine_step alone now." : planReason ? "Call plan_tasks now." : canSaveNotes() ?
+        "Finish a read-only report. If notes are outstanding, use save_artifact({id,summary,rows}) now."+
+          (canStillSplit()?" For unfinished construction call refine_step alone now.":"")+" Do not rush a simplified build." : `Ash budget — ${remaining} regular tool calls and ${stepsLeft} model steps left. ` +
         "Submit ready edits now with submit_proposal. Disclose any unmet checks. Otherwise answer directly. Unsubmitted edits expire this turn.";
       emit("info", "Turn budget", budgetHint);
     }

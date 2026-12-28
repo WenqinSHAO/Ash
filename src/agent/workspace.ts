@@ -8,6 +8,8 @@ import type { PlanRecord } from "./plan.ts";
 import type { ProposalRecord } from "./changes.ts";
 
 type Args = Record<string,unknown>;
+// A single valid row must always advance read_artifact's page cursor.
+const rowPageBytes=5000;
 export interface Artifact {
   id:string;
   summary:string;
@@ -17,6 +19,7 @@ export interface Artifact {
   snapshot:string;
   models:string[];
   fingerprint?:string;
+  recoveredFrom?:string;
   rows:Args;
 }
 
@@ -117,8 +120,9 @@ export function planWorkspace(store:ProjectStore, plan:PlanRecord, index:number,
   });
   function describe(a:Artifact) {
     const source = plan.steps[plan.subtasks.findIndex(s=>s.id===a.step)];
-    const stale = a.fingerprint ? fingerprint(world,{models:a.models})!==a.fingerprint : a.snapshot!==snapshot;
-    return {id:a.id,step:a.step,status:source?.status ?? "split",revision:a.revision,stale,summary:a.summary,count:Object.keys(a.rows).length};
+    const stale = !!a.recoveredFrom || (a.fingerprint ? fingerprint(world,{models:a.models})!==a.fingerprint : a.snapshot!==snapshot);
+    return {id:a.id,step:a.step,status:source?.status ?? "split",revision:a.revision,stale,summary:a.summary,count:Object.keys(a.rows).length,
+      ...(a.recoveredFrom ? {recoveredFrom:a.recoveredFrom,unverified:true,keys:Object.keys(a.rows).slice(0,16).join(", ").slice(0,300)} : {})};
   }
   function lookup(id:unknown) {
     const a = items.find(a=>a.id===id);
@@ -147,30 +151,61 @@ export function planWorkspace(store:ProjectStore, plan:PlanRecord, index:number,
     for (;n<keys.length;n++) {
       const key = keys[n];
       bytes += Buffer.byteLength(JSON.stringify([key,a.rows[key]]));
-      if (bytes>5000) break;
+      if (bytes>rowPageBytes) break;
     }
     return {...describe(a),models:a.models,rows:Object.fromEntries(keys.slice(offset,n).map(k=>[k,a.rows[k]])),
       nextOffset:n<keys.length ? n : undefined};
   }
-  function save(args:Args, value:unknown, models:string[]) {
+  function save(args:Args, value:unknown, models:string[],recoveredFrom?:string) {
     const {id,summary} = args;
     if (typeof id!=="string" || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}$/.test(id) ||
         typeof summary!=="string" || !summary.trim() || summary.length>240) throw Error("Use a short ID and summary (240 characters).");
     if (items.some(a=>a.id===id)) throw Error("Artifact already saved. Use a new version ID.");
     if (!value || typeof value!=="object" || Array.isArray(value) || !Object.keys(value).length ||
         Buffer.byteLength(JSON.stringify(value))>48000 || Object.entries(value).some(([k,v])=>
-          !k || k.length>120 || Buffer.byteLength(JSON.stringify([k,v]))>4000)) {
-      throw Error("Provide keyed JSON rows up to 4 KB each and 48 KB total.");
+          !k || k.length>120 || Buffer.byteLength(JSON.stringify([k,v]))>rowPageBytes)) {
+      throw Error("Provide keyed JSON rows up to 5 KB each and 48 KB total.");
     }
     if (items.length>=48) throw Error("Plan workspace full.");
     const a:Artifact = {id,summary,step,revision,snapshot,runId,models,rows:value as Args,
       fingerprint:models.length ? fingerprint(world,{models}) : undefined};
+    if(recoveredFrom) {
+      // Old transcripts cannot prove which snapshot the model saw.
+      // Keep these as readable notes only, never fresh calculation inputs.
+      a.recoveredFrom=recoveredFrom;
+      a.snapshot="unknown";
+      delete a.fingerprint;
+    }
     store.savePlanArtifacts(plan.id,[...items,a]);
     items.push(a);
     return {saved:describe(a)};
   }
 
+  function saveNotes(args:Args,recoveredFrom?:string) {
+    // At the tool boundary accept the unambiguous single-document spelling
+    // seen in long surveys. Use the same ID, dependency and size checks.
+    if(args.id===undefined && args.rows===undefined && args.key!==undefined && args.value!==undefined) {
+      args={id:args.key,rows:args.value,summary:args.summary ?? plan.subtasks[index].title,models:args.models};
+    }
+    return save(args,args.rows,modelIds(world,args.models),recoveredFrom);
+  }
+
   return {
+    // Only on a requested retry of this exact step. No replay of scripts,
+    // draft edits, or tools other than the final blocked JSON handoff.
+    recoverBlockedNotes() {
+      const prior=plan.steps[index].previousRuns?.at(-1);
+      if(!prior)return;
+      const run=store.getRun(prior);
+      if(!run || run.id!==prior || run.status!=="error" || run.proposalId ||
+          run.request.planId!==plan.id || run.request.subtaskId!==step)return;
+      const last=run.toolCalls.at(-1);
+      if(last?.name!=="save_artifact" || !last.error?.startsWith("Error: tool call budget reached"))return;
+      const raw=last.arguments;
+      const args=typeof raw==="string" ? JSON.parse(raw) : raw;
+      if(!args || typeof args!=="object" || Array.isArray(args))return;
+      return saveNotes(args as Args,prior).saved;
+    },
     // Carry explicit corrections through verification without reattaching images.
     markHints:followups.slice(-3).flatMap(f=>[...(f.markIds ?? []),...(f.refs ?? [])]),
     context() {
@@ -181,12 +216,13 @@ export function planWorkspace(store:ProjectStore, plan:PlanRecord, index:number,
         "read_artifact({step,find}) searches a full earlier report by step ID, including long answers. Use {} for this plan's artifact index.",
         ...(followups.length ? ["Related requests (read_artifact by runId). Confirm later revisions and partial acceptance.",
           ...followups.slice(-3).map(f=>JSON.stringify(f))] : []),
+        ...(items.some(a=>a.step===step && a.recoveredFrom) ?
+          ["Recovered notes from this step’s failed save. Inspect them via read_artifact before repeating any survey. Verify against the current scene and save corrections under a fresh ID."] : []),
         ...hints,...catalog].join("\n");
     },
     execute(name:string,args:Args) {
       if (name==="read_artifact") return read(args);
-      const models = modelIds(world,args.models);
-      if (name==="save_artifact") return save(args,args.rows,models);
+      if (name==="save_artifact") return saveNotes(args);
       throw Error("Unknown workspace tool.");
     },
     input(id:unknown,draft:World) {
