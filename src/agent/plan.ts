@@ -219,10 +219,16 @@ export function planningOptOut(request: string) {
 
 export function planningReason(request: string, referenceCount: number) {
   const text = request.toLowerCase().replace(/\s+/g," ").trim();
-  if (planningOptOut(text) || /\b(?:just answer|explain|why|what is|how (?:to|do|does|can))\b/.test(text)) return;
+  if (planningOptOut(text)) return;
+  const question = /\b(?:just answer|explain|why|what is|how (?:to|do|does|can))\b/.exec(text);
   const steps = /\b(?:step[ -]by[ -]step|(?:take|do|build) it in steps|take steps|(?:split|break|divide) .*?into (?:steps|sub-?tasks|phases))\b/;
   const plan = /\b(?:plan_tasks|(?:spatial|hierarchical) planning|(?:use|create|propose) sub-?tasks|(?:make|create|propose|give me) (?:a |an )?(?:detailed )?plan(?! (?:view|of)\b)|(?:further )?sub-?task (?:it|this|that)|plan (?:it |this )?first)\b/;
-  if (steps.test(text) || plan.test(text) || /^(?:please )?plan (?!view\b|of\b)/.test(text)) return "explicit";
+  // A later "explain why" or "state what is inferred" can describe a
+  // deliverable. A question about how to create a plan is still discussion.
+  const explicit = plan.exec(text);
+  const startsWithPlan = /^(?:please )?plan (?!view\b|of\b)/.test(text);
+  if (question && !startsWithPlan && (!explicit || question.index < explicit.index)) return;
+  if (steps.test(text) || explicit || startsWithPlan) return "explicit";
 
   // Large reconstructions can have just one subject and no attached
   // images. Require both construction intent and evidence of broad scope.

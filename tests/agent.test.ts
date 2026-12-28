@@ -2282,6 +2282,10 @@ test("geographic audit reuses project map and scratch geometry while blocking ne
 });
 
 test("large reconstruction and fine-grained planning route separately from local edits",()=>{
+  assert.equal(planningReason("Propose a plan to rebuild the cathedral. State what is inferred.",3),"explicit");
+  assert.equal(planningReason("Plan the front first. Explain why the two towers differ.",0),"explicit");
+  assert.equal(planningReason("How can I create a plan for the cathedral?",3),undefined);
+  assert.equal(planningReason("Propose a plan. Actually, skip planning.",0),undefined);
   assert.equal(planningReason("Re-engineer the cathedral",0),"reconstruction");
   assert.equal(planningReason("Rebuild the wings, facades and domes of this building",0),"reconstruction");
   assert.equal(planningReason("Please investigate and propose plan to fix the two wings.",0),"explicit");
