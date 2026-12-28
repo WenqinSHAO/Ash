@@ -209,6 +209,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
   const fixturesModule = stripTypeScriptTypes(fs.readFileSync(path.join(HERE, "../core/fixtures.ts"), "utf8"));
   const walkModule = stripTypeScriptTypes(fs.readFileSync(path.join(HERE, "../core/walk.ts"), "utf8"));
   const geometryModule = stripTypeScriptTypes(fs.readFileSync(path.join(HERE,"../core/reference-geometry.ts"),"utf8"));
+  const pairModule=fs.readFileSync(path.join(HERE,"pair-review.js"),"utf8");
   const alignmentModule=fs.readFileSync(path.join(HERE,"alignment.js"),"utf8");
   const annotationModule = fs.readFileSync(path.join(HERE,"annotations.js"),"utf8");
   const indexHtml = fs.readFileSync(INDEX_HTML_PATH, "utf8");
@@ -608,6 +609,8 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
     if(body.alignment!==undefined) {
       try {alignment=alignmentFeedback(store,body.alignment);}
       catch(e) {throw new HttpError(400,e instanceof Error?e.message:"Invalid alignment.");}
+      if(alignment.corrections && (proposalId || !String(body.text).trim().toLowerCase().startsWith("/compare "+alignment.ref)))
+        throw new HttpError(400,"Review pair corrections together in a read-only comparison.");
       if(!refIds.includes(alignment.ref))refIds.push(alignment.ref);
     }
     return { viewport, refIds, modelRefs, selectionGroups, alignment };
@@ -988,7 +991,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         try {presentation=reviewPresentation(store,run);}
         catch(e) {throw new HttpError(409,e instanceof Error?e.message:"Reopen alignment.");}
         if(!presentation)throw new HttpError(409,"The scene has changed since Ash inspected this view.");
-        sendJson(res,200,presentation);
+        sendJson(res,200,{...presentation,markVersion:store.loadAnnotations().version});
         return;
       }
       if (url.pathname === "/api/light-preview") {
@@ -1013,9 +1016,9 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         res.end(geometryModule);
         return;
       }
-      if (url.pathname === "/annotations.js" || url.pathname === "/alignment.js") {
+      if (url.pathname === "/annotations.js" || url.pathname === "/alignment.js" || url.pathname === "/pair-review.js") {
         res.writeHead(200, { "Content-Type":"text/javascript","Cache-Control":"no-store" });
-        res.end(url.pathname==="/alignment.js"?alignmentModule:annotationModule);
+        res.end(url.pathname==="/pair-review.js"?pairModule:url.pathname==="/alignment.js"?alignmentModule:annotationModule);
         return;
       }
       if (url.pathname === "/api/annotations/focus") {

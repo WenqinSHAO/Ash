@@ -213,6 +213,7 @@ export class TurnSession {
   private readonly inspected=new Map<string,InspectedView>();
   readonly deliveredRenders=new Set<string>();
   readonly views:PresentedView[]=[];
+  alignmentFeedback?:import("./alignment.ts").AlignmentFeedback;
   renderCount = 0;
   scriptCount = 0;
   private referenceCount = 0;
@@ -1680,7 +1681,7 @@ export class TurnSession {
           const view=offerView(this.inspected.get(String(args.viewId)),args);
           if(!this.deliveredRenders.has(view.path))return err("Inspect this frame in a separate call before presenting it.");
           if(this.views.some(v=>v.path===view.path))return err("Already offered this view.");
-          if(name==="present_alignment")view.alignment=alignmentOffer(args,this.store,this.seenReferences,this.baseWorld);
+          if(name==="present_alignment")view.alignment=alignmentOffer(args,this.store,this.seenReferences,this.baseWorld,this.alignmentFeedback);
           this.views.push(view);
           return ok("View offered in chat. The user chooses when to open it.");
         } catch(e) {return err(e instanceof Error?e.message:String(e));}

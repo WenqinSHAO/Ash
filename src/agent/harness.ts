@@ -1,3 +1,4 @@
+import {correctionBounds} from "./pair-corrections.ts";
 import { investigation,recallAlignment } from "./alignment-checks.ts";
 import { alignmentContext,type AlignmentFeedback } from "./alignment.ts";
 import { linkedBounds, compareMarks, comparisonPage, comparisonImage, comparePrompt } from "./comparison.ts";
@@ -682,6 +683,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
   // A step that names its own images should not pay for another step's review.
   const alignment=draft || (stepPlan && requestedAlignment && !attachedIds.includes(requestedAlignment.ref))
     ? undefined : requestedAlignment;
+  if(alignment?.corrections && (!compare || compare!==alignment.ref))throw Error("Use a read-only comparison to review pair corrections.");
   if(alignment)addRef(alignment.ref);
   const selection =
     !stepPlan && opts.selection && (opts.selection.instanceId || opts.selection.objectId)
@@ -711,6 +713,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
     budgets: opts.budgets,
   });
 
+  if(alignment?.corrections)session.alignmentFeedback=alignment;
   for(const id of attachedIds) session.seenReferences.add(id);
   const programs = procedureRuntime(session,workspacePlan?.id,workspace);
   const contextUserText = stepPlan ? stepPlan.request.text
@@ -765,15 +768,19 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
   if(compare) {
     const book=store.loadAnnotations();
     const marks=book.marks.filter(m=>m.ref===compare);
-    const id=opts.userText.match(/\bmark-\d+\b/)?.[0];
+    const id=alignment?.corrections?undefined:opts.userText.match(/\bmark-\d+\b/)?.[0];
     if(id && !marks.some(m=>m.id===id))throw Error("Unknown mark on this reference.");
     const report=compareMarks(baseWorld,marks,focus.placements);
-    const frame=comparisonImage(baseWorld,report,focus.placements,id);
+    const frame=comparisonImage(baseWorld,report,focus.placements,id,
+      alignment?.corrections && correctionBounds(alignment.corrections));
     if(frame) {
       session.renderCount++;
       attachedImageParts.push({type:"image_url",image_url:{url:frame.url}});
     }
     const page=comparisonPage(report,0,id);
+    if(alignment?.corrections) {
+      prompt+="\nThe comparison below describes the PREVIOUS saved marks. Follow the corrections above instead of recycling disputed pairings. Never label an unverified suggestion as confirmed.";
+    }
     comparison={ref:compare,revision:baseRevision,snapshot:store.snapshotId(),version:book.version,
       frame:frame?{aligned:frame.aligned,centerM:frame.centerM,yaw:frame.yaw,pixelsPerM:frame.pixelsPerM,
         path:store.saveRender(runId,"comparison.png",Buffer.from(frame.url.split(",")[1],"base64"))}:undefined,page};
@@ -1240,7 +1247,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
   }
 
   const assistantText = answer || (proposal ? "Proposal submitted for review." : "Done.");
-  if(compare && !error)session.ensureComparison(compare,opts.userText.match(/\bmark-\d+\b/)?.[0]);
+  if(compare && !error)session.ensureComparison(compare,alignment?.corrections?undefined:opts.userText.match(/\bmark-\d+\b/)?.[0]);
   const presentation=session.views.length && !error ? {snapshot:baseSnapshot,revision:baseRevision,views:session.views}:undefined;
   const assistantMessage: ChatMessage = {
     ...(presentation?{viewRefs:presentation.views.map(v=>v.alignment?.ref??""),viewTitles:presentation.views.map(v=>v.alignment?"Align · "+v.title:v.title)}:{}),

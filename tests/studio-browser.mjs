@@ -28,6 +28,8 @@ const turns = [
         reason:"I matched the floor boundaries.",uncertainty:"The top edge is unclear.",question:"Which corner?"}],
   ],
   [],
+  [["present_alignment",{viewId:"comparison",ref:"ref-0001",title:"Revised match",
+    reason:"Checking the redrawn features.",landmarks:[{pair:"A"},{pair:"C"}]}]],
   [["plan_tasks", { goal:"Two lamps", subtasks:[
     { id:"build", title:"Build the lamps", instruction:"Place two lamps." },
     { id:"check", title:"Check spacing", instruction:"Check the distance." },
@@ -265,6 +267,16 @@ try {
   await click('[data-tab="references"]');
   await click(".align-ref");
   await until("!alignment.hidden && alignment.querySelector('img').naturalWidth>0");
+  await click("#newPair");
+  await until("!pairReview.hidden && pairTitle.textContent==='PAIR A'");
+  await run("pairConcept.value='Standalone test';pairConcept.dispatchEvent(new Event('input'))");
+  await click("#newPair");
+  await run("pairNote.value='Another feature';pairNote.dispatchEvent(new Event('input'))");
+  await click('#pairLetters [data-letter=A]');
+  await click("#pairReset");
+  await until("pairTitle.textContent==='PAIR B' && pairNote.value==='Another feature'");
+  await click("#pairReset");
+  await until("pairReview.hidden && !alignAsk.disabled");
   await click("#alignAsk");
   await run("sendBtn.click()");
   await until("messages.querySelectorAll('.show-view').length===3");
@@ -315,6 +327,51 @@ try {
   assert.deepEqual(feedback.referenceIds,["ref-0001"]);
   assert.deepEqual(feedback.selections[0].raw.instanceIds,["floor"]);
   assert.equal(app.store.loadAnnotations().marks.length,6);
+  // Pair edits and new features are one independent read-only review.
+  const beforeCorrections=app.store.loadAnnotations();
+  const beforeSnapshot=app.store.snapshotId();
+  await click("#correctPairs");
+  await until("!pairReview.hidden");
+  await run("pairConcept.value='North slab';pairConcept.dispatchEvent(new Event('input'))");
+  await click('#pairRefTools [data-kind=box]');
+  const drawPair=async(selector,x1,y1,x2=x1,y2=y1)=>{
+    const r=await run("document.querySelector("+JSON.stringify(selector)+").getBoundingClientRect().toJSON()");
+    for(const [type,x,y] of [['mousePressed',x1,y1],['mouseMoved',x2,y2],['mouseReleased',x2,y2]])
+      await send("Input.dispatchMouseEvent",{type,button:"left",clickCount:1,x:r.left+x*r.width,y:r.top+y*r.height});
+  };
+  await drawPair("#alignment .frame",.25,.25,.7,.7);
+  await until("!pairSceneTools.querySelector('[data-kind=area]').disabled && vpStats.innerText.includes('90°')");
+  await click('#pairSceneTools [data-kind=area]');
+  await drawPair("#vpCanvas",.4,.4,.6,.6);
+  await until("pairHint.innerText.includes('Reset scene')");
+  await click('#pairLetters [data-letter=B]');
+  await run("pairVerdict.value='wrong';pairVerdict.dispatchEvent(new Event('change'))");
+  await click('#newPair');
+  await run("pairConcept.value='Tile joint';pairConcept.dispatchEvent(new Event('input'))");
+  await click('#pairRefTools [data-kind=line]');
+  await drawPair("#alignment .frame",.4,.48,.6,.48);
+  await click('#pairSceneTools [data-kind=line]');
+  await drawPair("#vpCanvas",.41,.5);
+  await until("pairHint.innerText.includes('1/2')");
+  await drawPair("#vpCanvas",.59,.5);
+  await until("pairHint.innerText.includes('Reset scene')");
+  await click('#pairLetters [data-letter=A]');
+  await until("pairConcept.value==='North slab' && pairCount.innerText==='3 in batch'");
+  assert.equal(await run("!!composerChips.querySelector('.sel')"),false);
+  await click("#tourClose");
+  await until("tour.hidden && composerChips.innerText.includes('A, B, C')");
+  await click(".match-card");
+  await until("!pairReview.hidden && pairCount.innerText==='3 in batch'");
+  await click("#pairSend");
+  await until("messages.innerText.includes('3 pair notes') && messages.querySelectorAll('.match-card').length===2 && !messages.querySelector('.activity')");
+  const batch=app.store.loadChat().messages.findLast(m=>m.role==="user");
+  assert.deepEqual(batch.alignment.corrections.map(c=>[c.letter,c.reference?.shape,c.scene?.kind,c.newPair]),
+    [["A","box","area",undefined],["B",undefined,undefined,undefined],["C","line","line",true]]);
+  assert.deepEqual(batch.referenceIds,["ref-0001"]);
+  assert.deepEqual(app.store.loadAnnotations(),beforeCorrections);
+  assert.equal(app.store.snapshotId(),beforeSnapshot);
+  await run("Array.from(messages.querySelectorAll('.match-card')).at(-1).click()");
+  await until("tourTitle.innerText==='Revised match' && tourLinks.innerText.includes('Tile joint')");
   await click("#tourClose");
   await until("tour.hidden && alignment.hidden");
   await click("#briefBtn");

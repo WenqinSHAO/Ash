@@ -1,8 +1,9 @@
 // The reference stays next to the live canvas. Rough picks belong to the
 // current message only, and use image coordinates independent of zoom.
+import {createPairReview} from "/pair-review.js";
 import {selectionTarget} from "/annotations.js";
 
-export function createAlignment({state,refresh,ask,toast,redraw,fetchJson,refreshState,locate}) {
+export function createAlignment({state,refresh,ask,toast,redraw,fetchJson,refreshState,locate,setMode,resolve,submit}) {
   const host=document.querySelector(".viewport-body");
   const side=document.createElement("section");
   side.id="alignment";
@@ -49,6 +50,14 @@ export function createAlignment({state,refresh,ask,toast,redraw,fetchJson,refres
   const el=q=>side.querySelector(q);
   const area=el(".surface"),frame=el(".frame"),image=el("img"),svg=el("svg");
   let active,picks=[],drag,zoom=1,send=false,next=1;
+  const review=createPairReview({state,toast,setMode,resolve,submit,
+    rebuild:renderLinks,
+    choose:id=>document.querySelector('#tourLinks [data-letter="'+id+'"]').click(),
+    changed:()=>{
+      if(review.count())send=true;
+      editButton();refreshPair();
+      paint();redraw();refresh();
+    }});
   function paint() {
     svg.replaceChildren();
     el("#alignUndo").disabled=!picks.length;
@@ -73,11 +82,19 @@ export function createAlignment({state,refresh,ask,toast,redraw,fetchJson,refres
       draw("text",{x:tx+4,y:ty,fill:color,"font-size":12,"font-family":"monospace"},label);
     }
     const selected=landmark();
-    const mark=editing?.mark || displayedMark();
+    const replacement=review.current().reference;
+    const prior=selected?.drawing?.reference;
+    const mark=editing?.mark || (!replacement && displayedMark());
     if(mark)outline(mark.shape,mark.points,selected?active.letter+" · "+mark.id:mark.id,"#79ffe4");
-    if(!editing && selected?.at)outline("point",[selected.at],active.letter,"#79ffe4");
+    if(!replacement && !editing && selected?.at)outline("point",[selected.at],active.letter,"#79ffe4");
     picks.forEach(({points:p,id})=>outline(p.length===1?"point":"box",p,id,"#ffb579"));
-    if(drag?.end)outline("box",[drag.start,drag.end],"R"+next,"#ffb579");
+    if(prior && !replacement)outline(prior.shape,prior.points,active.letter,"#79ffe4");
+    if(replacement)outline(replacement.shape,replacement.points,active.letter+" · yours","#ffb579");
+    const drawing=review.tool();
+    if(drawing?.side==="reference") {
+      if(drawing.kind==="polygon")outline("line",drawing.points,active.letter,"#ffb579");
+      else if(drag?.end)outline(drawing.kind,[drag.start,drag.end],active.letter,"#ffb579");
+    } else if(drag?.end)outline("box",[drag.start,drag.end],"R"+next,"#ffb579");
   }
   function fit() {
     if(!active || !image.naturalWidth)return;
@@ -92,7 +109,7 @@ export function createAlignment({state,refresh,ask,toast,redraw,fetchJson,refres
   // Edits are explicit. Ordinary reference gestures remain temporary.
   let editing=null;
   const form=el("#alignEdit");
-  function displayedMark() {return landmark()?landmark().mark:active?.mark}
+  function displayedMark() {return review.isNew()?undefined:landmark()?landmark().mark:active?.mark}
   const list=el("#alignList"),browse=el("#alignBrowse");
   function closeList() {
     list.hidden=true;
@@ -124,9 +141,11 @@ export function createAlignment({state,refresh,ask,toast,redraw,fetchJson,refres
     const m=displayedMark();
     browse.hidden=!!editing || !state.data?.references.find(r=>r.id===active?.ref)?.marks;
     el("#alignHint").hidden=!!editing;
-    el("#alignAsk").disabled=!!editing;
+    el("#alignAsk").disabled=!!editing || !!review.count();
+    document.getElementById("correctPairs").disabled=!!editing;
+    document.getElementById("newPair").disabled=!!editing;
     el("#alignUndo").hidden=!!editing;
-    el("#alignAdjust").hidden=!m || !!editing;
+    el("#alignAdjust").hidden=!m || !!editing || review.expanded() || !!review.count();
     el("#alignAdjust").textContent=m?"Edit "+m.id:"";
   }
   function finishEditing() {
@@ -208,9 +227,29 @@ export function createAlignment({state,refresh,ask,toast,redraw,fetchJson,refres
     button.scrollIntoView({block:"nearest",inline:"nearest"});
     return true;
   }
+  function pairBounds() {
+    const {scene,verdict}=review.current();
+    if(scene?.vertices) {
+      const points=scene.vertices.map(v=>v.pin.worldMetres);
+      const extreme=fn=>[0,1,2].map(i=>fn(...points.map(p=>p[i])));
+      return {min:extreme(Math.min),max:extreme(Math.max)};
+    }
+    return scene?.boundsMetres ?? (["wrong","missing"].includes(verdict)?undefined:landmark()?.bounds);
+  }
+  function refreshPair() {
+    const links=document.getElementById("tourLinks");
+    const detail=document.getElementById("tourDetail");
+    const r=review.current();
+    const selected=links.querySelector('[aria-pressed=true]');
+    document.getElementById("tourFocus").hidden=!pairBounds();
+    if(!selected)return;
+    const desc=[r.concept,r.verdict,r.reference?.shape,r.scene?.label || r.scene?.kind].filter(Boolean).join(" · ");
+    detail.textContent=desc?"Your draft · "+desc:selected.dataset.description;
+    for(const b of links.children)b.textContent=b.dataset.letter+" · "+(review.concept(b.dataset.letter)||b.title);
+  }
   function focusPair() {
     const link=landmark();
-    const points=link?.at?[link.at]:link?.mark?.points;
+    const points=review.current().reference?.points ?? link?.drawing?.reference?.points ?? (link?.at?[link.at]:link?.mark?.points);
     if(!points?.length || !image.naturalWidth)return;
     const axis=i=>points.map(p=>p[i]);
     const lo=[0,1].map(i=>Math.min(...axis(i))),hi=[0,1].map(i=>Math.max(...axis(i)));
@@ -228,33 +267,41 @@ export function createAlignment({state,refresh,ask,toast,redraw,fetchJson,refres
   }
   function renderLinks() {
     const links=document.getElementById("tourLinks"),detail=document.getElementById("tourDetail");
+    review.show(active,!side.hidden && !!active);
     editButton();
     links.replaceChildren();
-    links.hidden=detail.hidden=side.hidden || !active?.landmarks?.length;
+    links.hidden=detail.hidden=side.hidden || !review.entries().length;
     if(links.hidden)return;
-    for(const [i,l] of active.landmarks.entries()) {
-      const letter=String.fromCharCode(65+i),t=l.target;
-      const name=t.partId || t.groupId || t.instanceIds?.join(", ") || "Scene point";
-      const label=l.mark?.label || name;
+    for(const [letter,l] of review.entries()) {
+      const t=l?.target??{};
+      const name=t.partId || t.groupId || t.instanceIds?.join(", ") || l?.drawing?.scene?.kind || "Scene point";
+      const label=l?l.drawing?.concept || l.mark?.label || name:"New pair";
       const button=document.createElement("button");
       button.textContent=letter+" · "+label;
-      button.title=label;
+      button.title=label;button.dataset.letter=letter;
       button.setAttribute("aria-pressed",String(letter===active.letter));
-      const description=l.source+" · "+(l.mark?.id || "Image point")+" ↔ "+name+(l.note?" · "+l.note:"");
-      if(letter===active.letter)detail.textContent=description;
+      const description=!l?"New feature · add a concept, drawing or scene selection":l.source+" · "+(l.mark?.id || l.drawing?.reference?.shape || "Image point")+" ↔ "+name+(l.note?" · "+l.note:"");
+      button.dataset.description=description;
       button.onclick=()=>{
         if(preventSwitch())return;
-        active.letter=letter;editButton();
+        active.letter=letter;review.show(active,true);editButton();
         send=true;
         for(const b of links.children)b.setAttribute("aria-pressed",String(b===button));
-        detail.textContent=description;
+        refreshPair();
+        button.scrollIntoView({block:"nearest",inline:"nearest"});
         zoom=1;fit();redraw();refresh();
       };
       links.append(button);
     }
+    refreshPair();
+    links.querySelector('[aria-pressed=true]')?.scrollIntoView({block:"nearest",inline:"nearest"});
   }
-  function canShow(view) {
+  function canShow(view,runId,index) {
     if(preventSwitch())return false;
+    if(review.count() && (active?.runId!==runId || active?.index!==index || active?.ref!==view.alignment?.ref || active?.mark?.id!==view.alignment?.mark?.id)) {
+      toast("Send or clear the pending corrections before opening another comparison.",true);
+      return false;
+    }
     if(!view.alignment || !active || active.ref===view.alignment.ref || !picks.length)return true;
     toast("Send or clear the picks on "+active.ref+" before opening another reference.",true);
     return false;
@@ -263,19 +310,20 @@ export function createAlignment({state,refresh,ask,toast,redraw,fetchJson,refres
     closeList();
     const next=view?.alignment;
     // Keep unsent picks in the composer when returning to the scene.
-    if(!next && picks.length && active) {
+    if(!next && (picks.length || review.count()) && active) {
       side.hidden=true;host.classList.remove("aligning","stack");drag=null;renderLinks();refresh();return;
     }
     const same=!side.hidden && active && next && active.view===next;
     if(same){zoom=1;fit();renderLinks();return;}
-    const last=active && next && active.runId && active.runId===tour.runId && active.index===tour.index && active.ref===next.ref ? active.letter:undefined;
-    if(!next || next.ref!==active?.ref || tour.snapshot!==active.snapshot)reset();
+    const last=active && next && active.runId===tour.runId && active.index===tour.index && active.ref===next.ref ? active.letter:undefined;
+    if(!next || next.ref!==active?.ref || tour.snapshot!==active.snapshot ||
+      (!review.count() && !picks.length && active.view!==next))reset();
     drag=null;
     side.hidden=!next;
     host.classList.toggle("aligning",!!next);
     if(next) {
       const ref=state.data.references.find(r=>r.id===next.ref);
-      active={...next,view:next,letter:next.landmarks?.length?(last || "A"):undefined,snapshot:tour.snapshot,runId:tour.runId,index:tour.index};
+      active={...next,markVersion:tour.markVersion,view:next,letter:((review.count() || next.landmarks?.[last?.charCodeAt(0)-65])?last:undefined) || (next.landmarks?.length?"A":undefined),snapshot:tour.snapshot,runId:tour.runId,index:tour.index};
       el("b").textContent=next.ref;
       el("b").title=next.mark?.label || ref.title || "";
       image.src=ref.url;
@@ -324,7 +372,7 @@ export function createAlignment({state,refresh,ask,toast,redraw,fetchJson,refres
     if(e.pointerId!==drag?.id)return;
     const {pan,start,x,y}=drag;
     drag=null;
-    if(!pan && !editing) {
+    if(!pan && !editing && !review.reference(start,point(e))) {
       if(picks.length>=8)toast("Use up to eight reference picks.",true);
       else {
         const box=Math.abs(e.clientX-x)>3 && Math.abs(e.clientY-y)>3;
@@ -344,7 +392,7 @@ export function createAlignment({state,refresh,ask,toast,redraw,fetchJson,refres
     area.scrollBy(box.left+x*box.width/1000-e.clientX,box.top+y*box.height/1000-e.clientY);
   };
   function chips(parent) {
-    choices();
+    choices();review.choices();
     if(!active)return;
     function chip(text,action) {
       const node=document.createElement("span"),button=document.createElement("button");
@@ -363,24 +411,32 @@ export function createAlignment({state,refresh,ask,toast,redraw,fetchJson,refres
       parent.append(add);
       return;
     }
-    chip(active.ref+" · "+(active.manual?active.mark.id:"alignment"+(active.letter?" "+active.letter:"")),clear);
+    if(review.count()) {
+      const letters=review.serialize().map(r=>r.letter).sort().join(", ");
+      chip(active.ref+" · corrections "+letters,()=>{
+        if(confirm("Clear all pending pair corrections?")){review.reset();renderLinks();paint();redraw();refresh()}
+      });
+    } else chip(active.ref+" · "+(active.manual?active.mark.id:"alignment"+(active.letter?" "+active.letter:"")),clear);
     picks.forEach(({points:p,id},i)=>chip(id+(p.length===1?" · point":" · box"),()=>{
       picks.splice(i,1);paint();refresh();
     }));
   }
-  function reset(){editing=null;form.hidden=true;active=null;drag=null;picks=[];zoom=1;send=false;next=1}
+  function reset(){review.reset();editing=null;form.hidden=true;active=null;drag=null;picks=[];zoom=1;send=false;next=1}
   function clear(){
+    review.reset();
     picks=[];send=false;next=1;
     if(side.hidden)reset();
-    paint();refresh();
+    else renderLinks();
+    paint();redraw();refresh();
   }
   function feedback() {
     if(!active || !send)return;
     const {ref,snapshot,runId,index}=active;
-    if(active.manual)return {ref,snapshot,mark:active.mark.id,version:active.version,gestures:picks};
-    return {ref,snapshot,runId,index,letter:active.letter,gestures:picks};
+    if(active.manual)return {ref,snapshot,mark:active.mark.id,version:active.version,gestures:picks,...(review.count()?{corrections:review.serialize()}:{})};
+    return {ref,snapshot,runId,index,letter:review.isNew()?undefined:active.letter,gestures:picks,
+      ...(review.count()?{version:active.markVersion,corrections:review.serialize()}:{})};
   }
-  return {focusPair,browseMarks,visibleRef:()=>!side.hidden && active?.ref,preventSwitch,selectMark,landmark:()=>!side.hidden && landmark(),letter:()=>active?.letter,canShow,show,chips,feedback,clear,reset};
+  return {review,pairBounds,focusPair,browseMarks,visibleRef:()=>!side.hidden && active?.ref,preventSwitch,selectMark,landmark:()=>!side.hidden && landmark(),letter:()=>active?.letter,canShow,show,chips,feedback,clear,reset};
 }
 
 // Make the inspected pair the entry point, including older text-heavy runs.

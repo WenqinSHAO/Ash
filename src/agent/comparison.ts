@@ -205,7 +205,7 @@ export function compareMarks(world:World,marks:Mark[],focus=new Set<string>()) {
   return {calibration,rows,registration};
 }
 
-export function comparisonImage(world:World,report:ReturnType<typeof compareMarks>,focus:Set<string>,mark?:string) {
+export function comparisonImage(world:World,report:ReturnType<typeof compareMarks>,focus:Set<string>,mark?:string,reviewArea?:AABB) {
   if(!world.instances.length)return;
   const {registration:r,rows}=report;
   const mpu=world.metersPerUnit??1;
@@ -219,7 +219,7 @@ export function comparisonImage(world:World,report:ReturnType<typeof compareMark
     const row=rows.find(m=>m.id===mark);
     const hits=world.instances.filter(i=>focus.has(i.id)).map(i=>instanceBoundsMetres(world.objects[i.objectId],i,world));
     const area=unionAABB(hits);
-    const bounds=row?.linked ?? row?.candidates[0]?.xy ?? (area && xyBounds(area)) ??
+    const bounds=reviewArea?xyBounds(reviewArea):row?.linked ?? row?.candidates[0]?.xy ?? (area && xyBounds(area)) ??
       rows.find(m=>m.linked)?.linked ?? rows.find(m=>m.candidates.length)?.candidates[0].xy;
     if(bounds) {
       const [[x,y],[u,v]]=bounds;

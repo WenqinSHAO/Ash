@@ -1,3 +1,4 @@
+import {correctionBounds} from "./pair-corrections.ts";
 import type {World,AABB} from "../core/model.ts";
 import type {ChatMessage} from "../store/project.ts";
 import {instanceBoundsMetres,type SelectionGroup} from "./selection.ts";
@@ -42,7 +43,7 @@ type Scope={world:World;marks:Mark[];focus:ReturnType<typeof sceneFocus>;selecti
 // overlap, then nearby objects. Never merge disjoint picks into one huge box.
 export function alignmentLeads({world,marks,focus,selections,feedback,snapshot,revision}:Scope) {
   if(snapshot!==feedback.snapshot)return;
-  const mark=marks.find(m=>m.ref===feedback.ref && m.id===(feedback.mark??feedback.invitation?.mark));
+  const mark=feedback.corrections?undefined:marks.find(m=>m.ref===feedback.ref && m.id===(feedback.mark??feedback.invitation?.mark));
   if(mark && mark.source!=="suggested" &&
     (mark.decision==="intentional" || ["inspire","appearance","invent"].includes(mark.intent)))return;
   // Check for displaced or conflicting named strips even when the second
@@ -50,6 +51,11 @@ export function alignmentLeads({world,marks,focus,selections,feedback,snapshot,r
   const warning=mark && ["line","arrow"].includes(mark.shape)
     ? compareMarks(world,[mark],focus.placements).rows[0].warning : undefined;
   const boxes:AABB[]=[],exclude=new Set<string>();
+  for(const c of feedback.corrections??[]) {
+    const b=correctionBounds([c]);
+    if(b)boxes.push(b);
+    for(const id of c.scene?.instanceIds??[])exclude.add(id);
+  }
   for(const s of selections) {
     if(s.revision!==revision || s.view==="proposal")continue;
     const r=s.raw;

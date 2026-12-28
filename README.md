@@ -710,3 +710,13 @@ In **Refs**, choose **Align** to keep an image beside the live scene. Click a re
 **Open visual comparison** opens the inspected scene beside the reference. Click a letter to highlight the same proposed landmark on both sides. **Ash** identifies a model proposal, **Linked** a saved correspondence and **Candidate** an inferred possibility to check. **Focus pair** brings both into view. **Reframe** returns to the offered perspective. Longer replies expand under **Read full comparison**.
 
 Click a mark in the reply or search results, or choose **Marks** in the reference panel. **Edit mark** lets you drag vertices, adjust the label, note or fidelity and link a current scene selection. Save explicitly or cancel. Outside edit mode, drawing still creates temporary feedback. The original annotation editor remains available from a reference thumbnail outside alignment.
+
+### Correct or add pairs together
+
+Open a visual comparison and choose **Correct pairs**, or use **+ New pair** directly from **Refs → Align**. The panel above chat holds one draft per letter. Switch letters freely. The orange underline identifies letters with feedback. New pairs take the next free letter, up to 12 in one view.
+
+- Type the intended concept or explain the problem. **Wrong match**, **Missing in scene** and **Unsure** are useful even without a replacement.
+- Choose a drawing tool in the panel. On the reference, drag a line or box, click a point, or click corners and finish an outline. On the scene, click a pin, drag an area, or click visible surfaces for line endpoints and outline corners. Use **Object**, **Part** or a numbered Studio selection to refer to existing geometry or a group. For an unbuilt feature, the scene pick can indicate the intended site.
+- Reset either side independently, reset the whole correction or remove a new pair. Add shared instructions in chat if useful. **Send N to Ash** submits all drafts together for read-only inference. A batch never changes saved marks or builds geometry. To change one saved annotation explicitly, use **Edit mark** outside the batch.
+
+Unsent drafts are local to the open Studio page and scene snapshot. Send before reloading or changing projects or revisions. Reference drawings use normalized XY. Scene drawings use visible geometry and do not infer free-space depth.

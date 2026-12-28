@@ -706,7 +706,7 @@
       <section id="tour" hidden aria-label="Ash view">
         <div class="row"><span id="tourCount"></span><strong id="tourTitle"></strong>
           <button id="tourPrev" aria-label="Previous view">‹</button><button id="tourNext" aria-label="Next view">›</button>
-          <button id="tourFocus" hidden>Focus pair</button><button id="tourHome">Reframe</button><button id="tourOverlay" hidden>Plan overlay</button><button id="tourHighlight">Hide focus</button>
+          <button class="primary" id="correctPairs" hidden>Correct pairs</button><button id="newPair" hidden>＋ New pair</button><button id="tourFocus" hidden>Focus pair</button><button id="tourHome">Reframe</button><button id="tourOverlay" hidden>Plan overlay</button><button id="tourHighlight">Hide focus</button>
           <button id="tourClose" class="primary">Return to my view</button></div>
         <div id="tourLinks" hidden></div>
         <div id="tourDetail" hidden aria-live="polite"></div>
@@ -2822,7 +2822,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       presetId:state.walkPresetId, ...(pairedRef ? {referenceId:pairedRef, opacity:Number($("viewOpacity").value)/100} : {})});
   };
 
-  const alignment=createAlignment({state,locate:locateMark,fetchJson,refreshState,refresh:renderComposer,redraw:drawOverlay,toast,ask(ref,mark) {
+  const alignment=createAlignment({state,setMode:setSelectMode,resolve:seed=>resolveSelectionSeed(seed,1),submit:()=>sendMessage(),locate:locateMark,fetchJson,refreshState,refresh:renderComposer,redraw:drawOverlay,toast,ask(ref,mark) {
     if(state.composerTarget || $("chatInput").value.trim() || state.pendingRefs.some(r=>r.id!==ref)) {
       toast("Use an empty Scene message to ask for a matched view.",true);
       return false;
@@ -2833,7 +2833,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   }});
   let tour=null,tourRequest=0;
   function showTourView(index,keepPose=false) {
-    if(!tour || !tour.views[index] || !alignment.canShow(tour.views[index]))return;
+    if(!tour || !tour.views[index] || !alignment.canShow(tour.views[index],tour.runId,index))return;
     if(vp.mode!=="accepted" || placementEdit)return toast("Return to the accepted scene to open this view.",true);
     tour.index=index;
     tour.highlight=true;
@@ -2852,7 +2852,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     $("tourNext").hidden=$("tourPrev").hidden=tour.views.length<2;
     $("tourNext").disabled=index===tour.views.length-1;
     $("tourPrev").disabled=!index;
-    $("tourFocus").hidden=!linked;
+    $("tourFocus").hidden=!alignment.pairBounds();
     $("tourHighlight").hidden=linked || !view.highlight;
     $("tourHighlight").textContent="Hide focus";
     if(keepPose && !pairedRef){drawOverlay();return}
@@ -2892,7 +2892,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
          data.snapshot!==sceneKey() || vp.dragging || state.walkLooking || state.walkKeys.size)return;
       if(vp.mode!=="accepted" || state.chatTab!=="scene" || placementEdit || markPick)
         return toast("Open the accepted scene first. In review, choose Before.",true);
-      if(!data.views[index] || !alignment.canShow(data.views[index]))return;
+      if(!data.views[index] || !alignment.canShow(data.views[index],runId,index))return;
       const camera=settledCamera();
       if(!camera)return;
       const current={camera,mode:state.cameraMode==="orbit"?"orbit":state.walkCollide?"walk":"fly",
@@ -2939,7 +2939,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   $("tourNext").onclick=()=>showTourView(tour.index+1);
   $("tourHome").onclick=()=>showTourView(tour.index);
   $("tourFocus").onclick=()=>{
-    const bounds=alignment.landmark()?.bounds;
+    const bounds=alignment.pairBounds();
     if(!bounds || vp.mode!=="accepted")return;
     alignment.focusPair();
     frameBounds({min:bounds.min.map(v=>v-.15),max:bounds.max.map(v=>v+.15)});
@@ -4159,7 +4159,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   }
 
   function drawSelectionGroup(ctx, g, idx, meta) {
-    const color = g.preview || g.presented ? "#79ffe4" : SELECTION_COLORS[idx % SELECTION_COLORS.length];
+    const color = g.corrected ? "#ffb579" : g.preview || g.presented ? "#79ffe4" : SELECTION_COLORS[idx % SELECTION_COLORS.length];
     const scaleF = Math.max(0.8, meta.width / 800);
     const lineW = Math.max(1.5, meta.width / 480);
     ctx.save();
@@ -4242,7 +4242,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
             ctx.setLineDash([]);
           }
           ctx.stroke();
-          if (first && !previewBounds()) drawTag((g.presented?"Ash · ":"#"+(idx+1)+" ")+inst.id, first);
+          if (first && !previewBounds()) drawTag(g.tag || (g.presented?"Ash · ":"#"+(idx+1)+" ")+inst.id, first);
         }
       }
       if (!matched && b) {
@@ -4291,6 +4291,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     const ctx = overlay.getContext("2d");
     ctx.clearRect(0, 0, overlay.width, overlay.height);
     const meta = vp.meta;
+    if(!$("pairReview").hidden)alignment.review.sceneReady(vp.mode==="accepted" && !!cameraForSelection());
     if (!meta || vp.displayKey !== viewportContextKey() || meta.sceneKey !== sceneKey(currentProposalViewId()) || (vp.mode !== "accepted" && vp.mode !== "proposal")) return;
     const scaleF = Math.max(0.8, meta.width / 800);
     if (state.marquee) {
@@ -4309,12 +4310,33 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       ctx.restore();
     }
     if(tour && meta.sceneKey===tour.snapshot && vp.mode==="accepted") {
-      const l=alignment.landmark();
-      if(l) {
+      const l=alignment.landmark(),review=alignment.review;
+      const tool=review.tool(),draft=review.current();
+      const scene=tool?.side==="scene" && tool.points.length?{vertices:tool.points,kind:"preview"}:draft.scene;
+      const rejected=["wrong","missing"].includes(draft.verdict);
+      const path=scene?.vertices?.map(g=>g.pin.worldMetres) ??
+        (!scene && !rejected && !l?.target?.worldMetres?l?.drawing?.scene?.pointsMetres:undefined);
+      if(path) {
+        const points=path.map(p=>projectMetres(p,meta));
+        const color=scene?"#ffb579":"#79ffe4";
+        ctx.save();
+        ctx.beginPath();
+        for(const [i,p] of points.entries())if(p) {
+          if(i && points[i-1])ctx.lineTo(...p);else ctx.moveTo(...p);
+        }
+        if(points.every(Boolean) && (scene??l.drawing.scene).kind==="polygon")ctx.closePath();
+        ctx.strokeStyle="#151618";ctx.lineWidth=7;ctx.stroke();
+        ctx.strokeStyle=color;ctx.fillStyle=color;ctx.lineWidth=3;ctx.stroke();
+        for(const p of points)if(p){ctx.beginPath();ctx.arc(...p,6,0,Math.PI*2);ctx.fill()}
+        if(points[0])drawOverlayTag(ctx,alignment.letter(),points[0][0]+6,points[0][1]-24,color,1.8);
+        ctx.restore();
+      } else if(scene) {
+        drawSelectionGroup(ctx,{...scene,presented:true,corrected:true,tag:alignment.letter()+" · yours"},0,meta);
+      } else if(l && !rejected) {
         const point=l.target.worldMetres;
         const g=point?{kind:"pin",pin:{worldMetres:point}}:{kind:"group",boundsMetres:l.bounds};
         drawSelectionGroup(ctx,{...g,presented:true,tag:alignment.letter()},0,meta);
-      } else {
+      } else if(!l && !review.isNew()) {
         const focus=tour.highlight && tour.views[tour.index].highlight;
         if(focus)drawSelectionGroup(ctx,{...focus,presented:true},0,meta);
       }
@@ -4357,6 +4379,8 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   }
 
   function addSelectionSeed(seed) {
+    const capture=vp.mode==="accepted" && seed.kind==="area" && alignment.review.capture();
+    if(capture)return enqueueSelectionToggle(()=>capture(seed));
     return enqueueSelectionToggle(() => addSelectionSeedNow(seed));
   }
 
@@ -4468,7 +4492,10 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       b.textContent = label;
       b.title = title;
       b.classList.toggle("active", state.selectMode === mode);
-      b.addEventListener("click", () => setSelectMode(mode));
+      b.addEventListener("click", () => {
+        if(alignment.review.tool()?.side==="scene")alignment.review.cancel();
+        setSelectMode(mode);
+      });
       container.appendChild(b);
     }
   }
@@ -4493,6 +4520,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   }
 
   function handleViewportClick(d) {
+    const capture=vp.mode==="accepted" && alignment.review.capture();
     const mode = state.selectMode;
     const epoch = selectionEpoch;
     return enqueueSelectionToggle(async () => {
@@ -4500,12 +4528,13 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       const camera = d.camera;
       if (!camera || d.sceneKey !== sceneKey(currentProposalViewId()) || !d.startPx) return;
       const pixel = d.startPx;
-      if (mode === "pin") return addSelectionSeedNow({ kind: "pin", camera, pixel });
+      if (mode === "pin") return (capture || addSelectionSeedNow)({ kind: "pin", camera, pixel });
       try {
         const hit = await pickAtPixel(pixel, camera);
         if (epoch !== selectionEpoch) return;
         if (!hit) return toast("No object under that point.", true);
         if (mode === "object") {
+          if(capture)return capture({kind:"instances",instanceIds:[hit.instanceId]});
           await toggleInstanceSelectionNow(hit.instanceId);
           const p = activeReviewProposal();
           if (p && !activeItem(p)) {
@@ -4515,6 +4544,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
           return;
         }
         if (!hit.part) return toast("No semantic part here. Use Pin or Area to mark the voxels.", true);
+        if(capture)return capture({kind:"part",objectId:hit.part.objectId,partId:hit.part.partId,instanceId:hit.instanceId});
         return togglePartSelection(hit.part.objectId, hit.part.partId, hit.instanceId);
       } catch (err) {
         toast(err.message || String(err), true);
@@ -4524,6 +4554,8 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
 
   canvasEl.addEventListener("contextmenu", (e) => e.preventDefault());
   canvasEl.addEventListener("pointerdown", (e) => {
+    if (alignment.review.tool()?.side==="scene" && (vp.mode!=="accepted" || !cameraForSelection()))
+      return toast("Wait for the accepted scene to finish rendering.",true);
     if (placementEdit?.drag || startPlacementDrag(e)) return;
     placementCursor();
     if (state.cameraMode === "walk") {
@@ -5567,6 +5599,17 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
         picks.className="msg-selections";
         picks.textContent=[m.alignment.ref,m.alignment.mark || m.alignment.invitation?.landmark?.letter,...m.alignment.gestures.map(g=>g.id+" "+g.shape+" "+g.points.join(" → "))].filter(Boolean).join(" · ");
         div.append(picks);
+        if(m.alignment.corrections) {
+          const report=document.createElement("details"),title=document.createElement("summary");
+          title.textContent=m.alignment.corrections.length+" pair notes";
+          report.append(title);
+          for(const row of m.alignment.corrections) {
+            const line=document.createElement("div");
+            line.textContent=[row.letter,row.newPair?"New":"",row.concept,row.verdict,row.reference?.shape,row.scene?.kind,row.note].filter(Boolean).join(" · ");
+            report.append(line);
+          }
+          div.append(report);
+        }
       }
       if (m.role === "user" && m.selections && m.selections.length > 0) {
         const wrap = document.createElement("div");
@@ -5909,7 +5952,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     const inObjectTab = state.chatTab !== "scene";
     const usableSelections = inObjectTab ? 0 : state.selections.length;
     const usableModelRefs = inObjectTab ? 0 : state.modelRefs.length;
-    const canSend = text || state.pendingRefs.length > 0 || usableSelections > 0 || usableModelRefs > 0;
+    const canSend = text || (!inObjectTab && alignment.review.count()) || state.pendingRefs.length > 0 || usableSelections > 0 || usableModelRefs > 0;
     $("sendBtn").disabled = busy || state.uploading || !canSend || ((inObjectTab || state.composerTarget) && !text);
     $("attachBtn").disabled = busy || state.uploading;
     const clearBtn = $("clearSelections");
@@ -5994,9 +6037,14 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       }
       return;
     }
-    if (!text && state.pendingRefs.length === 0 && state.selections.length === 0 && state.modelRefs.length === 0) return;
+    if(alignment.review.tool())return toast("Finish or cancel the current drawing first.",true);
+    const batch=alignment.review.count()>0;
+    if (!batch && !text && state.pendingRefs.length === 0 && state.selections.length === 0 && state.modelRefs.length === 0) return;
     const target = state.composerTarget;
-    const finalText =
+    const batchRef=batch && alignment.feedback()?.ref;
+    if(batch && (!batchRef || target || state.pendingRefs.some(r=>r.id!==batchRef) || vp.mode!=="accepted"))
+      return toast("Use the accepted Scene with this reference alone to review the batch.",true);
+    const finalText = batch ? "/compare "+batchRef+" Reconsider these pairs together. Infer dependent corrections and show a revised comparison. "+text :
       text ||
       (state.selections.length > 0 && state.pendingRefs.length === 0 && !target
         ? "Please look at the selected item(s)."

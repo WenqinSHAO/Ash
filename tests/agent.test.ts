@@ -2124,3 +2124,51 @@ test("a text-only comparison supplies a labelled fallback and never invents mode
   changeMarks(store,world,{ref,id,action:"save",label:"Replacement"});
   assert.throws(()=>alignmentFeedback(store,{ref,snapshot,gestures:[],runId:result.runId,index:0,letter:"A"}));
 });
+
+test("six disputed pairs and a new pair travel together, without promoting old matches or touching the scene",async()=>{
+  const {alignmentFeedback,reviewPresentation}=await import("../src/agent/alignment.ts");
+  const store=tempStore(),ref=markImage(store);
+  await setupAcceptedCube(store,"chair");
+  const snapshot=store.snapshotId(),w=store.loadCurrentWorld();
+  const ids=Array.from("ABCDEF",letter=>changeMarks(store,w,{ref,action:"save",label:"Original "+letter,
+    shape:"point",points:[[5,letter.charCodeAt(0)]],intent:"layout"})[0]);
+  const book=store.loadAnnotations();
+  const offer={viewId:"comparison",ref,title:"Initial",reason:"Match?",landmarks:ids.map(mark=>({mark,instanceId:"chair#1"}))};
+  const source=await runAgentTurn({store,userText:"/compare "+ref,client:new ScriptedClient([
+    {name:"present_alignment",args:offer},"Review."])});
+  const reference={shape:"polygon",points:[[100,100],[320,340],[130,420]]};
+  const scene={kind:"instances",instanceIds:["chair#1"],boundsMetres:{min:[999,0,0]}};
+  const corrections=[{letter:"A",reference,scene,concept:"Entrance",note:"Look across the terrace."},
+    ...Array.from("BCDEF",letter=>({letter,verdict:"wrong"})),
+    {letter:"G",newPair:true,reference:{shape:"point",points:[[40,550]]},concept:"Missing tree",verdict:"missing"}];
+  const input={ref,snapshot,version:book.version,runId:source.runId,index:0,letter:"B",gestures:[],corrections};
+  const feedback=alignmentFeedback(store,input);
+  assert.equal(feedback.pairs?.length,6);
+  assert.equal(feedback.corrections?.length,7);
+  assert(!JSON.stringify(feedback).includes("999"));
+  for(const invalid of [
+    {version:book.version-1},{corrections:[...corrections,corrections[0]]},{corrections:[{letter:"A",newPair:true,note:"fake"}]},
+    {corrections:[{letter:"A",scene:{...scene,instanceIds:["ghost"]}}]},
+    {corrections:[{letter:"G",note:"not in the original"}]},{corrections:[{letter:"B",reference:{shape:"point",points:[[1,1001]]}}]},
+    {corrections:[{letter:"B",scene:{kind:"line",pins:[]}}]},{corrections:[{letter:"A",note:""}]},
+  ])assert.throws(()=>alignmentFeedback(store,{...input,...invalid}));
+  const client=new ScriptedClient([
+    {name:"edit_scene",args:{ops:[{op:"remove",id:"chair#1"}]}},
+    {name:"present_alignment",args:{...offer,landmarks:[{pair:"A",note:"Shown as corrected."}]}},
+    "Revised."
+  ]);
+  const run=await runAgentTurn({store,userText:"/compare "+ref,alignment:feedback,client});
+  assert.deepEqual(run.run.toolCalls.map(t=>!!t.error),[true,false]);
+  assert.match(firstUserText(client.seen[0]),/Missing tree/);
+  assert.match(firstUserText(client.seen[0]),/Look across the terrace/);
+  assert(run.run.modelCalls?.every(c=>c.images===2));
+  assert.deepEqual(run.run.presentation!.views[0].alignment!.landmarks![0].drawing?.reference,reference);
+  assert.deepEqual(store.loadChat().messages.at(-2)?.alignment,JSON.parse(JSON.stringify(feedback)));
+  const fallback=await runAgentTurn({store,userText:"/compare "+ref,alignment:feedback,client:new ScriptedClient(["Check mark-1."])});
+  assert(!reviewPresentation(store,fallback.run)?.views[0].alignment?.landmarks?.length);
+  assert.deepEqual(store.loadAnnotations(),book);
+  assert.equal(store.snapshotId(),snapshot);
+  const standalone={ref,snapshot,gestures:[],corrections:[{letter:"A",newPair:true,concept:"A new bench"}]};
+  assert.equal(alignmentFeedback(store,standalone).corrections?.[0].concept,"A new bench");
+  assert.throws(()=>alignmentFeedback(store,{...standalone,corrections:[{letter:"A",concept:"Unknown"}]}));
+});

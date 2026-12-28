@@ -174,8 +174,8 @@ export function buildToolSchemas(webEnabled: boolean, planningOnly = false): Ope
     ),
     fn("present_alignment","Invite side-by-side review when the user requests it or a spatial match needs their input. Supply a seen ref and previously inspected base viewId. Explain landmarks and uncertainty. Pair 2–4 landmarks if possible. Each uses a mark ID or at:[x,y] in reference 0–1000 (top left), and instanceId (+ optional partId), groupId or worldMetres:[x,y,z]. Give a short note about agreement, difference or doubt. Avoid for style alone.",{
       type:"object",additionalProperties:false,required:["ref","viewId","title","reason"],properties:{
-        landmarks:{type:"array",minItems:1,maxItems:6,items:{type:"object",additionalProperties:false,properties:{
-          mark:{type:"string"},at:{type:"array",items:{type:"number"},minItems:2,maxItems:2},
+        landmarks:{type:"array",minItems:1,maxItems:12,items:{type:"object",additionalProperties:false,properties:{
+          pair:{type:"string",description:"Reuse this correction letter’s drawings. Explicit sides override."},mark:{type:"string"},at:{type:"array",items:{type:"number"},minItems:2,maxItems:2},
           instanceId:{type:"string"},partId:{type:"string"},groupId:{type:"string"},
           worldMetres:{type:"array",items:{type:"number"},minItems:3,maxItems:3},note:{type:"string",maxLength:170}
         }}},
