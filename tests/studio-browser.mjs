@@ -21,6 +21,11 @@ const turns = [
     ["render_view",{of:"base",eye:[0,1.8,2],target:[0,0,0],fov:60}],
     ["present_view",{viewId:"view-2",title:"Floor from above",reason:"See the surface."}]
   ],
+  [
+    ["present_alignment",{viewId:"comparison",ref:"ref-0001",mark:"mark-1",title:"Floor match",
+        reason:"I matched the floor boundaries.",uncertainty:"The top edge is unclear.",question:"Which corner?"}],
+  ],
+  [],
   [["plan_tasks", { goal:"Two lamps", subtasks:[
     { id:"build", title:"Build the lamps", instruction:"Place two lamps." },
     { id:"check", title:"Check spacing", instruction:"Check the distance." },
@@ -232,6 +237,45 @@ try {
   await until("tour.hidden && !vpStats.innerText.includes('fly') && vpStats.innerText.includes('accepted world')");
   assert.deepEqual(await run("vpStats.innerText.split(' · ').slice(2,5)"),beforeTour);
   assert.equal(app.store.listViews().length,0);
+  await click('[data-tab="references"]');
+  await click(".align-ref");
+  await until("!alignment.hidden && alignment.querySelector('img').naturalWidth>0");
+  await click("#alignAsk");
+  await run("sendBtn.click()");
+  await until("messages.querySelectorAll('.show-view').length===3");
+  await run("Array.from(messages.querySelectorAll('.show-view')).at(-1).click()");
+  await until("tourTitle.innerText==='Floor match' && tourReason.innerText.includes('Which corner?')");
+  await click("#tourOverlay");
+  await until("!viewPhoto.hidden && viewPhoto.naturalWidth");
+  await click("#tourOverlay");
+  await until("viewPhoto.hidden");
+  await click("#alignLayout");
+  await sleep(120);
+  const rect=await run("alignment.querySelector('.frame').getBoundingClientRect().toJSON()");
+  assert(rect.width>80 && rect.height>80);
+  const gesture=(type,x,y)=>send("Input.dispatchMouseEvent",{type,button:"left",clickCount:1,
+    x:rect.x+rect.width*x,y:rect.y+rect.height*y});
+  await gesture("mousePressed",.2,.3);
+  await gesture("mouseReleased",.2,.3);
+  await gesture("mousePressed",.35,.2);
+  await gesture("mouseMoved",.65,.8);
+  await gesture("mouseReleased",.65,.8);
+  await until("composerChips.innerText.includes('R2')");
+  await click('[data-tab="instances"]');
+  await click('[data-instance="floor"]');
+  await until("!!composerChips.querySelector('.sel')");
+  await run("chatInput.value='R1 is the north corner of #1. Check R2.';chatInput.dispatchEvent(new Event('input'));sendBtn.click()");
+  await until("!composerChips.innerText.includes('R2') && messages.innerText.includes('R1 is the north corner') && !messages.querySelector('.activity')");
+  const feedback=app.store.loadChat().messages.findLast(m=>m.role==="user");
+  assert.equal(feedback.alignment.gestures.length,2);
+  assert.equal(feedback.alignment.invitation.mark,"mark-1");
+  assert.equal(feedback.alignment.gestures[1].shape,"box");
+  assert(Math.abs(feedback.alignment.gestures[0].points[0][0]-200)<8);
+  assert.deepEqual(feedback.referenceIds,["ref-0001"]);
+  assert.deepEqual(feedback.selections[0].raw.instanceIds,["floor"]);
+  assert.equal(app.store.loadAnnotations().marks.length,6);
+  await click("#tourClose");
+  await until("tour.hidden && alignment.hidden");
   await click("#briefBtn");
   await run("briefText.value='Use warm light'; briefSave.click()");
   await until("briefList.innerText.includes('Use warm light')");

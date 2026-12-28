@@ -1,4 +1,5 @@
 import { changeMarks, markPage, evidence, coordinates, searchMarks } from "./annotations.ts";
+import { alignmentOffer } from "./alignment.ts";
 import { inspectedView, offerView, sceneFocusGroup, type PresentedView, type InspectedView } from "./presentation.ts";
 import { textPage } from "./context.ts";
 import { daylight } from "../core/fixtures.ts";
@@ -185,6 +186,17 @@ export class TurnSession {
   readonly seenReferences = new Set<string>();
   // Object editing uses an isolated one-model world. Links still describe the scene.
   referenceWorld?: World;
+  // The initial comparison PNG is already in the user message. Fit its
+  // full rectangle into Studio's 4:3 canvas without stretching either axis.
+  comparisonView(frame:NonNullable<ReturnType<typeof comparisonImage>>,path:string,ref:string,version:number,reason:string) {
+    if(!frame.opaquePixels)return;
+    const [w,h]=frame.size;
+    this.inspected.set("comparison",{path,camera:{width:800,height:600,elevation:90,yaw:frame.yaw,
+      centerMetres:frame.centerM,scalePxPerM:frame.pixelsPerM*Math.min(800/w,600/h)},
+      registration:frame.aligned?{ref,version,reason}:undefined});
+    this.deliveredRenders.add(path);
+    return "comparison";
+  }
   private readonly inspected=new Map<string,InspectedView>();
   readonly deliveredRenders=new Set<string>();
   readonly views:PresentedView[]=[];
@@ -1648,12 +1660,14 @@ export class TurnSession {
       case "patch_script": return this.patchScriptTool(args);
       case "run_script":
         return this.runScriptTool(args);
+      case "present_alignment":
       case "present_view":
         try {
           if(this.views.length>=4)return err("At most four views per turn.");
           const view=offerView(this.inspected.get(String(args.viewId)),args);
           if(!this.deliveredRenders.has(view.path))return err("Inspect this frame in a separate call before presenting it.");
           if(this.views.some(v=>v.path===view.path))return err("Already offered this view.");
+          if(name==="present_alignment")view.alignment=alignmentOffer(args,this.store,this.seenReferences);
           this.views.push(view);
           return ok("View offered in chat. The user chooses when to open it.");
         } catch(e) {return err(e instanceof Error?e.message:String(e));}

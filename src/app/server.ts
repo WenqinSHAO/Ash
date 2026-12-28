@@ -1,4 +1,5 @@
 import { compareMarks, comparisonImage } from "../agent/comparison.ts";
+import { alignmentFeedback } from "../agent/alignment.ts";
 import { changeMarks, evidence, searchMarks } from "../agent/annotations.ts";
 // M1 app server: serves the browser app, project state, chat, review actions,
 // uploads, preview/reference images and live viewport renders.
@@ -207,6 +208,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
   const fixturesModule = stripTypeScriptTypes(fs.readFileSync(path.join(HERE, "../core/fixtures.ts"), "utf8"));
   const walkModule = stripTypeScriptTypes(fs.readFileSync(path.join(HERE, "../core/walk.ts"), "utf8"));
   const geometryModule = stripTypeScriptTypes(fs.readFileSync(path.join(HERE,"../core/reference-geometry.ts"),"utf8"));
+  const alignmentModule=fs.readFileSync(path.join(HERE,"alignment.js"),"utf8");
   const annotationModule = fs.readFileSync(path.join(HERE,"annotations.js"),"utf8");
   const indexHtml = fs.readFileSync(INDEX_HTML_PATH, "utf8");
   const makeClient = options.makeClient ?? ((): AgentClient => (mock ? new MockDeepSeekClient() : new DeepSeekClient()));
@@ -601,7 +603,13 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         }
       }
     }
-    return { viewport, refIds, modelRefs, selectionGroups };
+    let alignment;
+    if(body.alignment!==undefined) {
+      try {alignment=alignmentFeedback(store,body.alignment);}
+      catch(e) {throw new HttpError(400,e instanceof Error?e.message:"Invalid alignment.");}
+      if(!refIds.includes(alignment.ref))refIds.push(alignment.ref);
+    }
+    return { viewport, refIds, modelRefs, selectionGroups, alignment };
   }
 
   function planViewFor(plan: PlanRecord): PlanRecord {
@@ -966,6 +974,15 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         const presentation=store.getRun(url.searchParams.get("runId")??"")?.presentation;
         if(!presentation)throw new HttpError(404,"Presentation unavailable.");
         if(presentation.snapshot!==store.snapshotId())throw new HttpError(409,"The scene has changed since Ash inspected this view.");
+        if(presentation.views.some(v=>v.registration || v.alignment?.mark)) {
+          const book=store.loadAnnotations();
+          for(const v of presentation.views) {
+            if(v.registration && v.registration.version!==book.version)delete v.registration;
+            const m=v.alignment?.mark;
+            if(m && !book.marks.some(r=>r.id===m.id && r.label===m.label && r.shape===m.shape &&
+              JSON.stringify(r.points)===JSON.stringify(m.points)))throw new HttpError(409,"The referenced mark changed. Ask for a new comparison.");
+          }
+        }
         sendJson(res,200,presentation);
         return;
       }
@@ -991,9 +1008,9 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         res.end(geometryModule);
         return;
       }
-      if (url.pathname === "/annotations.js") {
+      if (url.pathname === "/annotations.js" || url.pathname === "/alignment.js") {
         res.writeHead(200, { "Content-Type":"text/javascript","Cache-Control":"no-store" });
-        res.end(annotationModule);
+        res.end(url.pathname==="/alignment.js"?alignmentModule:annotationModule);
         return;
       }
       if (url.pathname === "/api/annotations/search") {
@@ -1402,7 +1419,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         if (typeof sel.objectId === "string" && sel.objectId) next.objectId = sel.objectId;
         if (next.instanceId || next.objectId) selection = next;
       }
-      const { selectionGroups, modelRefs, refIds, viewport } = messageContext(body);
+      const { selectionGroups, modelRefs, refIds, viewport, alignment } = messageContext(body);
       const {lighting} = presentation(body.lighting,undefined);
       const runId = newId("run");
       const client = makeClient();
@@ -1412,7 +1429,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         store,
         runId,
         userText: text,
-        referenceIds: refIds,
+        referenceIds: refIds,alignment,
         viewport,lighting,
         ...(selection ? { selection } : {}),
         ...(selectionGroups.length ? { selections: selectionGroups } : {}),
@@ -1718,14 +1735,14 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         if (text.length > 4000) throw new HttpError(400, "Comment is too long (max 4000 characters).");
         const runId = newId("run");
         const client = makeClient();
-        const { selectionGroups, modelRefs, refIds, viewport } = messageContext(body);
+        const { selectionGroups, modelRefs, refIds, viewport, alignment } = messageContext(body);
         activeRun = { id: runId, startedAt: new Date().toISOString(), request: `Revise plan ${planId}: ${text.slice(0, 240)}`, activity: [] };
         const myActive = activeRun;
         void runAgentTurn({
           store,
           runId,
           userText: text,
-          referenceIds: refIds,
+          referenceIds: refIds,alignment,
           viewport,
           ...(selectionGroups.length ? { selections: selectionGroups } : {}),
           ...(modelRefs.length ? { modelRefs } : {}),
@@ -1781,7 +1798,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       if (text.length > 4000) throw new HttpError(400, "Comment is too long (max 4000 characters).");
       const item = itemId(body.reviewId);
       const reviewChangeIds = item ? scopedProposal(proposal, item).changes.map(c => c.id) : undefined;
-      const { selectionGroups: commentSelections, modelRefs, refIds, viewport } = messageContext(body, proposalId);
+      const { selectionGroups: commentSelections, modelRefs, refIds, viewport, alignment } = messageContext(body, proposalId);
       const {lighting} = presentation(body.lighting,undefined);
       const runId = newId("run");
       const client = makeClient();
@@ -1791,7 +1808,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         store,
         runId,
         userText: text,
-        referenceIds: refIds,
+        referenceIds: refIds,alignment,
         viewport, modelRefs, lighting,
         revisingProposalId: proposalId, reviewChangeIds,
         ...(commentSelections.length ? { selections: commentSelections } : {}),

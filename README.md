@@ -700,3 +700,9 @@ alone cannot attribute changes in cost or acceptance to the context policy.
 ### Views offered by Ash
 
 Try “Show me the entrance from above and from eye level. Explain the clearance.” Ash can inspect the accepted world privately and offer up to four views in its reply. Click a title to enter the view, navigate normally, hide its mint focus outlines or reframe. **Return to my view** restores your previous camera and look. A presentation leaves the saved Views list alone. Reopen on the same scene snapshot. During proposal review choose **Before** to see an accepted view. [Alignment rationale and stages](ALIGNMENT.md).
+
+### Checking a correspondence in Studio
+
+In **Refs**, choose **Align** to keep an image beside the live scene. Click a reference point or drag a rough box. Scroll to zoom, Shift-drag to pan and switch to **Stack** for a wide image. Select the corresponding part, pin, group or objects in Studio as usual. In the composer, try “R1 is the junction on road #1. Check what that changes for the surrounding buildings.” The chips show what will travel with your message. Removing the alignment chip excludes that evidence. These picks leave saved annotations untouched.
+
+**Ask Ash to match** drafts a read-only comparison. Ash can offer an inspected camera, explanation and question as an **Align** button in chat. Plans registered using control points can use **Plan overlay** when Ash shares the initial matched top view. Moving off that camera hides the overlay. Other comparisons are independent views and do not imply shared scale.

@@ -172,6 +172,12 @@ export function buildToolSchemas(webEnabled: boolean, planningOnly = false): Ope
         },
       },
     ),
+    fn("present_alignment","Invite side-by-side review when the user requests it or a spatial match needs their input. Supply a seen ref and previously inspected base viewId. Explain landmarks and uncertainty. Optional mark on this ref. Avoid for style alone.",{
+      type:"object",additionalProperties:false,required:["ref","viewId","title","reason"],properties:{
+        ref:{type:"string"},mark:{type:"string"},viewId:{type:"string"},title:{type:"string",maxLength:72},
+        reason:{type:"string",maxLength:400},uncertainty:{type:"string",maxLength:240},question:{type:"string",maxLength:240}
+      }
+    }),
     fn("present_view","Offer a previously inspected accepted scene view in chat. First inspect render_view of base (480×360). Explain what to look for. Up to four views, no automatic camera changes.",{
       type:"object",additionalProperties:false,required:["viewId","title","reason"],properties:{
         viewId:{type:"string"},title:{type:"string",maxLength:72},reason:{type:"string",maxLength:400}

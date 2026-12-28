@@ -693,7 +693,7 @@
       <section id="tour" hidden aria-label="Ash view">
         <div class="row"><span id="tourCount"></span><strong id="tourTitle"></strong>
           <button id="tourPrev" aria-label="Previous view">‹</button><button id="tourNext" aria-label="Next view">›</button>
-          <button id="tourHome">Reframe</button><button id="tourHighlight">Hide focus</button>
+          <button id="tourHome">Reframe</button><button id="tourOverlay" hidden>Plan overlay</button><button id="tourHighlight">Hide focus</button>
           <button id="tourClose" class="primary">Return to my view</button></div>
         <div id="tourReason" aria-live="polite"></div>
       </section>
@@ -829,6 +829,7 @@
 <div id="lightbox"><img id="lightboxImg" alt="" /></div>
 
 <script type="module">
+import { createAlignment } from "/alignment.js";
 import { createAnnotations } from "/annotations.js";
 import { adjustEnvironment, clearDay } from "/environment.js";
 import { daylight, lightTargets, lampsOf, withLamps, switchFixtures, anchorKey } from "/fixtures.js";
@@ -1219,6 +1220,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   function applyState(data, advance) {
     const prev = state.data;
     state.data = data;
+    if(prev && (prev.project.id!==data.project.id || prev.revision.snapshotId!==data.revision.snapshotId))alignment.reset();
     if(tour && (tour.snapshot!==data.revision.snapshotId || prev.project.id!==data.project.id)) {
       closeTour(prev.project.id===data.project.id);
     }
@@ -1938,7 +1940,12 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
         count.className="badge"+(r.suggested?" pending":"");
         count.textContent=r.marks ? r.marks+(r.marks===1?" mark":" marks")+(r.suggested?" · "+r.suggested+" to review":"") : "Annotate";
 
-        div.lastElementChild.append(count);
+        const align=document.createElement("button");
+        align.className="align-ref";
+        align.textContent="Align";
+        align.onkeydown=e=>e.stopPropagation();
+        align.onclick=e=>{e.stopPropagation();openTour(undefined,0,r)};
+        div.lastElementChild.append(count,align);
         div.addEventListener("click", () => annotations.open(r));
         body.appendChild(div);
       }
@@ -2800,6 +2807,15 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       presetId:state.walkPresetId, ...(pairedRef ? {referenceId:pairedRef, opacity:Number($("viewOpacity").value)/100} : {})});
   };
 
+  const alignment=createAlignment({state,refresh:renderComposer,toast,ask(ref) {
+    if(state.composerTarget || $("chatInput").value.trim() || state.pendingRefs.some(r=>r.id!==ref)) {
+      toast("Use an empty Scene message to ask for a matched view.",true);
+      return false;
+    }
+    $("chatInput").value="/compare "+ref+" Find the best matching scene view. Present the alignment, explain the landmarks and flag uncertainties.";
+    $("chatInput").focus();
+    return true;
+  }});
   let tour=null,tourRequest=0;
   function showTourView(index) {
     if(!tour || !tour.views[index])return;
@@ -2809,8 +2825,12 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     const view=tour.views[index];
     $("tour").hidden=false;
     $("tourTitle").textContent=view.title;
-    $("tourReason").textContent=view.reason;
-    $("tourCount").textContent="ASH · "+(index+1)+"/"+tour.views.length;
+    const registration=view.alignment && view.registration?.ref===view.alignment.ref ? view.registration : null;
+    $("tourOverlay").hidden=!registration;
+    $("tourOverlay").textContent="Plan overlay";
+    $("tourReason").textContent=[view.reason,registration?.reason,view.alignment?.uncertainty,view.alignment?.question].filter(Boolean).join("\n");
+    alignment.show(view,tour);
+    $("tourCount").textContent=(tour.runId?"ASH · ":"REF · ")+(index+1)+"/"+tour.views.length;
     $("tourNext").hidden=$("tourPrev").hidden=tour.views.length<2;
     $("tourNext").disabled=index===tour.views.length-1;
     $("tourPrev").disabled=!index;
@@ -2818,23 +2838,26 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     $("tourHighlight").textContent="Hide focus";
     restoreView({...view,mode:view.camera.projection==="perspective"?"fly":"orbit"});
   }
-  async function openTour(runId,index) {
+  async function openTour(runId,index,ref) {
     const token=++tourRequest;
     const project=state.data.project.id;
     try {
-      const data=await fetchJson("/api/presentation?runId="+encodeURIComponent(runId));
+      const data=ref?{snapshot:sceneKey(),views:[{alignment:{ref:ref.id},title:ref.title||"Reference review",
+        reason:"Point to the reference and the scene, then tell Ash what should change."}]}:
+        await fetchJson("/api/presentation?runId="+encodeURIComponent(runId));
       if(token!==tourRequest || project!==state.data.project.id || data.snapshot!==sceneKey())return;
       if(vp.mode!=="accepted" || state.chatTab!=="scene" || placementEdit || markPick)
         return toast("Open the accepted scene first. In review, choose Before.",true);
       if(!data.views[index])return;
       const camera=settledCamera();
       if(!camera)return;
-      const prior=tour?.prior ?? {camera,mode:state.cameraMode==="orbit"?"orbit":state.walkCollide?"walk":"fly",
+      const current={camera,mode:state.cameraMode==="orbit"?"orbit":state.walkCollide?"walk":"fly",
         presetId:state.walkPresetId,lighting:lit?structuredClone(light):undefined,look:structuredClone(light),
         quality:smooth?"edges":undefined,referenceId:pairedRef,opacity:Number($("viewOpacity").value)/100,
         clip:vp.clipM,reviewClip:state.reviewClip,fov:state.walkFov,savedOrbit:structuredClone(state.savedOrbitNav),
         preset:document.querySelector("#presets .active")?.dataset.preset};
-      tour={...data,prior};
+      if(ref)Object.assign(data.views[0],current,{referenceId:undefined});
+      tour={...data,runId,prior:tour?.prior??current};
       showTourView(index);
     } catch(e) {if(token===tourRequest)toast(e.message,true);}
   }
@@ -2843,6 +2866,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     const prior=tour?.prior;
     tour=null;
     $("tour").hidden=true;
+    alignment.show(null,null);
     if(!prior || !restore)return;
     state.walkFov=prior.fov;
     state.walkPresetId=prior.presetId;
@@ -2856,6 +2880,16 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     renderViews();
     drawOverlay();
   }
+  $("tourOverlay").onclick=()=>{
+    if(pairedRef){pairedRef="";$("tourOverlay").textContent="Plan overlay";}
+    else {
+      showTourView(tour.index);
+      pairedRef=tour.views[tour.index].alignment.ref;
+      $("viewOpacity").value=45;
+      $("tourOverlay").textContent="Hide overlay";
+    }
+    renderViews();
+  };
   $("tourClose").onclick=()=>closeTour();
   $("tourPrev").onclick=()=>showTourView(tour.index-1);
   $("tourNext").onclick=()=>showTourView(tour.index+1);
@@ -3468,6 +3502,15 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   }
 
   function requestViewport(fast) {
+    // A matched overlay is valid only at the inspected camera pose.
+    const plan=tour?.views[tour.index];
+    if(plan?.registration && pairedRef===plan.registration.ref && !$("tourOverlay").hidden) {
+      const c=plan.camera,n=vp.nav;
+      if(state.cameraMode!=="orbit" || !n || n.yaw!==c.yaw || n.elevation!==c.elevation ||
+         n.scale!==c.scalePxPerM*FULL.w/c.width || !n.center || n.center.some((v,i)=>v!==c.centerMetres[i])) {
+        pairedRef="";$("tourOverlay").textContent="Plan overlay";showReference();
+      }
+    }
     vp.pending = true;
     vp.pendingFast = fast === true;
     void pumpViewport();
@@ -4072,8 +4115,8 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     ctx.save();
     ctx.strokeStyle = color;
     ctx.fillStyle = color;
-    ctx.lineWidth = lineW;
-    ctx.setLineDash([Math.max(4, 6 * scaleF), Math.max(3, 4 * scaleF)]);
+    ctx.lineWidth = g.presented?lineW*2:lineW;
+    ctx.setLineDash(g.presented?[]:[Math.max(4, 6 * scaleF), Math.max(3, 4 * scaleF)]);
     let labelPos = null;
     const b = g.boundsMetres;
     const semantic = g.snappedParts && g.snappedParts.length > 0 ? g.snappedParts[0].label || g.snappedParts[0].kind || g.snappedParts[0].partId : null;
@@ -4099,7 +4142,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
         ctx.stroke();
         labelPos = [sx + r + 4, sy - r];
       }
-    } else if ((g.kind === "area" || g.kind === "part") && b) {
+    } else if (g.kind === "area" && b) {
       let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
       for (const x of [b.min[0], b.max[0]]) {
         for (const y of [b.min[1], b.max[1]]) {
@@ -4117,7 +4160,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
         ctx.strokeRect(minX, minY, Math.max(1, maxX - minX), Math.max(1, maxY - minY));
         labelPos = [minX, minY - 4];
       }
-    } else if ((g.kind === "instances" || g.kind === "object" || g.kind === "group") && state.data) {
+    } else if ((g.kind === "instances" || g.kind === "object" || g.kind === "group" || g.kind==="part") && state.data) {
       const matched = g.placements?.length;
       if (matched) {
         for (const inst of g.placements) {
@@ -4139,7 +4182,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
             ctx.lineTo(pc[0], pc[1]);
             if (!first) first = pa;
           }
-          if (g.preview) {
+          if (g.preview || g.presented) {
             ctx.save();
             ctx.setLineDash([]);
             ctx.lineWidth += 2;
@@ -4176,8 +4219,11 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
           ctx.lineTo(pc[0], pc[1]);
           if (!first) first = pa;
         }
+        if(g.presented) {
+          ctx.save();ctx.strokeStyle="#151618";ctx.lineWidth+=4;ctx.stroke();ctx.restore();
+        }
         ctx.stroke();
-        if (first) labelPos = [first[0], first[1] - 4];
+        if (first) labelPos = [first[0], first[1] - (g.presented?29:4)];
       }
     } else if (b) {
       const sp = projectMetres([(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, b.max[2]], meta);
@@ -5427,6 +5473,12 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
         div.appendChild(wrap);
       }
 
+      if(m.role==="user" && m.alignment) {
+        const picks=document.createElement("div");
+        picks.className="msg-selections";
+        picks.textContent=[m.alignment.ref,...m.alignment.gestures.map(g=>g.id+" "+g.shape+" "+g.points.join(" → "))].join(" · ");
+        div.append(picks);
+      }
       if (m.role === "user" && m.selections && m.selections.length > 0) {
         const wrap = document.createElement("div");
         wrap.className = "msg-selections";
@@ -5739,6 +5791,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
         chips.appendChild(chip);
       });
     }
+    if(state.chatTab==="scene")alignment.chips(chips);
     for (const ref of state.pendingRefs) {
       const chip = document.createElement("span");
       chip.className = "chip";
@@ -5869,7 +5922,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     const modelRefs = state.modelRefs.map((r) => r.objectId);
     const viewport = cameraForSelection();
     const message = {
-      text: finalText, referenceIds, selections, modelRefs, lighting:light,
+      text: finalText, referenceIds, selections, modelRefs, lighting:light,alignment:alignment.feedback(),
       ...(target?.type === "proposal" ? scopeParams(target.id) : {}),
       ...(viewport && (vp.mode === "accepted" || (target?.type === "proposal" && target.id === vp.proposalId))
         ? { viewport, sceneKey: vp.meta.sceneKey, view: vp.mode } : {}),
@@ -5885,6 +5938,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       if (!data.ok) throw new Error("Could not start the turn");
       input.value = "";
       state.pendingRefs = [];
+      alignment.clear();
       selectionEpoch++;
       state.selections = [];
       state.modelRefs = [];

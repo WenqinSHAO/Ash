@@ -1993,3 +1993,37 @@ test("presentations reuse inspected base views, meter focus and pose without alt
   assert.equal(result.run.modelCalls?.at(-1)?.images,2,"presentation respects rolling render limit");
   assert.equal(toolCalls.filter(t=>t.renders?.length).length,4,"sharing adds no renders");
 });
+
+test("alignment requests reuse the supplied frame and pass verified feedback without writing marks",async()=>{
+  const {alignmentFeedback}=await import("../src/agent/alignment.ts");
+  const store=tempStore(),ref=markImage(store);
+  await setupAcceptedCube(store,"chair");
+  const w=store.loadCurrentWorld(),snapshot=store.snapshotId();
+  changeMarks(store,w,{ref,action:"save",label:"Chair",intent:"layout",target:{instanceIds:["chair#1"]}});
+  const offer={viewId:"comparison",ref,mark:"mark-1",title:"Layout",reason:"Chair on the west side.",question:"Is this the chair?"};
+  const client=new ScriptedClient([
+    {name:"present_alignment",args:{...offer,ref:"ref-9999"}},
+    {name:"present_alignment",args:{...offer,mark:"mark-8"}},
+    {name:"present_alignment",args:offer},"Review the chair."
+  ]);
+  const result=await runAgentTurn({store,userText:"/compare "+ref+" show me the match",client});
+  assert.deepEqual(result.run.toolCalls.map(t=>!!t.error),[true,true,false]);
+  const view=result.run.presentation!.views[0];
+  assert.equal(view.path,result.run.comparison!.frame!.path);
+  assert.equal(view.alignment?.mark?.id,"mark-1");
+  assert(result.run.modelCalls?.every(c=>c.images===2));
+  const input={ref,snapshot,gestures:[{id:"R3",points:[[6.51,402]]}],index:0,runId:result.runId,reason:"forged"};
+  for(const invalid of [{index:1},{snapshot:"stale"},{gestures:[{id:"R1",points:[[0,-1]]}]},{gestures:input.gestures.concat(input.gestures)}])
+    assert.throws(()=>alignmentFeedback(store,{...input,...invalid}));
+  const alignment=alignmentFeedback(store,input);
+  assert.equal(alignment.invitation?.reason,offer.reason);
+  const next=new ScriptedClient(["I'll check R3."]);
+  await runAgentTurn({store,userText:"Check R3",client:next,alignment});
+  const prompt=firstUserText(next.seen[0]);
+  assert.match(prompt,/R3/);
+  assert.match(prompt,/Chair on the west side/);
+  assert.doesNotMatch(prompt,/forged/);
+  assert.deepEqual(store.loadChat().messages.at(-2)?.alignment,alignment);
+  assert.equal(store.loadAnnotations().marks.length,1);
+  assert.equal(store.snapshotId(),snapshot);
+});

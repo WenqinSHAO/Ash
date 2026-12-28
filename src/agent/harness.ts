@@ -1,3 +1,4 @@
+import { alignmentContext,type AlignmentFeedback } from "./alignment.ts";
 import { linkedBounds, compareMarks, comparisonPage, comparisonImage, comparePrompt } from "./comparison.ts";
 import { markContext, correctionDraft, coordinates } from "./annotations.ts";
 import { procedureRuntime } from "./procedures.ts";
@@ -71,6 +72,7 @@ export interface ActivityEntry {
 }
 
 export interface RunAgentTurnOptions {
+  alignment?:AlignmentFeedback;
   /** Inline editor request. Preview only, no messages in scene chat. */
   correction?: Record<string,unknown>;
   lighting?: Lighting;
@@ -201,7 +203,7 @@ TOOL NOTES
 - Use patch_script for a unique literal replacement instead of regenerating a long script. For evenly spaced placements use edit_scene place with count and spacing.
 - See the latest two distinct render images and up to three recent tool reference images. Earlier image metadata stays visible. Re-render or read_reference only if needed.
 - run_script: \`code\` is a JS function body ending with \`return s;\`; use \`name\` for new objects, \`objectId\` to replace an existing one; pass \`density\` when not using the default 20; \`seed\` for deterministic randomness.
-- When asked to show, explain or tour a location, inspect render_view of base first. Use focus or eye with target. Offer only useful inspected viewIds with present_view and a reason. No camera movement until opened. Do not present every render.
+- When asked to show, explain or tour a location, inspect render_view of base first. Use focus or eye with target. Offer only useful inspected viewIds with present_view and a reason. No camera movement until opened. Do not present every render. For a requested or consequential spatial match, choose the best corresponding angle, inspect it and present_alignment with the reference, reasoning and any focused question. Style or mood alone rarely needs this.
 - render_view: returns a PNG image you can see. \`of:"draft"\` (default) or \`"base"\` renders the world; \`of:"object", objectId\` renders an object alone. Use view presets (iso/front/right/top/...) or yaw/elevation. For world renders \`target\` and \`clip\` are in metres; for object renders they are local voxels/layers. Prefer 480×360 for speed; 640×360 for detail.
 - inspect_object: exact ASCII slice of a layer + stats; useful for debugging thin features or checking colours.
 - annotate_parts: record semantic parts (id, kind, label?, parentId?, local voxel boxes) on an object version; list_parts reads them back.
@@ -674,6 +676,8 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
   } else {
     for (const id of [...(revisingPlan?.request.referenceIds ?? retry?.referenceIds ?? []), ...(opts.referenceIds ?? [])]) addRef(id);
   }
+  const alignment=opts.alignment ?? stepPlan?.request.alignment ?? revisingPlan?.request.alignment;
+  if(alignment && !draft)addRef(alignment.ref);
   const selection =
     !stepPlan && opts.selection && (opts.selection.instanceId || opts.selection.objectId)
       ? opts.selection
@@ -745,6 +749,10 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
 
   let comparison:RunRecord["comparison"];
   let prompt=contextText;
+  if(alignment && !draft) {
+    prompt+="\n"+alignmentContext(alignment,baseSnapshot);
+    sizes.contextBytes=Buffer.byteLength(prompt);
+  }
   if(compare) {
     const book=store.loadAnnotations();
     const marks=book.marks.filter(m=>m.ref===compare);
@@ -760,6 +768,11 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
     comparison={ref:compare,revision:baseRevision,snapshot:store.snapshotId(),version:book.version,
       frame:frame?{aligned:frame.aligned,centerM:frame.centerM,yaw:frame.yaw,pixelsPerM:frame.pixelsPerM,
         path:store.saveRender(runId,"comparison.png",Buffer.from(frame.url.split(",")[1],"base64"))}:undefined,page};
+    if(frame && comparison.frame) {
+      const c=page.calibration;
+      const reason=c.reason+("heldOutMaxM" in c && c.heldOutMaxM!=null?" Worst held-out error "+c.heldOutMaxM+" m.":"");
+      comparison.frame.viewId=session.comparisonView(frame,comparison.frame.path,compare,book.version,reason);
+    }
     prompt+="\nREAD-ONLY COMPARISON. First image: "+compare+(frame?". Second image: accepted scene overhead.":". Empty scene.")+
       " Candidate XY bounds in metres. offsetXYM is scene centre minus mark centre. Page with compare_reference.\n"+JSON.stringify(comparison);
     sizes.contextBytes=Buffer.byteLength(prompt);
@@ -782,7 +795,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
   ];
   let tools = buildToolSchemas(webEnabled).concat(procedureTools(!!workspace));
   const auditTools=new Set(["read_reference","reference_geometry","compare_reference","query_scene","list_parts","measure","probe","inspect_object","render_view","inspect_selection","validate_scene"]);
-  if(compare)auditTools.add("present_view");
+  if(compare){auditTools.add("present_view");auditTools.add("present_alignment");}
   if(draft) {
     auditTools.delete("read_reference");
     auditTools.delete("compare_reference");
@@ -810,6 +823,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
   const userMessageText =
     stepPlan && stepSub ? `${splitMode ? "Split" : "Run"} plan step ${stepSub.label ?? stepIndex + 1}/${milestoneCount(stepPlan)} · ${stepSub.title}` : opts.userText;
   const userMessage: ChatMessage = {
+    ...(opts.alignment?{alignment:opts.alignment}:{}),
     ...(workspaceStep ? {workspaceStep} : {}),
     id: newId("m"),
     role: "user",
@@ -1025,6 +1039,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
           subtasks: parsed.subtasks,
           steps: parsed.subtasks.map(() => ({ status: "pending" as const })),
           request: {
+            ...(alignment?{alignment}:{}),
             text: revisingPlan ? revisingPlan.request.text + "\nPlan revision: " + opts.userText : contextUserText,
             ...(modelRefs.length ? { modelRefs } : {}),
             referenceIds: attachedIds,
@@ -1094,7 +1109,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
     try {
       const offered = planReason ? planningTools : submitOnly ? tools.filter(t => t.function.name === "submit_proposal") : tools;
       reply = await chatStep(client, messages, session.seenReferences.size ? offered :
-        offered.filter(t=>!["suggest_marks","reference_geometry","compare_reference"].includes(t.function.name)), modelCalls, budgetHint);
+        offered.filter(t=>!["suggest_marks","reference_geometry","compare_reference","present_alignment"].includes(t.function.name)), modelCalls, budgetHint);
       // chatStep compacts older images before sending them. Only offer
       // frames that survived in at least one successful model request.
       for(const m of messages) if(m.role==="tool" && Array.isArray(m.content)) {
@@ -1218,7 +1233,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
   const assistantText = answer || (proposal ? "Proposal submitted for review." : "Done.");
   const presentation=session.views.length && !error ? {snapshot:baseSnapshot,revision:baseRevision,views:session.views}:undefined;
   const assistantMessage: ChatMessage = {
-    ...(presentation?{viewTitles:presentation.views.map(v=>v.title)}:{}),
+    ...(presentation?{viewTitles:presentation.views.map(v=>v.alignment?"Align · "+v.title:v.title)}:{}),
     ...(workspaceStep ? {workspaceStep} : {}),
     ...(lightPreview && !error ? {lightPreview:true} : {}),
     id: newId("m"),
@@ -1243,6 +1258,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
     backend: client.backend,
     request: {
       text: opts.userText,
+      ...(alignment?{alignment}:{}),
       ...(opts.viewport ? { viewport: opts.viewport } : {}),
       referenceIds: attachedIds,
       ...(selection ? { selection } : {}),
@@ -1515,7 +1531,7 @@ async function runObjectEditTurn(opts: RunAgentTurnOptions): Promise<RunAgentTur
     let reply: ModelReply;
     try {
       reply = await chatStep(client, messages, session.seenReferences.size ? tools :
-        tools.filter(t=>!["suggest_marks","reference_geometry","compare_reference"].includes(t.function.name)), modelCalls);
+        tools.filter(t=>!["suggest_marks","reference_geometry","compare_reference","present_alignment"].includes(t.function.name)), modelCalls);
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
       break;

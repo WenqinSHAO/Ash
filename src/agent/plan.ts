@@ -37,6 +37,7 @@ export interface PlanStepState {
 }
 
 export interface PlanRequestInfo {
+  alignment?:import("./alignment.ts").AlignmentFeedback;
   text: string;
   referenceIds: string[];
   selections?: SelectionGroup[];

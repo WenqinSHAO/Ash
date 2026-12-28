@@ -34,3 +34,9 @@ Perception, identity, correspondence, implementation and intended departures can
 `render_view` supports a scene focus (selection, placement IDs, part or group), explicit orbit width in metres, or a perspective eye aimed at a target. `present_view` references the returned view ID after the image reaches a model call. Empty, object-only and edited draft frames are ineligible. Offers are limited to four 4:3 views per turn, with the same zero-based cutaway Studio can reproduce. The run carries the camera, lighting, focus, explanation and snapshot. Chat carries the titles. The interactive view is rendered at Studio resolution on demand. A saved bookmark is a separate user action.
 
 In the scripted chair test four private renders and two shared views produced four saved images. Presenting added no render or image input. The final model call retained two images under the usual rolling limit. Browser coverage checks the original pose before opening, hands-on navigation through Orbit and Fly and restoration without saving a bookmark.
+
+## Stage 2 implementation
+
+Studio can enter review from a reference or a model invitation. A temporary pick has an R number, distinct from a scene selection number. The same reference is attached once per request. A model invitation is checked against the stored presentation and current snapshot. Its reason, question, uncertainty and chosen scene focus are prior hypotheses. The gesture is a pointer. The user's message expresses intent. No permanent correspondence is created by a gesture.
+
+An explicit comparison can offer its initial frame with `present_alignment` and viewId `comparison`, saving a second render. Other camera angles require inspection. Registered plans fit into the 4:3 viewport at uniform scale with letterboxing. Studio drops overlay eligibility on mark book changes. The model still needs to judge whether a requested scene view is useful. Camera matching for ordinary photographs remains approximate.

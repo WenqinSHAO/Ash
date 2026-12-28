@@ -11,8 +11,9 @@ export type InspectedView={
   lighting?:Lighting;
   highlight?:Pick<SelectionGroup,"kind"|"label"|"pin"|"boundsMetres"|"placements"|"raw">;
   path:string;
+  registration?:{ref:string;reason:string;version:number};
 };
-export type PresentedView=InspectedView & {title:string;reason:string};
+export type PresentedView=InspectedView & {title:string;reason:string;alignment?:import("./alignment.ts").AlignmentOffer};
 export type Presentation={snapshot:string;revision:number;views:PresentedView[]};
 
 export function sceneFocusGroup(world:World,focus:unknown,revision:number) {

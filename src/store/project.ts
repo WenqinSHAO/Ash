@@ -65,6 +65,7 @@ export interface SavedView {
 }
 
 export interface ChatMessage {
+  alignment?:import("../agent/alignment.ts").AlignmentFeedback;
   workspaceStep?: {planId:string;subtaskId:string};
   viewTitles?:string[];
   lightPreview?: boolean;
@@ -101,7 +102,7 @@ export interface RunRecord {
   presentation?:import("../agent/presentation.ts").Presentation;
   correction?:{draft:import("../agent/annotations.ts").Mark;preview?:import("../agent/annotations.ts").Mark};
   comparison?:{ref:string;revision:number;snapshot:string;version:number;
-    frame?:{aligned:boolean;centerM?:number[];yaw:number;pixelsPerM?:number;path:string};
+    frame?:{viewId?:string;aligned:boolean;centerM?:number[];yaw:number;pixelsPerM?:number;path:string};
     page:ReturnType<typeof import("../agent/comparison.ts").comparisonPage>};
   lightPreview?: import("../core/lighting.ts").Lighting;
   id: string;
@@ -110,6 +111,7 @@ export interface RunRecord {
   model: string;
   backend: string;
   request: {
+    alignment?:import("../agent/alignment.ts").AlignmentFeedback;
     text: string;
     viewport?: SelectionCameraMetres;
     referenceIds: string[];
