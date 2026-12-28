@@ -1,4 +1,5 @@
 import { changeMarks, markPage, evidence, coordinates, searchMarks } from "./annotations.ts";
+import { inspectedView, offerView, sceneFocusGroup, type PresentedView, type InspectedView } from "./presentation.ts";
 import { textPage } from "./context.ts";
 import { daylight } from "../core/fixtures.ts";
 import type { Lighting } from "../core/lighting.ts";
@@ -184,6 +185,9 @@ export class TurnSession {
   readonly seenReferences = new Set<string>();
   // Object editing uses an isolated one-model world. Links still describe the scene.
   referenceWorld?: World;
+  private readonly inspected=new Map<string,InspectedView>();
+  readonly deliveredRenders=new Set<string>();
+  readonly views:PresentedView[]=[];
   renderCount = 0;
   scriptCount = 0;
   private referenceCount = 0;
@@ -385,7 +389,34 @@ export class TurnSession {
     let result;
     let metaText: Record<string, unknown>;
     try {
-      if (args.camera !== undefined) {
+      if(args.focus!==undefined) {
+        if(focusGroup || of==="object")return err("Use one selection or focus on a scene render.");
+        focusGroup=sceneFocusGroup(of==="base"?this.baseWorld:this.currentWorld(),args.focus,this.baseRevision);
+      }
+      if(args.widthMetres!==undefined && (typeof args.widthMetres!=="number" || !(args.widthMetres>=.01 && args.widthMetres<=1e6)
+        || of==="object" || args.camera!==undefined || args.eye!==undefined))return err("Use widthMetres 0.01–1000000 on orbit scene views.");
+      if(args.eye===undefined && (args.pitch!==undefined || args.fov!==undefined))return err("Pitch and fov require eye.");
+      if(args.eye!==undefined) {
+        if(of==="object" || args.camera!==undefined || args.clip || view || args.elevation!==undefined)
+          return err("Use eye with target, focus, selection or yaw/pitch on a scene view.");
+        const eye=parseNumberTriple(args.eye,"eye");
+        const world=of==="base"?this.baseWorld:this.currentWorld();
+        const b=focusGroup && selectionFocusBoundsMetres(world,focusGroup);
+        const aim=args.target!==undefined?parseNumberTriple(args.target,"target"):b?.min.map((v,i)=>(v+b.max[i])/2);
+        let heading=yaw??0, pitch=args.pitch??0;
+        if(aim) {
+          if(args.yaw!==undefined || args.pitch!==undefined)return err("Choose a look target or explicit yaw/pitch.");
+          const [dx,dy,dz]=aim.map((v,i)=>v-eye[i]);
+          if(Math.hypot(dx,dy,dz)<.001)return err("Move eye away from the target.");
+          heading=Math.atan2(-dx,-dy)*180/Math.PI;
+          pitch=Math.atan2(dz,Math.hypot(dx,dy))*180/Math.PI;
+        }
+        if(typeof pitch!=="number" || (args.fov!==undefined && typeof args.fov!=="number"))return err("Use degrees for pitch and fov.");
+        result=renderWorld(world,{lighting,size,perspective:{
+          eye:eye.map(v=>this.fromMetres(v)) as [number,number,number],yaw:heading,pitch,fov:args.fov??70,
+          near:this.fromMetres(.03),far:this.fromMetres(300)}});
+        metaText={of,eye,yaw:result.meta.yaw,pitch,fov:args.fov??70,opaquePixels:result.meta.opaquePixels};
+      } else if (args.camera !== undefined) {
         const cam = this.viewport;
         if (!cam || args.camera !== "user") return err("No user camera is available for this turn.");
         if (of === "object" || focusGroup || view || args.target || args.clip || yaw !== undefined || elevation !== undefined) {
@@ -509,6 +540,7 @@ export class TurnSession {
           if (elevation !== undefined) camera.elevation = elevation;
           if (target !== undefined) camera.target = target;
         }
+        if(typeof args.widthMetres==="number")camera.scale=size[0]*this.mpu/args.widthMetres;
         result = renderWorld(world, {
           lighting,
           camera: camera as { preset?: "iso"; yaw?: number; elevation?: number; target?: [number, number, number]; scale?: number },
@@ -533,8 +565,15 @@ export class TurnSession {
     this.renderCount++;
     const rel = this.store.saveRender(this.runId, `render-${this.renderCount}.png`, png);
     const dataUrl = `data:image/png;base64,${png.toString("base64")}`;
+    let viewId:string|undefined;
+    if(!this.referenceWorld && result.meta.opaquePixels && (result.meta.perspective || result.meta.elevation>=0 && result.meta.elevation<=90) && (of==="base" ||
+        (of==="draft" && !this.revisingProposalId && !this.hasNewEdits())) && !focusGroup?.proposalId) {
+      const clip=args.camera==="user" && this.viewport?.projection!=="perspective"?this.viewport?.clipMetres:args.clip;
+      viewId="view-"+this.renderCount;
+      this.inspected.set(viewId,inspectedView(result.meta,this.mpu,rel,clip,focusGroup,lighting));
+    }
     const meta = {
-      ok: true,
+      ok: true,viewId,
       width: result.width,
       height: result.height,
       ...metaText,
@@ -1609,6 +1648,15 @@ export class TurnSession {
       case "patch_script": return this.patchScriptTool(args);
       case "run_script":
         return this.runScriptTool(args);
+      case "present_view":
+        try {
+          if(this.views.length>=4)return err("At most four views per turn.");
+          const view=offerView(this.inspected.get(String(args.viewId)),args);
+          if(!this.deliveredRenders.has(view.path))return err("Inspect this frame in a separate call before presenting it.");
+          if(this.views.some(v=>v.path===view.path))return err("Already offered this view.");
+          this.views.push(view);
+          return ok("View offered in chat. The user chooses when to open it.");
+        } catch(e) {return err(e instanceof Error?e.message:String(e));}
       case "render_view":
         return this.renderViewTool(args);
       case "inspect_object":

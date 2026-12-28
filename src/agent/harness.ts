@@ -201,6 +201,7 @@ TOOL NOTES
 - Use patch_script for a unique literal replacement instead of regenerating a long script. For evenly spaced placements use edit_scene place with count and spacing.
 - See the latest two distinct render images and up to three recent tool reference images. Earlier image metadata stays visible. Re-render or read_reference only if needed.
 - run_script: \`code\` is a JS function body ending with \`return s;\`; use \`name\` for new objects, \`objectId\` to replace an existing one; pass \`density\` when not using the default 20; \`seed\` for deterministic randomness.
+- When asked to show, explain or tour a location, inspect render_view of base first. Use focus or eye with target. Offer only useful inspected viewIds with present_view and a reason. No camera movement until opened. Do not present every render.
 - render_view: returns a PNG image you can see. \`of:"draft"\` (default) or \`"base"\` renders the world; \`of:"object", objectId\` renders an object alone. Use view presets (iso/front/right/top/...) or yaw/elevation. For world renders \`target\` and \`clip\` are in metres; for object renders they are local voxels/layers. Prefer 480×360 for speed; 640×360 for detail.
 - inspect_object: exact ASCII slice of a layer + stats; useful for debugging thin features or checking colours.
 - annotate_parts: record semantic parts (id, kind, label?, parentId?, local voxel boxes) on an object version; list_parts reads them back.
@@ -584,6 +585,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
 
   const info = store.info();
   const baseRevision = info.currentRevision;
+  const baseSnapshot=store.snapshotId();
   const baseWorld = store.loadCurrentWorld();
   const proposalsBefore = store.listProposals() as unknown as ProposalRecord[];
   const proposalStatusById = new Map<string, string>();
@@ -780,6 +782,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
   ];
   let tools = buildToolSchemas(webEnabled).concat(procedureTools(!!workspace));
   const auditTools=new Set(["read_reference","reference_geometry","compare_reference","query_scene","list_parts","measure","probe","inspect_object","render_view","inspect_selection","validate_scene"]);
+  if(compare)auditTools.add("present_view");
   if(draft) {
     auditTools.delete("read_reference");
     auditTools.delete("compare_reference");
@@ -1092,6 +1095,12 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
       const offered = planReason ? planningTools : submitOnly ? tools.filter(t => t.function.name === "submit_proposal") : tools;
       reply = await chatStep(client, messages, session.seenReferences.size ? offered :
         offered.filter(t=>!["suggest_marks","reference_geometry","compare_reference"].includes(t.function.name)), modelCalls, budgetHint);
+      // chatStep compacts older images before sending them. Only offer
+      // frames that survived in at least one successful model request.
+      for(const m of messages) if(m.role==="tool" && Array.isArray(m.content)) {
+        const path=savedRenderPath(String(m.content[0]?.text));
+        if(path && m.content.some(p=>p.type==="image_url"))session.deliveredRenders.add(path);
+      }
       budgetHint = undefined;
     } catch (e) {
       // The provider discards a truncated tool call. Never replay mutations
@@ -1207,7 +1216,9 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
   }
 
   const assistantText = answer || (proposal ? "Proposal submitted for review." : "Done.");
+  const presentation=session.views.length && !error ? {snapshot:baseSnapshot,revision:baseRevision,views:session.views}:undefined;
   const assistantMessage: ChatMessage = {
+    ...(presentation?{viewTitles:presentation.views.map(v=>v.title)}:{}),
     ...(workspaceStep ? {workspaceStep} : {}),
     ...(lightPreview && !error ? {lightPreview:true} : {}),
     id: newId("m"),
@@ -1248,6 +1259,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
     toolBudget: { limit: maxToolCalls, used: toolCallCount, reserveUsed: usedReserve },
     ...(refinement ? {refinement:{reason:refinement.split.reason,children:refinement.split.children,trigger:splitMode ?? "agent"}} : {}),
     ...(planReason ? { planningReason: planReason } : {}),
+    ...(presentation?{presentation}:{}),
     ...(comparison ? {comparison} : {}),
     ...(draft ? {correction:{draft,preview}} : {}),
     sceneContext: { version: "brief-v1", ...sizes, models: Object.keys(initialWorld.objects).length,

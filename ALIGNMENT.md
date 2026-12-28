@@ -1,0 +1,36 @@
+# Reference alignment and agent presentation
+
+Agreed direction, 28 December 2026. Revisit after observing real builds. Keep this alongside [reference evidence and replay results](REFERENCE_ANNOTATIONS.md) and [Studio priorities](ROADMAP.md).
+
+## Why
+
+The user wants a world that follows their intentions. A reference annotation is a means of diagnosing a mismatch. Requiring a person to annotate the entire map, validate every inference or pick IDs from a list shifts the work back onto them. Studio should let a person point at either representation, say what seems wrong in ordinary language and let Ash investigate. Precise editing stays available.
+
+Separate two jobs.
+
+1. Ash interprets references, relates them to what it built, and verifies consequential decisions during construction. This work should function without the user opening a special interface.
+2. Human review makes an uncertain or contested correspondence visible. Invoke it when it would help someone decide, from a user request or an explicit agent tool. Avoid forcing a split view for a palette, mood, loose object list or every model call.
+
+Fidelity is local and can change over time. One instruction can require strict street topology, approximate footprints and invented shopfronts. An apartment may need measured room dimensions and warmer lighting than its photographs. Prioritise the current request, explicit user corrections and scoped brief. A model inference or a label in an image cannot impose a standing rule. Keep verification effort separate from desired fidelity. Spend extra renders or calls where uncertainty, changed geometry and cost of a mistake justify them. A café chair should not trigger a street survey. A terrain refactor might.
+
+Perception, identity, correspondence, implementation and intended departures can fail independently. A user should not have to diagnose which one failed. In Saint-Louis the named street part and a candidate clearance region differed by 26.32 m. That proves a disagreement within scene records. It says nothing about distance to the photographed street without a checked registration. A stronger vision model may need less help reading the map. Retain the evidence needed to distinguish a model mistake from a context, retrieval, mapping or building mistake.
+
+## Sequence
+
+1. **Agent-directed presentation.** Let Ash privately inspect orbit and perspective views, recommend a specific inspected frame and explain why it matters. Focus on existing selections, instances, parts and groups. Offer temporary highlights and navigation. Never pull the camera out of the user's hands. Return to the previous view, preserve picks and leave bookmarks untouched. Reuse this for explaining problems, presenting edits and eventually camera paths.
+2. **Interactive alignment review.** Open a reference alongside an agent-selected scene view, with reasons, uncertainty and an optional question. Keep the scene tree, existing picking tools, navigation and composer. Let rough reference gestures and scene selections travel together with feedback. Make persistent marks optional. Support both entry directions, starting with explicit requests and agent invitations. Use registered overlays only on appropriate plans. Perspective photos may only admit a useful approximation. No automated pose solver required.
+3. **Adaptive checks and propagation.** A corrected cathedral location should prompt examination of the square, frontages, roads and vegetation that depended on it. Check nearby and related assumptions selectively using parts, groups, marks and workspace artifacts. Report what is affected, unchanged and uncertain, then plan corrections for normal approval. Propagate investigation, never unapproved edits. Distinguish durable user intent, revisable hypotheses and disposable exploration. Retrieve compact evidence by scene context, avoid duplicating a gallery or importing old chat. Prefer existing structures over a general constraint solver or parallel knowledge graph.
+4. **Evaluation and refinement.** Measure as each stage lands. Tune triggers after real use. Compare a street plan, apartment photo, strict drawing, loose style request and intentional deviations. Record model and fixture, correct identities and false matches, held-out geometric error, downstream discrepancies recovered per user correction, false corrections, intervention count, renders, calls, bytes, latency and evidence reuse. Compare models on the same inputs. Scripted and deterministic replays measure the harness separately from model judgement.
+
+## Acceptance examples
+
+- Ask for two views of a problem. The original view stays put until opened. Inspect a detail and step back to the wider context. Returning restores a prior Walk, Fly or Orbit view. A stale snapshot cannot masquerade as the one inspected.
+- Ask how Ash matched a street. See the relevant reference with the proposed view and rationale. Point to a different intersection and a scene pin, then explain the mistake in one message without authoring permanent labels.
+- Correct one landmark. Ash checks dependent layout assumptions, honours one intentional departure and leaves unrelated structures alone. If the context lacks evidence, Ash names what remains uncertain.
+- Ask for a warmer mood. No map calibration, compulsory review or automatic camera motion.
+
+## Stage 1 implementation
+
+`render_view` supports a scene focus (selection, placement IDs, part or group), explicit orbit width in metres, or a perspective eye aimed at a target. `present_view` references the returned view ID after the image reaches a model call. Empty, object-only and edited draft frames are ineligible. Offers are limited to four 4:3 views per turn, with the same zero-based cutaway Studio can reproduce. The run carries the camera, lighting, focus, explanation and snapshot. Chat carries the titles. The interactive view is rendered at Studio resolution on demand. A saved bookmark is a separate user action.
+
+In the scripted chair test four private renders and two shared views produced four saved images. Presenting added no render or image input. The final model call retained two images under the usual rolling limit. Browser coverage checks the original pose before opening, hands-on navigation through Orbit and Fly and restoration without saving a bookmark.

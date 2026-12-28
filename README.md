@@ -696,3 +696,7 @@ by the tool limit and recovered proposals separately. A recovered proposal
 links back to its original run without rewriting the transcript.
 Use comparable tasks and scene sizes when comparing runs. Historical totals
 alone cannot attribute changes in cost or acceptance to the context policy.
+
+### Views offered by Ash
+
+Try “Show me the entrance from above and from eye level. Explain the clearance.” Ash can inspect the accepted world privately and offer up to four views in its reply. Click a title to enter the view, navigate normally, hide its mint focus outlines or reframe. **Return to my view** restores your previous camera and look. A presentation leaves the saved Views list alone. Reopen on the same scene snapshot. During proposal review choose **Before** to see an accepted view. [Alignment rationale and stages](ALIGNMENT.md).

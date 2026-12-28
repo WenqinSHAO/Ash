@@ -1,0 +1,54 @@
+// A camera is proposed by referring to a render the agent actually received.
+// Store just the frames chosen for presentation, never a bitmap in chat.
+import type { Lighting } from "../core/lighting.ts";
+import type { World } from "../core/model.ts";
+import type { RenderMeta } from "../core/render.ts";
+import {resolveSelection,validateSelectionCameraMetres,type SelectionGroup,type SelectionCameraMetres} from "./selection.ts";
+
+type Args=Record<string,unknown>;
+export type InspectedView={
+  camera:SelectionCameraMetres;
+  lighting?:Lighting;
+  highlight?:Pick<SelectionGroup,"kind"|"label"|"pin"|"boundsMetres"|"placements"|"raw">;
+  path:string;
+};
+export type PresentedView=InspectedView & {title:string;reason:string};
+export type Presentation={snapshot:string;revision:number;views:PresentedView[]};
+
+export function sceneFocusGroup(world:World,focus:unknown,revision:number) {
+  const f=focus as Args;
+  if(!f || typeof f!=="object" || !["instances","group","part"].includes(String(f.kind)))
+    throw Error("Use focus kind instances, part or group.");
+  if(f.kind==="instances" && (!Array.isArray(f.instanceIds) || f.instanceIds.length>16))
+    throw Error("Focus on 1–16 placements.");
+  const g=resolveSelection(world,f,1,revision);
+  if(!g.boundsMetres)throw Error("Focus has no scene bounds.");
+  return g;
+}
+
+export function inspectedView(meta:RenderMeta,mpu:number,path:string,clip:unknown,group?:SelectionGroup,lighting?:Lighting):InspectedView {
+  const [width,height]=meta.size,p=meta.perspective;
+  const camera=validateSelectionCameraMetres(p ? {
+    projection:"perspective",eyeMetres:p.eye.map(v=>v*mpu),yaw:p.yaw,pitch:p.pitch,fov:p.fov,width,height
+  }:{
+    yaw:meta.yaw,elevation:meta.elevation,centerMetres:meta.target.map(v=>v*mpu),
+    scalePxPerM:meta.scale/mpu,width,height,clipMetres:clip
+  });
+  const highlight=group && {kind:group.kind,label:group.label,raw:group.raw,pin:group.pin,
+    boundsMetres:group.boundsMetres,placements:group.placements};
+  return {camera,highlight,lighting,path};
+}
+
+export function offerView(view:InspectedView|undefined,args:Args):PresentedView {
+  if(!view) throw Error("Choose a nonempty viewId returned by render_view of base earlier this turn.");
+  const c=view.camera;
+  if(c.width*3!==c.height*4 || (c.projection!=="perspective" && c.clipMetres && c.clipMetres[0]!==0))
+    throw Error("Use Studio's 4:3 aspect (480 by 360) and omit clip or start it at zero.");
+  function field(key:string,max:number) {
+    const value=args[key];
+    if(typeof value!=="string" || !value.trim() || value.length>max)
+      throw Error("Give a "+key+" of 1–"+max+" characters.");
+    return value.trim();
+  }
+  return {...view,title:field("title",72),reason:field("reason",400)};
+}

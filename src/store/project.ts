@@ -66,6 +66,7 @@ export interface SavedView {
 
 export interface ChatMessage {
   workspaceStep?: {planId:string;subtaskId:string};
+  viewTitles?:string[];
   lightPreview?: boolean;
   id: string;
   role: "user" | "assistant";
@@ -97,6 +98,7 @@ export interface ChatRecord {
 }
 
 export interface RunRecord {
+  presentation?:import("../agent/presentation.ts").Presentation;
   correction?:{draft:import("../agent/annotations.ts").Mark;preview?:import("../agent/annotations.ts").Mark};
   comparison?:{ref:string;revision:number;snapshot:string;version:number;
     frame?:{aligned:boolean;centerM?:number[];yaw:number;pixelsPerM?:number;path:string};

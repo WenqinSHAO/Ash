@@ -15,6 +15,12 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ash-studio-"));
 const models = ["red", "blue"];
 const turns = [
   [["revise_mark",{label:"Stone floor",shape:"box",points:[[220,200],[600,620]]}]],
+  [
+    ["render_view",{of:"base",view:"top",focus:{kind:"instances",instanceIds:["floor"]}}],
+    ["present_view",{viewId:"view-1",title:"Overhead",reason:"Check the floor outline."}],
+    ["render_view",{of:"base",eye:[0,1.8,2],target:[0,0,0],fov:60}],
+    ["present_view",{viewId:"view-2",title:"Floor from above",reason:"See the surface."}]
+  ],
   [["plan_tasks", { goal:"Two lamps", subtasks:[
     { id:"build", title:"Build the lamps", instruction:"Place two lamps." },
     { id:"check", title:"Check spacing", instruction:"Check the distance." },
@@ -211,6 +217,21 @@ try {
   assert.equal(app.store.loadAnnotations().marks[1].target.worldMetres.length,3);
   await click("#markClose");
   await click('[data-tab="instances"]');
+  const beforeTour=await run("vpStats.innerText.split(' · ').slice(2,5)");
+  await run("chatInput.value='Show me the floor'; chatInput.dispatchEvent(new Event('input')); sendBtn.click()");
+  await until("messages.querySelectorAll('.show-view').length===2");
+  assert.equal(await run("tour.hidden"),true);
+  assert.deepEqual(await run("vpStats.innerText.split(' · ').slice(2,5)"),beforeTour);
+  await click(".show-view");
+  await until("!tour.hidden && tourTitle.innerText==='Overhead' && vpStats.innerText.includes('90°')");
+  assert.equal(await run("!!composerChips.querySelector('.sel')"),false);
+  await click("#tourHighlight");
+  await click("#tourNext");
+  await until("vpStats.innerText.includes('fly') && tourTitle.innerText.includes('Floor')");
+  await click("#tourClose");
+  await until("tour.hidden && !vpStats.innerText.includes('fly') && vpStats.innerText.includes('accepted world')");
+  assert.deepEqual(await run("vpStats.innerText.split(' · ').slice(2,5)"),beforeTour);
+  assert.equal(app.store.listViews().length,0);
   await click("#briefBtn");
   await run("briefText.value='Use warm light'; briefSave.click()");
   await until("briefList.innerText.includes('Use warm light')");

@@ -568,6 +568,12 @@
     #reviewNav { flex-basis:160px; }
   }
   @media(max-height:760px) { .walk-bar .plan-hint { display:none; } }
+  .show-view {display:block;margin:7px 0 0;text-align:left;color:var(--accent);white-space:normal;overflow-wrap:anywhere}
+  #tour {background:#292822;border-block:1px solid #625746;padding:9px 12px;font-size:13px;flex-shrink:0}
+  #tour .row {display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+  #tourTitle {flex:1;min-width:100px;color:var(--accent);overflow-wrap:anywhere}
+  #tourReason {line-height:1.45;margin-top:6px;max-height:6em;overflow:auto;overflow-wrap:anywhere}
+  #tourCount {font:11px var(--mono);color:var(--muted)}
 </style>
 </head>
 <body>
@@ -684,6 +690,13 @@
         <span class="spacer"></span>
         <button id="backToSceneBtn" type="button">← Back to Scene</button>
       </div>
+      <section id="tour" hidden aria-label="Ash view">
+        <div class="row"><span id="tourCount"></span><strong id="tourTitle"></strong>
+          <button id="tourPrev" aria-label="Previous view">‹</button><button id="tourNext" aria-label="Next view">›</button>
+          <button id="tourHome">Reframe</button><button id="tourHighlight">Hide focus</button>
+          <button id="tourClose" class="primary">Return to my view</button></div>
+        <div id="tourReason" aria-live="polite"></div>
+      </section>
       <div class="viewport-toolbar">
         <div class="seg" id="cameraModes"></div>
         <button type="button" id="lightButton" aria-controls="lightTools" title="Lighting, atmosphere and edge smoothing">☀ Light</button>
@@ -1206,6 +1219,9 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   function applyState(data, advance) {
     const prev = state.data;
     state.data = data;
+    if(tour && (tour.snapshot!==data.revision.snapshotId || prev.project.id!==data.project.id)) {
+      closeTour(prev.project.id===data.project.id);
+    }
     if (!prev || prev.project.id !== data.project.id) {
       annotations.reset();
       $("briefDialog").close();
@@ -2784,6 +2800,72 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       presetId:state.walkPresetId, ...(pairedRef ? {referenceId:pairedRef, opacity:Number($("viewOpacity").value)/100} : {})});
   };
 
+  let tour=null,tourRequest=0;
+  function showTourView(index) {
+    if(!tour || !tour.views[index])return;
+    if(vp.mode!=="accepted" || placementEdit)return toast("Return to the accepted scene to open this view.",true);
+    tour.index=index;
+    tour.highlight=true;
+    const view=tour.views[index];
+    $("tour").hidden=false;
+    $("tourTitle").textContent=view.title;
+    $("tourReason").textContent=view.reason;
+    $("tourCount").textContent="ASH · "+(index+1)+"/"+tour.views.length;
+    $("tourNext").hidden=$("tourPrev").hidden=tour.views.length<2;
+    $("tourNext").disabled=index===tour.views.length-1;
+    $("tourPrev").disabled=!index;
+    $("tourHighlight").hidden=!view.highlight;
+    $("tourHighlight").textContent="Hide focus";
+    restoreView({...view,mode:view.camera.projection==="perspective"?"fly":"orbit"});
+  }
+  async function openTour(runId,index) {
+    const token=++tourRequest;
+    const project=state.data.project.id;
+    try {
+      const data=await fetchJson("/api/presentation?runId="+encodeURIComponent(runId));
+      if(token!==tourRequest || project!==state.data.project.id || data.snapshot!==sceneKey())return;
+      if(vp.mode!=="accepted" || state.chatTab!=="scene" || placementEdit || markPick)
+        return toast("Open the accepted scene first. In review, choose Before.",true);
+      if(!data.views[index])return;
+      const camera=settledCamera();
+      if(!camera)return;
+      const prior=tour?.prior ?? {camera,mode:state.cameraMode==="orbit"?"orbit":state.walkCollide?"walk":"fly",
+        presetId:state.walkPresetId,lighting:lit?structuredClone(light):undefined,look:structuredClone(light),
+        quality:smooth?"edges":undefined,referenceId:pairedRef,opacity:Number($("viewOpacity").value)/100,
+        clip:vp.clipM,reviewClip:state.reviewClip,fov:state.walkFov,savedOrbit:structuredClone(state.savedOrbitNav),
+        preset:document.querySelector("#presets .active")?.dataset.preset};
+      tour={...data,prior};
+      showTourView(index);
+    } catch(e) {if(token===tourRequest)toast(e.message,true);}
+  }
+  function closeTour(restore=true) {
+    tourRequest++;
+    const prior=tour?.prior;
+    tour=null;
+    $("tour").hidden=true;
+    if(!prior || !restore)return;
+    state.walkFov=prior.fov;
+    state.walkPresetId=prior.presetId;
+    restoreView(prior);
+    light=prior.look;
+    state.savedOrbitNav=prior.savedOrbit;
+    state.reviewClip=prior.reviewClip;
+    vp.clipM=prior.clip;
+    setPresetActive(prior.preset);
+    syncClipRange();
+    renderViews();
+    drawOverlay();
+  }
+  $("tourClose").onclick=()=>closeTour();
+  $("tourPrev").onclick=()=>showTourView(tour.index-1);
+  $("tourNext").onclick=()=>showTourView(tour.index+1);
+  $("tourHome").onclick=()=>showTourView(tour.index);
+  $("tourHighlight").onclick=()=>{
+    tour.highlight=!tour.highlight;
+    $("tourHighlight").textContent=tour.highlight?"Hide focus":"Show focus";
+    drawOverlay();
+  };
+
   function restoreView(v) {
     state.viewEpoch++;
     selectionEpoch++;
@@ -3984,7 +4066,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   }
 
   function drawSelectionGroup(ctx, g, idx, meta) {
-    const color = g.preview ? "#79ffe4" : SELECTION_COLORS[idx % SELECTION_COLORS.length];
+    const color = g.preview || g.presented ? "#79ffe4" : SELECTION_COLORS[idx % SELECTION_COLORS.length];
     const scaleF = Math.max(0.8, meta.width / 800);
     const lineW = Math.max(1.5, meta.width / 480);
     ctx.save();
@@ -4067,7 +4149,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
             ctx.setLineDash([]);
           }
           ctx.stroke();
-          if (first && !previewBounds()) drawTag(`#${idx + 1} ${inst.id}`, first);
+          if (first && !previewBounds()) drawTag((g.presented?"Ash · ":"#"+(idx+1)+" ")+inst.id, first);
         }
       }
       if (!matched && b) {
@@ -4101,7 +4183,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       const sp = projectMetres([(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, b.max[2]], meta);
       if (sp) labelPos = sp;
     }
-    if (labelPos) drawTag(`#${idx + 1} ${baseLabel}`, labelPos);
+    if (labelPos) drawTag((g.presented?"Ash · ":"#"+(idx+1)+" ")+baseLabel, labelPos);
     ctx.restore();
   }
 
@@ -4130,6 +4212,9 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       ctx.strokeRect(x, y, w, h);
       ctx.restore();
     }
+    const focus=tour?.highlight && tour.views[tour.index].highlight;
+    if(focus && meta.sceneKey===tour.snapshot && vp.mode==="accepted")
+      drawSelectionGroup(ctx,{...focus,presented:true},0,meta);
     if (!previewBounds() || placementEdit.delta.some(Boolean)) {
       state.selections.forEach((g, idx) => { if (g.sceneKey === meta.sceneKey) drawSelectionGroup(ctx, g, idx, meta); });
     }
@@ -5163,6 +5248,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
 
   // Full isolated editing view is entered only via the explicit Edit object action.
   function openObjectEdit(objectId) {
+    if(tour)closeTour();
     if (state.cameraMode === "walk") exitWalkMode();
     if (!state.openObjectTabs.includes(objectId)) state.openObjectTabs.push(objectId);
     state.chatTab = objectId;
@@ -5179,6 +5265,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   }
 
   function switchChatTab(tab) {
+    if(tour && tab!=="scene")closeTour();
     if (tab === state.chatTab) return;
     state.chatTab = tab;
     if (tab === "scene") {
@@ -5373,6 +5460,13 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       }
 
       if (m.role === "assistant") {
+        if(m.runId)m.viewTitles?.forEach((title,index)=>{
+          const button=document.createElement("button");
+          button.className="show-view";
+          button.textContent="▣  "+title;
+          button.onclick=()=>openTour(m.runId,index);
+          div.append(button);
+        });
         if (m.lightPreview && m.runId) {
           const tryLook = document.createElement("button");
           tryLook.className = "light-preview";

@@ -962,6 +962,13 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         res.end();
         return;
       }
+      if (url.pathname === "/api/presentation") {
+        const presentation=store.getRun(url.searchParams.get("runId")??"")?.presentation;
+        if(!presentation)throw new HttpError(404,"Presentation unavailable.");
+        if(presentation.snapshot!==store.snapshotId())throw new HttpError(409,"The scene has changed since Ash inspected this view.");
+        sendJson(res,200,presentation);
+        return;
+      }
       if (url.pathname === "/api/light-preview") {
         const run = store.getRun(url.searchParams.get("runId") ?? "");
         if (!run?.lightPreview) throw new HttpError(404,"Lighting preview unavailable");

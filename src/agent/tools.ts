@@ -150,6 +150,12 @@ export function buildToolSchemas(webEnabled: boolean, planningOnly = false): Ope
         additionalProperties: false,
         properties: {
           appearance: {type:"string",enum:["authored","environment"],description:"Default authored is unlit. Environment renders the current lighting preview, including sky in Walk/Fly, gradient in orbit, transparent top and isolated objects."},
+          focus:{type:"object",additionalProperties:false,required:["kind"],description:"Highlight and frame instances, a group or a part on a placement.",properties:{
+            kind:{type:"string",enum:["instances","group","part"]},instanceIds:{type:"array",items:{type:"string"},maxItems:16},
+            groupId:{type:"string"},objectId:{type:"string"},instanceId:{type:"string"},partId:{type:"string"}}},
+          widthMetres:{type:"number",description:"Override orbit scene width."},
+          eye:{...vector,description:"Fly eye in metres. Aim at target/focus/selection or supply yaw and pitch. Zero faces -Y, positive yaw toward -X."},
+          pitch:{type:"number",minimum:-90,maximum:90},fov:{type:"number",minimum:10,maximum:150},
           camera: { type: "string", enum: ["user"], description: "Use the supplied viewport framing, including Walk/Fly perspective, for draft or base. Omit view, target and selection." },
           of: { type: "string", enum: ["draft", "base", "object"] },
           objectId: { type: "string" },
@@ -166,6 +172,11 @@ export function buildToolSchemas(webEnabled: boolean, planningOnly = false): Ope
         },
       },
     ),
+    fn("present_view","Offer a previously inspected accepted scene view in chat. First inspect render_view of base (480×360). Explain what to look for. Up to four views, no automatic camera changes.",{
+      type:"object",additionalProperties:false,required:["viewId","title","reason"],properties:{
+        viewId:{type:"string"},title:{type:"string",maxLength:72},reason:{type:"string",maxLength:400}
+      }
+    }),
     fn(
       "inspect_object",
       "Read exact data about an object in the draft: voxel dims, density, physical metres, voxel/colour counts. " +

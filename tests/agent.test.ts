@@ -1956,3 +1956,40 @@ test("inline correction uses the draft and linked bounds, blocks unrelated write
   assert.equal(other.run.correction?.preview?.target,undefined);
   assert.deepEqual(store.loadAnnotations(),book);
 });
+
+test("presentations reuse inspected base views, meter focus and pose without altering the project",async()=>{
+  const store=tempStore();
+  await setupAcceptedCube(store,"chair");
+  const snapshot=store.snapshotId();
+  const focus={kind:"instances",instanceIds:["chair#1"]};
+  const offer=(n:number)=>({name:"present_view",args:{viewId:"view-"+n,title:"Chair "+n,reason:"Check the seat."}});
+  const client=new ScriptedClient([
+    offer(1),
+    {name:"render_view",args:{of:"base",focus,view:"top",widthMetres:2}},offer(1),offer(1),
+    {name:"render_view",args:{of:"base",eye:[.5,2,.8],focus,fov:55}},offer(2),
+    {name:"render_view",args:{of:"base",eye:[1,2,3],fov:5}},
+    {name:"render_view",args:{of:"object",objectId:"chair"}},offer(3),
+    {name:"edit_scene",args:{ops:[{op:"move",instanceId:"chair#1",at:[1,2,0]}]}},
+    {name:"render_view",args:{of:"draft",view:"top"}},offer(4),
+    "Two views."
+  ]);
+  const result=await runAgentTurn({store,userText:"Show the chair",client});
+  const {toolCalls,presentation}=result.run;
+  assert.equal(result.error,undefined);
+  assert.deepEqual(toolCalls.map(c=>!!c.error),[true,false,false,true,false,false,true,false,true,false,false,true]);
+  assert.equal(presentation?.snapshot,snapshot);
+  const [a,b]=presentation!.views;
+  assert(a.camera.projection!=="perspective" && b.camera.projection==="perspective");
+  assert.equal(a.camera.scalePxPerM,240);
+  assert.equal(a.camera.elevation,90);
+  assert.deepEqual(a.highlight?.raw,focus);
+  assert.deepEqual(b.camera.eyeMetres,[.5,2,.8]);
+  assert.equal(b.camera.yaw,0);
+  assert(b.camera.pitch<0);
+  assert.equal(b.camera.fov,55);
+  assert.deepEqual(store.loadChat().messages.at(-1)?.viewTitles,["Chair 1","Chair 2"]);
+  assert.equal(store.snapshotId(),snapshot);
+  assert.equal(store.listViews().length,0);
+  assert.equal(result.run.modelCalls?.at(-1)?.images,2,"presentation respects rolling render limit");
+  assert.equal(toolCalls.filter(t=>t.renders?.length).length,4,"sharing adds no renders");
+});
