@@ -1,5 +1,5 @@
 import { compareMarks, comparisonImage } from "../agent/comparison.ts";
-import { alignmentFeedback } from "../agent/alignment.ts";
+import { alignmentFeedback,matchesOfferedMark } from "../agent/alignment.ts";
 import { changeMarks, evidence, searchMarks } from "../agent/annotations.ts";
 // M1 app server: serves the browser app, project state, chat, review actions,
 // uploads, preview/reference images and live viewport renders.
@@ -978,9 +978,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
           const book=store.loadAnnotations();
           for(const v of presentation.views) {
             if(v.registration && v.registration.version!==book.version)delete v.registration;
-            const m=v.alignment?.mark;
-            if(m && !book.marks.some(r=>r.id===m.id && r.label===m.label && r.shape===m.shape &&
-              JSON.stringify(r.points)===JSON.stringify(m.points)))throw new HttpError(409,"The referenced mark changed. Ask for a new comparison.");
+            if(v.alignment && !matchesOfferedMark(v.alignment,book.marks))throw new HttpError(409,"The referenced mark changed. Ask for a new comparison.");
           }
         }
         sendJson(res,200,presentation);
@@ -1420,6 +1418,8 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         if (next.instanceId || next.objectId) selection = next;
       }
       const { selectionGroups, modelRefs, refIds, viewport, alignment } = messageContext(body);
+      if(alignment && /^\/compare\b/i.test(text) && text.match(/^\/compare\s+(ref-\d+)\b/i)?.[1]?.toLowerCase()!==alignment.ref)
+        throw new HttpError(400,"Compare the attached alignment reference or clear it first.");
       const {lighting} = presentation(body.lighting,undefined);
       const runId = newId("run");
       const client = makeClient();

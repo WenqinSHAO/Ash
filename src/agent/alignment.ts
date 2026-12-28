@@ -34,6 +34,12 @@ export function alignmentOffer(args:Record<string,unknown>,store:ProjectStore,se
   return offer;
 }
 
+export function matchesOfferedMark(offer:AlignmentOffer,marks:Mark[]) {
+  const m=offer.mark;
+  return !m || marks.some(r=>r.ref===offer.ref && r.id===m.id && r.label===m.label &&
+    r.shape===m.shape && JSON.stringify(r.points)===JSON.stringify(m.points));
+}
+
 // A rough gesture is part of one request. Rehydrate the agent's previous
 // interpretation from the run, never from client-supplied prose.
 export function alignmentFeedback(store:ProjectStore,raw:unknown):AlignmentFeedback {
@@ -60,6 +66,8 @@ export function alignmentFeedback(store:ProjectStore,raw:unknown):AlignmentFeedb
     const presentation=store.getRun(runId)?.presentation,view=presentation?.views[index];
     const a=view?.alignment;
     if(presentation?.snapshot!==snapshot || !view || a?.ref!==ref)throw Error("This alignment view no longer matches.");
+    if(a.mark && !matchesOfferedMark(a,store.loadAnnotations().marks))
+      throw Error("The referenced mark changed. Reopen alignment.");
     result.invitation={runId,index,reason:view.reason,...(a.question?{question:a.question}:{}),
       ...(a.uncertainty?{uncertainty:a.uncertainty}:{}),...(a.mark?{mark:a.mark.id}:{}),
       ...(view.highlight?{focus:view.highlight.raw}:{})};

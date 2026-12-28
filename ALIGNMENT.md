@@ -46,3 +46,22 @@ An explicit comparison can offer its initial frame with `present_alignment` and 
 The current task sets the required fidelity. A gesture names evidence. Ash chooses whether to query a placement, compare records, validate a clearance, render or leave a deliberate departure alone. No automatic model round, correction or scene write. Same-snapshot alignment feedback can include up to eight nearby placements, five relevant groups and five related human-reviewed marks, with intentional exceptions first. Up to four individual footprints seed a cheap bounding-box search. Long narrow named features also get a check against potentially displaced scene records. Overlap in plan is a lead to investigate. It cannot establish a collision, purpose or match. Large enclosing objects, other storeys and distant dependencies can be missed. The model still needs scene queries and scoped artifacts for consequential work.
 
 For a later direct selection, retrieve at most two compact prior remarks on the exact placement, placed part or group. Reference and selection numbers stay local to the quote. Mark earlier snapshots for rechecking. Never reattach old images on this path. An unrelated step naming another image skips the parent alignment. Run records expose sceneContext.alignmentBytes separately. The active feedback and prompt guidance count as context, while model calls and image counts are recorded independently.
+
+## Stage 4 baseline
+
+Run `node tests/alignment-bench.mjs` with the local archives. Missing fixtures are skipped. The script reads frozen world revisions and supplies synthetic user picks. It runs the same context assembly without provider calls or image analysis. Timings below are indicative local medians over 21 runs after loading the world, excluding scene focus and model inference.
+
+| Selection | Placements | Overlap candidates | Other nearby leads shown | Feedback bytes | Later recall bytes | Check time |
+|---|---:|---:|---:|---:|---:|---:|
+| Saint-Louis r37, street part | 481 | 4 | 4 | 1,461 | 409 | 7.43 ms |
+| Apartment r20, desk | 36 | 2 | 2 | 1,197 | 372 | 0.12 ms |
+
+- In the street test we supply the later ref-0042 mark-9 label to investigate the earlier failure. The accepted clearance check found zero issues for three known frontage placements. Replacing just that corridor with the r36 protected definition in memory found all three. A single road selection surfaced all three in the first four bounding-box overlaps. The other candidate was a lamp. Another 57 nearby placements competed for the remaining four slots. The 26.32 m warning measures disagreement between scene records. The test does not locate the street in the satellite image.
+- The desk returned the monitor and desk lamp as overlaps, plus two bags nearby. No bed. This measures locality with a simulated pointer, not interpretation of the photograph or proof that anything needs moving.
+- Explicit appearance, invention and intentional departure fixtures suppressed the spatial search. Changed snapshots suppressed fresh bounds. A different selection recalled zero prior feedback bytes. The harness tests also cover one reference attachment on feedback, zero extra images on recall and exclusion from a step using a different reference.
+- The rotated drawing fixture in `tests/reference-comparison.test.ts` projects three exact synthetic anchors with zero held-out error. A two-point fit cannot supply that independent check. Run `node tests/reference-bench.mjs` for the separate unregistered map experiment. The image seeds are selected by hand.
+- `node tests/studio-browser.mjs` exercises both entry points, matched overlay, camera restoration, reopening with unsent picks and a single message containing both sides of the comparison. The agent is scripted.
+
+### Next real trial
+
+For each model, start from identical snapshots and references. Give each model the same fidelity instructions and accepted departures. Keep the scoring labels and independent control points hidden. Compare the same task with plain chat, then a single correspondence correction. Score the proposed view, landmark identities, corrections recovered, missed dependencies and unintended changes before revealing the remaining controls. Record the user's interventions and use run metadata for renders, request bytes, calls and latency. Keep perception errors separate from retrieval misses and unsupported claims of verification. No live model improvement is established by these replays.

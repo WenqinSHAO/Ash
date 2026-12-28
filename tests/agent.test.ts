@@ -2026,6 +2026,8 @@ test("alignment requests reuse the supplied frame and pass verified feedback wit
   assert.deepEqual(store.loadChat().messages.at(-2)?.alignment,alignment);
   assert.equal(store.loadAnnotations().marks.length,1);
   assert.equal(store.snapshotId(),snapshot);
+  changeMarks(store,w,{ref,action:"save",id:"mark-1",label:"Other chair",intent:"layout"});
+  assert.throws(()=>alignmentFeedback(store,input),/mark changed/);
 });
 
 test("alignment checks stay local, preserve exceptions and recall exact picks without recalling photos",async()=>{

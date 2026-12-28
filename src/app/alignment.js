@@ -68,6 +68,11 @@ export function createAlignment({state,refresh,ask,toast}) {
   new ResizeObserver(fit).observe(area);
   image.onload=fit;
   image.onerror=()=>{if(active)toast("Reference unavailable.",true)};
+  function canShow(view) {
+    if(!view.alignment || !active || active.ref===view.alignment.ref || !picks.length)return true;
+    toast("Send or clear the picks on "+active.ref+" before opening another reference.",true);
+    return false;
+  }
   function show(view,tour) {
     const next=view?.alignment;
     // Keep unsent picks in the composer when returning to the scene.
@@ -76,7 +81,8 @@ export function createAlignment({state,refresh,ask,toast}) {
     }
     const same=!side.hidden && active && next && active.ref===next.ref && active.runId===tour.runId && active.index===tour.index;
     if(same)return;
-    reset();
+    if(!next || next.ref!==active?.ref || tour.snapshot!==active.snapshot)reset();
+    drag=null;
     side.hidden=!next;
     host.classList.toggle("aligning",!!next);
     if(next) {
@@ -177,5 +183,5 @@ export function createAlignment({state,refresh,ask,toast}) {
     const {ref,snapshot,runId,index}=active;
     return {ref,snapshot,runId,index,gestures:picks};
   }
-  return {show,chips,feedback,clear,reset};
+  return {canShow,show,chips,feedback,clear,reset};
 }

@@ -2818,7 +2818,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   }});
   let tour=null,tourRequest=0;
   function showTourView(index) {
-    if(!tour || !tour.views[index])return;
+    if(!tour || !tour.views[index] || !alignment.canShow(tour.views[index]))return;
     if(vp.mode!=="accepted" || placementEdit)return toast("Return to the accepted scene to open this view.",true);
     tour.index=index;
     tour.highlight=true;
@@ -2839,16 +2839,23 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     restoreView({...view,mode:view.camera.projection==="perspective"?"fly":"orbit"});
   }
   async function openTour(runId,index,ref) {
-    const token=++tourRequest;
+    const token=++tourRequest,context=viewportContextKey();
     const project=state.data.project.id;
     try {
       const data=ref?{snapshot:sceneKey(),views:[{alignment:{ref:ref.id},title:ref.title||"Reference review",
         reason:"Point to the reference and the scene, then tell Ash what should change."}]}:
         await fetchJson("/api/presentation?runId="+encodeURIComponent(runId));
-      if(token!==tourRequest || project!==state.data.project.id || data.snapshot!==sceneKey())return;
+      // An immediate reopen can land between the restored pose and its
+      // full-resolution frame. Let that frame finish before saving the pose.
+      const deadline=performance.now()+900;
+      while(token===tourRequest && (vp.inFlight || vp.pending) && !vp.dragging &&
+            !state.walkLooking && !state.walkKeys.size && performance.now()<deadline)
+        await new Promise(resolve=>setTimeout(resolve,20));
+      if(token!==tourRequest || context!==viewportContextKey() || project!==state.data.project.id ||
+         data.snapshot!==sceneKey() || vp.dragging || state.walkLooking || state.walkKeys.size)return;
       if(vp.mode!=="accepted" || state.chatTab!=="scene" || placementEdit || markPick)
         return toast("Open the accepted scene first. In review, choose Before.",true);
-      if(!data.views[index])return;
+      if(!data.views[index] || !alignment.canShow(data.views[index]))return;
       const camera=settledCamera();
       if(!camera)return;
       const current={camera,mode:state.cameraMode==="orbit"?"orbit":state.walkCollide?"walk":"fly",

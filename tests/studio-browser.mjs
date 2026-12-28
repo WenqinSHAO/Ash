@@ -261,6 +261,10 @@ try {
   await gesture("mouseMoved",.65,.8);
   await gesture("mouseReleased",.65,.8);
   await until("composerChips.innerText.includes('R2')");
+  await click("#tourClose");
+  await until("tour.hidden && alignment.hidden && composerChips.innerText.includes('R2')");
+  await run("Array.from(messages.querySelectorAll('.show-view')).at(-1).click()");
+  await until("!alignment.hidden && alignment.querySelector('svg').textContent.includes('R2')");
   await click('[data-tab="instances"]');
   await click('[data-instance="floor"]');
   await until("!!composerChips.querySelector('.sel')");
