@@ -720,3 +720,7 @@ Open a visual comparison and choose **Correct pairs**, or use **+ New pair** dir
 - Reset either side independently, reset the whole correction or remove a new pair. Add shared instructions in chat if useful. **Send N to Ash** submits all drafts together for read-only inference. A batch never changes saved marks or builds geometry. To change one saved annotation explicitly, use **Edit mark** outside the batch.
 
 Unsent drafts are local to the open Studio page and scene snapshot. Send before reloading or changing projects or revisions. Reference drawings use normalized XY. Scene drawings use visible geometry and do not infer free-space depth.
+
+In a revised comparison, your drawings remain orange and the letters stay attached to the original features. **Show Ash’s target** adds a proposed alternative alongside your scene drawing. **Unresolved** means the review lacks a usable scene match. Ash can explain what went wrong, suggest a narrower region and recommend a next action without editing the build.
+
+To revisit a submitted batch, open its revised comparison and choose **Reassess corrections**. This prepares a message you can edit before sending. The review reuses the submitted corrections while the scene snapshot and reference mark version are unchanged. A fresh comparison from the reference library starts independently.

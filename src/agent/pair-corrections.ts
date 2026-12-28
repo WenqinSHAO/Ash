@@ -71,14 +71,14 @@ function sceneDrawing(value:unknown,world:World,revision:number):SceneDrawing {
   }
 }
 
-export function resolveCorrections(raw:unknown,originalCount:number,world:World,revision:number) {
+export function resolveCorrections(raw:unknown,originalLetters:string[],world:World,revision:number) {
   if(!Array.isArray(raw) || !raw.length || raw.length>12)throw Error("Use one correction per displayed pair.");
   const seen=new Set<string>();
   const result:PairCorrection[]=[];
   for(const entry of raw) {
     const {letter,concept,note,verdict,reference,scene,newPair}=entry??{};
     if(typeof letter!=="string" || !/^[A-L]$/.test(letter) || seen.has(letter) ||
-       (letter.charCodeAt(0)-65>=originalCount)!==(newPair===true))
+       (!originalLetters.includes(letter))!==(newPair===true))
       throw Error("Invalid or repeated pair letter. Reopen the comparison.");
     seen.add(letter);
     const row:PairCorrection={letter};

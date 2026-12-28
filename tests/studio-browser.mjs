@@ -29,7 +29,7 @@ const turns = [
   ],
   [],
   [["present_alignment",{viewId:"comparison",ref:"ref-0001",title:"Revised match",
-    reason:"Checking the redrawn features.",landmarks:[{pair:"A"},{pair:"C"}]}]],
+    reason:"Checking the redrawn features.",landmarks:[{pair:"C"},{pair:"A",worldMetres:[.5,.4,0],next:"Check tile spacing."}]}]],
   [["plan_tasks", { goal:"Two lamps", subtasks:[
     { id:"build", title:"Build the lamps", instruction:"Place two lamps." },
     { id:"check", title:"Check spacing", instruction:"Check the distance." },
@@ -372,6 +372,17 @@ try {
   assert.equal(app.store.snapshotId(),beforeSnapshot);
   await run("Array.from(messages.querySelectorAll('.match-card')).at(-1).click()");
   await until("tourTitle.innerText==='Revised match' && tourLinks.innerText.includes('Tile joint')");
+  assert.deepEqual(await run("Array.from(tourLinks.children,b=>b.dataset.letter)"),["A","B","C"]);
+  assert(await run("tourDetail.innerText.includes('Check tile spacing') && tourDetail.innerText.includes('Your scene area')"));
+  await click("#compareAlternative");
+  await until("compareAlternative.innerText.includes('Hide')");
+  await click('#tourLinks [data-letter=B]');
+  assert(await run("tourDetail.innerText.includes('unresolved') && tourFocus.hidden"));
+  await click('#tourLinks [data-letter=C]');
+  assert(await run("tourDetail.innerText.includes('Your scene line') && !tourFocus.hidden"));
+  await click("#alignAsk");
+  assert(await run("chatInput.value.includes('Reassess my corrections')"));
+  await run("chatInput.value='';chatInput.blur();chatInput.dispatchEvent(new Event('input'))");
   await click("#tourClose");
   await until("tour.hidden && alignment.hidden");
   await click("#briefBtn");

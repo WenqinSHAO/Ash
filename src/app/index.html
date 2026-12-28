@@ -581,6 +581,8 @@
   #tourLinks:not([hidden]) {display:flex;gap:5px;overflow-x:auto;margin-top:8px;padding-bottom:3px}
   #tourLinks button {flex:0 0 auto;max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
   #tourLinks button[aria-pressed=true] {background:#79ffe4;color:#161615}
+  #tourLinks button[data-unresolved=true] {border-style:dashed}
+  #compareAlternative {font-size:11px;padding:2px 6px}
   #tourDetail {color:#b4eddf;font:12px/1.45 var(--mono);overflow-wrap:anywhere;max-height:4.4em;overflow:auto}
   #tour {background:#292822;border-block:1px solid #625746;padding:9px 12px;font-size:13px;flex-shrink:0}
   #tour .row {display:flex;align-items:center;gap:6px;flex-wrap:wrap}
@@ -2822,12 +2824,13 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       presetId:state.walkPresetId, ...(pairedRef ? {referenceId:pairedRef, opacity:Number($("viewOpacity").value)/100} : {})});
   };
 
-  const alignment=createAlignment({state,setMode:setSelectMode,resolve:seed=>resolveSelectionSeed(seed,1),submit:()=>sendMessage(),locate:locateMark,fetchJson,refreshState,refresh:renderComposer,redraw:drawOverlay,toast,ask(ref,mark) {
+  const alignment=createAlignment({state,setMode:setSelectMode,resolve:seed=>resolveSelectionSeed(seed,1),submit:()=>sendMessage(),locate:locateMark,fetchJson,refreshState,refresh:renderComposer,redraw:drawOverlay,toast,ask(ref,mark,reviewed) {
     if(state.composerTarget || $("chatInput").value.trim() || state.pendingRefs.some(r=>r.id!==ref)) {
       toast("Use an empty Scene message to ask for a matched view.",true);
       return false;
     }
-    $("chatInput").value="/compare "+ref+(mark?" "+mark:"")+" Show the best matching scene view. Pair the key landmarks on both images and flag the most important difference or uncertainty.";
+    $("chatInput").value=reviewed ? "/compare "+ref+" Reassess my corrections together. Explain the misalignment, check dependent features, and recommend what to change next." :
+      "/compare "+ref+(mark?" "+mark:"")+" Show the best matching scene view. Pair the key landmarks on both images and flag the most important difference or uncertainty.";
     $("chatInput").focus();
     return true;
   }});
@@ -4318,7 +4321,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
         (!scene && !rejected && !l?.target?.worldMetres?l?.drawing?.scene?.pointsMetres:undefined);
       if(path) {
         const points=path.map(p=>projectMetres(p,meta));
-        const color=scene?"#ffb579":"#79ffe4";
+        const color=scene || l?.drawing?.scene?"#ffb579":"#79ffe4";
         ctx.save();
         ctx.beginPath();
         for(const [i,p] of points.entries())if(p) {
@@ -4332,13 +4335,19 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
         ctx.restore();
       } else if(scene) {
         drawSelectionGroup(ctx,{...scene,presented:true,corrected:true,tag:alignment.letter()+" · yours"},0,meta);
-      } else if(l && !rejected) {
+      } else if(l?.bounds && !rejected) {
         const point=l.target.worldMetres;
         const g=point?{kind:"pin",pin:{worldMetres:point}}:{kind:"group",boundsMetres:l.bounds};
-        drawSelectionGroup(ctx,{...g,presented:true,tag:alignment.letter()},0,meta);
+        drawSelectionGroup(ctx,{...g,presented:true,corrected:!!l.drawing?.scene,tag:alignment.letter()},0,meta);
       } else if(!l && !review.isNew()) {
         const focus=tour.highlight && tour.views[tour.index].highlight;
         if(focus)drawSelectionGroup(ctx,{...focus,presented:true},0,meta);
+      }
+      const alt=alignment.alternative();
+      if(alt) {
+        const point=alt.target.worldMetres;
+        const g=point?{kind:"pin",pin:{worldMetres:point}}:{kind:"group",boundsMetres:alt.bounds};
+        drawSelectionGroup(ctx,{...g,presented:true,tag:alignment.letter()+" · Ash"},0,meta);
       }
     }
     if (!previewBounds() || placementEdit.delta.some(Boolean)) {
@@ -6044,7 +6053,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     const batchRef=batch && alignment.feedback()?.ref;
     if(batch && (!batchRef || target || state.pendingRefs.some(r=>r.id!==batchRef) || vp.mode!=="accepted"))
       return toast("Use the accepted Scene with this reference alone to review the batch.",true);
-    const finalText = batch ? "/compare "+batchRef+" Reconsider these pairs together. Infer dependent corrections and show a revised comparison. "+text :
+    const finalText = batch ? "/compare "+batchRef+" Reassess the misalignment using these corrections. Check dependent features, show a revised comparison and recommend what to change next. "+text :
       text ||
       (state.selections.length > 0 && state.pendingRefs.length === 0 && !target
         ? "Please look at the selected item(s)."

@@ -607,7 +607,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
     }
     let alignment;
     if(body.alignment!==undefined) {
-      try {alignment=alignmentFeedback(store,body.alignment);}
+      try {alignment=alignmentFeedback(store,body.alignment,/^\/compare\b/i.test(String(body.text).trim()));}
       catch(e) {throw new HttpError(400,e instanceof Error?e.message:"Invalid alignment.");}
       if(alignment.corrections && (proposalId || !String(body.text).trim().toLowerCase().startsWith("/compare "+alignment.ref)))
         throw new HttpError(400,"Review pair corrections together in a read-only comparison.");

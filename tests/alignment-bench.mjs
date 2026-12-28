@@ -113,3 +113,41 @@ if(fs.existsSync(root+"/runs/"+matchId+".json")) {
     console.log({...metrics,pairs:pairs.map(p=>[p.mark.id,p.source])});
   } else console.log(metrics,"Reference marks changed. Skipping reconstructed pairs.");
 }
+
+// Replay the model's real, out-of-order answer with explicit target overrides.
+// This measures evidence retention, not whether the interpretation is correct.
+const correctionId="run-my7c7x71-68a2";
+if(fs.existsSync(root+"/runs/"+correctionId+".json")) {
+  const {alignmentOffer,reviewPresentation,alignmentFeedback}=await import("../src/agent/alignment.ts");
+  const {reviewChecks}=await import("../src/agent/alignment-checks.ts");
+  const store=ProjectStore.readOnly(root),run=store.getRun(correctionId),book=store.loadAnnotations();
+  const feedback=run.request.alignment,{ref,snapshot,corrections}=feedback;
+  if(book.version===run.comparison.version) {
+    const world=store.loadWorldAtRevision(run.comparison.revision);
+    const args=run.toolCalls.find(t=>t.name==="present_alignment" && !t.error).arguments;
+    const revised=alignmentOffer(args,store,new Set([ref]),world,feedback).landmarks;
+    const original=run.presentation.views[0].alignment.landmarks;
+    const checks=reviewChecks({world,snapshot,feedback});
+    const retained=links=>corrections.filter(c=>c.scene && links.some(l=>l.letter===c.letter &&
+      JSON.stringify(l.drawing?.scene)===JSON.stringify(c.scene))).length;
+    assert.equal(retained(original),0);
+    assert.equal(retained(revised),3);
+    for(const c of corrections) {
+      const row=revised.find(l=>l.letter===c.letter);
+      assert.deepEqual(row.drawing.reference,c.reference);
+      assert.deepEqual(row.drawing.scene,c.scene);
+      assert.equal(row.drawing.note,c.note);
+    }
+    assert.deepEqual(revised.filter(l=>!l.bounds).map(l=>l.letter),["C","F"]);
+    assert.equal(revised.filter(l=>l.alternative).length,3);
+    assert(!revised.some(l=>l.target.partId==="parterre"));
+    assert.equal(checks[0].priorCoveredPct,9.3);
+    assert(checks[6].overlapXY.includes("cathedral-choir#1"));
+    if(snapshot===store.snapshotId()) {
+      assert.deepEqual(reviewPresentation(store,run).views[0].alignment.landmarks,revised);
+      assert.deepEqual(alignmentFeedback(store,{ref,snapshot,gestures:[],runId:correctionId,index:0},true),feedback);
+    }
+    console.log({correctionId,retainedSceneDrawings:[retained(original),retained(revised)],
+      userLetters:corrections.map(c=>c.letter),unresolved:["C","F"],checks});
+  }
+}

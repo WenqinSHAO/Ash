@@ -40,7 +40,7 @@ export function createPairReview({state,toast,changed,choose,rebuild,setMode,res
   const rows=new Map(),extras=new Set();
   const add=document.getElementById("newPair");
   function entries() {
-    return [...(active?.landmarks??[]).map((l,i)=>[String.fromCharCode(65+i),l]),
+    return [...(active?.landmarks??[]).map((l,i)=>[l.letter??String.fromCharCode(65+i),l]),
       ...[...extras].sort().map(id=>[id,null])];
   }
   let active,visible=false,expanded=false,tool=null;
@@ -229,7 +229,7 @@ export function createPairReview({state,toast,changed,choose,rebuild,setMode,res
   }
   function reset() {
     stop();rows.clear();extras.clear();expanded=false;
-    if(active)active.letter=active.landmarks?.length?"A":undefined;
+    if(active)active.letter=active.landmarks?.[0]?.letter??(active.landmarks?.length?"A":undefined);
     show(null,false);
   }
   return {show,reset,choices,sceneReady,capture,reference,serialize,entries,cancel,concept:id=>rows.get(id)?.concept,isNew:()=>extras.has(active?.letter),

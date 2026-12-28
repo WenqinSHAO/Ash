@@ -1,5 +1,5 @@
 import { changeMarks, markPage, evidence, coordinates, searchMarks } from "./annotations.ts";
-import { alignmentOffer } from "./alignment.ts";
+import { alignmentOffer,reviewEvidence } from "./alignment.ts";
 import { inspectedView, offerView, sceneFocusGroup, type PresentedView, type InspectedView } from "./presentation.ts";
 import { textPage } from "./context.ts";
 import { daylight } from "../core/fixtures.ts";
@@ -202,7 +202,8 @@ export class TurnSession {
     const frame=this.inspected.get("comparison");
     if(!frame || !this.deliveredRenders.has(frame.path))return;
     const view=offerView(frame,{title:"Scene overview",reason:"Studio overview for inspection. Ash did not select a matching view."});
-    view.alignment={ref};
+    view.alignment=this.alignmentFeedback?.ref===ref ?
+      alignmentOffer({ref},this.store,this.seenReferences,this.baseWorld,this.alignmentFeedback) : {ref};
     const m=mark && this.store.loadAnnotations().marks.find(m=>m.id===mark && m.ref===ref);
     if(m)view.alignment.mark={id:m.id,label:m.label,shape:m.shape,points:m.points};
     const same=this.views.findIndex(v=>v.path===frame.path && !v.alignment);
@@ -871,7 +872,7 @@ export class TurnSession {
 
   readReferenceTool(args: Record<string, unknown>): ToolResult {
     const id = typeof args.id === "string" && args.id.trim() ? args.id.trim() : null;
-    const book=this.store.loadAnnotations();
+    const book=reviewEvidence(this.store.loadAnnotations(),this.alignmentFeedback);
     const world=this.referenceWorld ?? this.currentWorld();
     if (typeof args.find==="string") {
       try { return ok(JSON.stringify(searchMarks(book,args.find,id ?? undefined,Number(args.offset ?? 0)))); }
@@ -1683,6 +1684,12 @@ export class TurnSession {
           if(this.views.some(v=>v.path===view.path))return err("Already offered this view.");
           if(name==="present_alignment")view.alignment=alignmentOffer(args,this.store,this.seenReferences,this.baseWorld,this.alignmentFeedback);
           this.views.push(view);
+          if(this.alignmentFeedback?.corrections && view.alignment?.landmarks) {
+            const status=view.alignment.landmarks.map(l=>[l.letter,
+              !l.bounds?"scene unresolved":l.drawing?.scene?"user scene retained":"suggestion",
+              l.alternative?"alternative separate":undefined].filter(Boolean).join(" "));
+            return ok("View offered. "+status.join("; ")+". Explain implications, open issues and next actions.");
+          }
           return ok("View offered in chat. The user chooses when to open it.");
         } catch(e) {return err(e instanceof Error?e.message:String(e));}
       case "render_view":
@@ -1709,7 +1716,7 @@ export class TurnSession {
             return ok(JSON.stringify({size,...result}));
           }
           const world=this.currentWorld();
-          const marks=this.store.loadAnnotations().marks.filter(m=>m.ref===ref);
+          const marks=reviewEvidence(this.store.loadAnnotations(),this.alignmentFeedback).marks.filter(m=>m.ref===ref);
           const id=typeof args.mark==="string" ? args.mark : undefined;
           if(id && !marks.some(m=>m.id===id))return err("Unknown mark on this reference.");
           const report=compareMarks(world,marks);

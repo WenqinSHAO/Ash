@@ -1,5 +1,5 @@
 import {correctionBounds} from "./pair-corrections.ts";
-import type {World,AABB} from "../core/model.ts";
+import {unionAABB,type World,type AABB} from "../core/model.ts";
 import type {ChatMessage} from "../store/project.ts";
 import {instanceBoundsMetres,type SelectionGroup} from "./selection.ts";
 import {evidence,type Mark} from "./annotations.ts";
@@ -102,7 +102,44 @@ export function alignmentLeads({world,marks,focus,selections,feedback,snapshot,r
     sampledPicks:scopes.length,totalBoxes:boxes.length,totalCandidates:ranked.length};
 }
 
+function priorBounds(old:NonNullable<AlignmentFeedback["pairs"]>[number],world:World) {
+  return old.drawing?.subset ?? (old.drawing?.scene ? correctionBounds([{letter:old.letter,scene:old.drawing.scene}]) :
+    linkedBounds(world,old.target));
+}
+
+export function reviewFrameBounds(feedback:AlignmentFeedback,world:World) {
+  const rows=feedback.corrections??[];
+  // A note-only review should still show the disputed site. Prefer direct
+  // picks when available, since a single bad prior may span the entire city.
+  return correctionBounds(rows) ?? unionAABB((feedback.pairs??[]).flatMap(p=>{
+    const b=rows.some(c=>c.letter===p.letter) && priorBounds(p,world);
+    return b?[b]:[];
+  })) ?? undefined;
+}
+
+// Keep each discrepancy attached to its own letter. A global candidate
+// ranking makes a large block drown out the neighbouring smaller features.
+export function reviewChecks({feedback,world,snapshot}:Pick<Scope,"feedback"|"world"|"snapshot">) {
+  if(!feedback.corrections || feedback.snapshot!==snapshot)return;
+  const xy=(b?:AABB)=>b && [b.min[0],b.min[1],b.max[0],b.max[1]].map(v=>+v.toFixed(3));
+  const area=(a:AABB,b=a)=>[0,1].reduce((n,i)=>n*Math.max(0,Math.min(a.max[i],b.max[i])-Math.max(a.min[i],b.min[i])),1);
+  const boxes=world.instances.map(i=>({id:i.id,b:instanceBoundsMetres(world.objects[i.objectId],i,world)}));
+  return feedback.corrections.map(c=>{
+    const old=feedback.pairs?.find(p=>p.letter===c.letter);
+    const before=old && priorBounds(old,world);
+    const after=correctionBounds([c]);
+    const overlap=before && after && area(before) && area(after) ? area(before,after) : undefined;
+    const hits=after && area(after)>0 ? boxes.filter(({b})=>area(b)<=area(after)*4 && area(b,after)>0)
+      .sort((x,y)=>area(y.b,after)-area(x.b,after)).slice(0,4).map(h=>h.id) : undefined;
+    return {letter:c.letter,priorXY:xy(before),userXY:xy(after),
+      priorCoveredPct:overlap!==undefined && before ? +(100*overlap/area(before)).toFixed(1):undefined,
+      overlapXY:hits};
+  });
+}
+
 export function investigation(scope:Scope) {
+  const checks=reviewChecks(scope);
+  if(checks)return "Scene evidence per letter. XY bounds [minX,minY,maxX,maxY] in metres. priorCoveredPct measures how much of the old bounding rectangle is inside the new one. overlapXY lists up to four intersecting placement bounds, ignoring height and very large backgrounds. These are leads, not occupied areas or confirmed identities. Check extent, order and neighbouring changes before recommending a fix. Flag contradictions between the words and the drawings.\n"+JSON.stringify(checks);
   const leads=alignmentLeads(scope);
   const data=leads && JSON.stringify(leads);
   return [

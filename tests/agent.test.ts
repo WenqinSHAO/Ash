@@ -2086,7 +2086,7 @@ test("illustrated alignment fits square renders, tolerates verbose captions and 
   assert.equal(links.length,2);
   assert.equal(links[0].source,"Ash");
   assert.deepEqual(links[0].target,{instanceIds:["chair#1"]});
-  assert.deepEqual(links[1].bounds.min,b.worldMetres);
+  assert.deepEqual(links[1].bounds?.min,b.worldMetres);
   assert(view.camera.projection!=="perspective" && view.camera.scalePxPerM===300);
   assert(view.reason.length<=400 && view.alignment!.uncertainty!.length<=240);
   const input={ref,snapshot,gestures:[],runId:result.runId,index:0,letter:"B",target:"fake"};
@@ -2165,10 +2165,70 @@ test("six disputed pairs and a new pair travel together, without promoting old m
   assert.deepEqual(run.run.presentation!.views[0].alignment!.landmarks![0].drawing?.reference,reference);
   assert.deepEqual(store.loadChat().messages.at(-2)?.alignment,JSON.parse(JSON.stringify(feedback)));
   const fallback=await runAgentTurn({store,userText:"/compare "+ref,alignment:feedback,client:new ScriptedClient(["Check mark-1."])});
-  assert(!reviewPresentation(store,fallback.run)?.views[0].alignment?.landmarks?.length);
+  const retained=reviewPresentation(store,fallback.run)?.views[0].alignment?.landmarks!;
+  assert.deepEqual(retained.map(l=>l.letter),[..."ABCDEFG"]);
+  assert.deepEqual(retained[0].drawing?.reference,reference);
+  assert(retained.slice(1).every(l=>!l.bounds));
   assert.deepEqual(store.loadAnnotations(),book);
   assert.equal(store.snapshotId(),snapshot);
   const standalone={ref,snapshot,gestures:[],corrections:[{letter:"A",newPair:true,concept:"A new bench"}]};
   assert.equal(alignmentFeedback(store,standalone).corrections?.[0].concept,"A new bench");
   assert.throws(()=>alignmentFeedback(store,{...standalone,corrections:[{letter:"A",concept:"Unknown"}]}));
+});
+
+test("correction letters survive reordered replies, alternative targets, omissions and another review",async()=>{
+  const {alignmentFeedback,alignmentOffer,alignmentContext,reviewEvidence}=await import("../src/agent/alignment.ts");
+  const store=tempStore(),ref=markImage(store);
+  await setupAcceptedCube(store,"chair");
+  const snapshot=store.snapshotId(),world=store.loadCurrentWorld();
+  const ids=["Court","Garden","Alias"].map(label=>changeMarks(store,world,{ref,action:"save",label,
+    shape:"box",points:[[5,25],[150,250]],intent:"layout"})[0]);
+  const book=store.loadAnnotations(),seen=new Set([ref]);
+  const source={ref,title:"First",reason:"Check the labels",viewId:"comparison",
+    landmarks:ids.slice(0,2).map(mark=>({mark,instanceId:"chair#1"}))};
+  const run=await runAgentTurn({store,userText:"/compare "+ref,client:new ScriptedClient([
+    {name:"present_alignment",args:source},"Check."])});
+  const reference={shape:"line",points:[[23,213],[34,290]]};
+  const scene={kind:"instances",instanceIds:["chair#1"]};
+  const corrections=[{letter:"A",reference,scene,note:"The court is only part of the block."},
+    {letter:"B",note:"Only the north half."},{letter:"E",newPair:true,reference,concept:"Gate"}];
+  const feedback=alignmentFeedback(store,{ref,snapshot,version:book.version,runId:run.runId,index:0,gestures:[],corrections});
+  assert.deepEqual(reviewEvidence(book,feedback).marks.map(m=>m.id),ids.slice(2));
+  const context=alignmentContext(feedback,snapshot,book.marks);
+  assert(!context.includes(ids[0]) && !context.includes(ids[1]));
+  assert.match(context,/Only the north half/);
+  const target=[1,2,3];
+  const args={...source,landmarks:[{pair:"B",instanceId:"chair#1",note:"Only a panel."},
+    {pair:"A",mark:ids[1],worldMetres:target,next:"Check the entrance."},{mark:ids[2],instanceId:"chair#1"}]};
+  const client=new ScriptedClient([{name:"present_alignment",args},"Recheck the entrance."]);
+  const reviewed=await runAgentTurn({store,userText:"/compare "+ref,alignment:feedback,client});
+  assert.match(reviewed.run.toolCalls[0].resultText!,/B scene unresolved/);
+  assert.match(firstUserText(client.seen[0]),/priorCoveredPct/);
+  const view=reviewed.run.presentation!.views[0].alignment!;
+  assert.deepEqual(view.landmarks!.map(l=>l.letter),["A","B","E"]);
+  const [a,b,e]=view.landmarks!;
+  assert.deepEqual(a.drawing?.reference,reference);
+  assert.deepEqual(a.drawing?.scene?.instanceIds,scene.instanceIds);
+  assert.equal(a.mark,undefined);
+  assert.deepEqual(a.alternative?.target.worldMetres,target);
+  assert.equal(a.next,"Check the entrance.");
+  assert.equal(b.bounds,undefined);
+  assert.equal(e.drawing?.concept,"Gate");
+  assert.equal(e.bounds,undefined);
+  const follow={ref,snapshot,gestures:[],runId:reviewed.runId,index:0,version:book.version,letter:"E"};
+  assert.deepEqual(alignmentFeedback(store,follow,true).corrections,feedback.corrections);
+  assert.equal(alignmentFeedback(store,follow).invitation?.landmark?.letter,"E");
+  const again=alignmentFeedback(store,{...follow,corrections:[{letter:"E",note:"Gate location?"},{letter:"C",newPair:true,note:"Path"}]});
+  const againView=alignmentOffer({ref,landmarks:[{pair:"A",worldMetres:[3,2,1]}]},store,seen,world,again);
+  assert.deepEqual(againView.landmarks!.map(l=>l.letter),["A","B","C","E"]);
+  assert.deepEqual(againView.landmarks![0].drawing?.reference,reference);
+  assert.deepEqual(againView.landmarks![0].drawing?.scene,a.drawing?.scene);
+  const {min,max}=a.bounds!;
+  const half=[min[0],min[1],max[0],(min[1]+max[1])/2];
+  const subset=(sceneXY:number[])=>alignmentOffer({ref,landmarks:[{pair:"B",instanceId:"chair#1",sceneXY}]},store,seen,world,feedback);
+  assert.equal(subset(half).landmarks![1].bounds?.max[1],half[3]);
+  assert.throws(()=>subset([-100,-100,100,100]),/bounds/);
+  assert.throws(()=>subset([1,1,1,1]),/bounds/);
+  changeMarks(store,world,{ref,id:ids[2],action:"save",label:"Revision"});
+  assert.throws(()=>alignmentFeedback(store,follow,true),/changed/);
 });

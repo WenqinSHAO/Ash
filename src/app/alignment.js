@@ -50,10 +50,13 @@ export function createAlignment({state,refresh,ask,toast,redraw,fetchJson,refres
   const el=q=>side.querySelector(q);
   const area=el(".surface"),frame=el(".frame"),image=el("img"),svg=el("svg");
   let active,picks=[],drag,zoom=1,send=false,next=1;
+  let showAlternative=false;
+  const reviewed=()=>active?.landmarks?.some(l=>l.source==="Review");
   const review=createPairReview({state,toast,setMode,resolve,submit,
     rebuild:renderLinks,
     choose:id=>document.querySelector('#tourLinks [data-letter="'+id+'"]').click(),
     changed:()=>{
+      showAlternative=false;
       if(review.count())send=true;
       editButton();refreshPair();
       paint();redraw();refresh();
@@ -88,7 +91,7 @@ export function createAlignment({state,refresh,ask,toast,redraw,fetchJson,refres
     if(mark)outline(mark.shape,mark.points,selected?active.letter+" · "+mark.id:mark.id,"#79ffe4");
     if(!replacement && !editing && selected?.at)outline("point",[selected.at],active.letter,"#79ffe4");
     picks.forEach(({points:p,id})=>outline(p.length===1?"point":"box",p,id,"#ffb579"));
-    if(prior && !replacement)outline(prior.shape,prior.points,active.letter,"#79ffe4");
+    if(prior && !replacement)outline(prior.shape,prior.points,active.letter+" · yours","#ffb579");
     if(replacement)outline(replacement.shape,replacement.points,active.letter+" · yours","#ffb579");
     const drawing=review.tool();
     if(drawing?.side==="reference") {
@@ -141,6 +144,7 @@ export function createAlignment({state,refresh,ask,toast,redraw,fetchJson,refres
     const m=displayedMark();
     browse.hidden=!!editing || !state.data?.references.find(r=>r.id===active?.ref)?.marks;
     el("#alignHint").hidden=!!editing;
+    el("#alignAsk").textContent=reviewed()?"Reassess corrections":"Ask Ash to match";
     el("#alignAsk").disabled=!!editing || !!review.count();
     document.getElementById("correctPairs").disabled=!!editing;
     document.getElementById("newPair").disabled=!!editing;
@@ -244,7 +248,18 @@ export function createAlignment({state,refresh,ask,toast,redraw,fetchJson,refres
     document.getElementById("tourFocus").hidden=!pairBounds();
     if(!selected)return;
     const desc=[r.concept,r.verdict,r.reference?.shape,r.scene?.label || r.scene?.kind].filter(Boolean).join(" · ");
-    detail.textContent=desc?"Your draft · "+desc:selected.dataset.description;
+    const l=landmark();
+    detail.replaceChildren();
+    if(l?.alternative && !review.expanded() && !desc) {
+      const button=document.createElement("button");
+      button.id="compareAlternative";
+      button.textContent=showAlternative?"Hide Ash’s target":"Show Ash’s target";
+      button.setAttribute("aria-pressed",String(showAlternative));
+      button.onclick=()=>{showAlternative=!showAlternative;refreshPair();redraw()};
+      detail.append(button," ");
+    }
+    detail.append(desc?"Your draft · "+desc:selected.dataset.description);
+    detail.scrollTop=0;
     for(const b of links.children)b.textContent=b.dataset.letter+" · "+(review.concept(b.dataset.letter)||b.title);
   }
   function focusPair() {
@@ -263,9 +278,10 @@ export function createAlignment({state,refresh,ask,toast,redraw,fetchJson,refres
       rect.top+(lo[1]+hi[1])*rect.height/2000-host.top-host.height/2);
   }
   function landmark() {
-    return active?.letter && active.landmarks?.[active.letter.charCodeAt(0)-65];
+    return active?.letter && active.landmarks?.find((l,i)=>(l.letter??String.fromCharCode(65+i))===active.letter);
   }
   function renderLinks() {
+    showAlternative=false;
     const links=document.getElementById("tourLinks"),detail=document.getElementById("tourDetail");
     review.show(active,!side.hidden && !!active);
     editButton();
@@ -275,16 +291,25 @@ export function createAlignment({state,refresh,ask,toast,redraw,fetchJson,refres
     for(const [letter,l] of review.entries()) {
       const t=l?.target??{};
       const name=t.partId || t.groupId || t.instanceIds?.join(", ") || l?.drawing?.scene?.kind || "Scene point";
-      const label=l?l.drawing?.concept || l.mark?.label || name:"New pair";
+      const d=l?.drawing;
+      const label=l?d?.concept || (l.source==="Review" && !l.bounds?"Unresolved":
+        l.mark?.label || (d?.scene && d.note && d.note.length<=42?d.note:d?.scene?"Your "+d.scene.kind:name)):"New pair";
       const button=document.createElement("button");
       button.textContent=letter+" · "+label;
       button.title=label;button.dataset.letter=letter;
       button.setAttribute("aria-pressed",String(letter===active.letter));
       const description=!l?"New feature · add a concept, drawing or scene selection":l.source+" · "+(l.mark?.id || l.drawing?.reference?.shape || "Image point")+" ↔ "+name+(l.note?" · "+l.note:"");
-      button.dataset.description=description;
+      if(l?.source==="Review") {
+        const status=d?.scene ? (d.verdict==="missing"?"Your intended site":"Your scene "+d.scene.kind) :
+          !l.bounds ? "Scene unresolved" : "Ash suggests "+(d?.subset?"part of ":"")+name;
+        const ref=d?.reference?"Your "+d.reference.shape:l.mark?.id?"Image "+l.mark.id:l.at?"Image point":"Reference unresolved";
+        button.dataset.description=[ref+" · "+status,d?.note && "You — "+d.note,
+          l.note && "Ash — "+l.note,l.next && "Next — "+l.next].filter(Boolean).join("  /  ");
+        button.dataset.unresolved=String(!l.bounds);
+      } else button.dataset.description=description;
       button.onclick=()=>{
         if(preventSwitch())return;
-        active.letter=letter;review.show(active,true);editButton();
+        showAlternative=false;active.letter=letter;review.show(active,true);editButton();
         send=true;
         for(const b of links.children)b.setAttribute("aria-pressed",String(b===button));
         refreshPair();
@@ -323,7 +348,7 @@ export function createAlignment({state,refresh,ask,toast,redraw,fetchJson,refres
     host.classList.toggle("aligning",!!next);
     if(next) {
       const ref=state.data.references.find(r=>r.id===next.ref);
-      active={...next,markVersion:tour.markVersion,view:next,letter:((review.count() || next.landmarks?.[last?.charCodeAt(0)-65])?last:undefined) || (next.landmarks?.length?"A":undefined),snapshot:tour.snapshot,runId:tour.runId,index:tour.index};
+      active={...next,markVersion:tour.markVersion,view:next,letter:((review.count() || next.landmarks?.some((l,i)=>(l.letter??String.fromCharCode(65+i))===last))?last:undefined) || next.landmarks?.[0]?.letter || (next.landmarks?.length?"A":undefined),snapshot:tour.snapshot,runId:tour.runId,index:tour.index};
       el("b").textContent=next.ref;
       el("b").title=next.mark?.label || ref.title || "";
       image.src=ref.url;
@@ -344,7 +369,7 @@ export function createAlignment({state,refresh,ask,toast,redraw,fetchJson,refres
   el("#alignLayout").onclick=()=>layout(!host.classList.contains("stack"));
   el("#alignFit").onclick=()=>{zoom=1;fit()};
   el("#alignUndo").onclick=()=>{picks.pop();paint();refresh()};
-  el("#alignAsk").onclick=()=>{if(ask(active.ref,displayedMark()?.id)){send=true;refresh()}};
+  el("#alignAsk").onclick=()=>{if(ask(active.ref,displayedMark()?.id,reviewed())){send=true;refresh()}};
   function point(e) {
     const box=frame.getBoundingClientRect();
     const coord=v=>Math.max(0,Math.min(1000,Math.round(v*1000)));
@@ -436,7 +461,7 @@ export function createAlignment({state,refresh,ask,toast,redraw,fetchJson,refres
     return {ref,snapshot,runId,index,letter:review.isNew()?undefined:active.letter,gestures:picks,
       ...(review.count()?{version:active.markVersion,corrections:review.serialize()}:{})};
   }
-  return {review,pairBounds,focusPair,browseMarks,visibleRef:()=>!side.hidden && active?.ref,preventSwitch,selectMark,landmark:()=>!side.hidden && landmark(),letter:()=>active?.letter,canShow,show,chips,feedback,clear,reset};
+  return {review,alternative:()=>showAlternative && !side.hidden && landmark()?.alternative,pairBounds,focusPair,browseMarks,visibleRef:()=>!side.hidden && active?.ref,preventSwitch,selectMark,landmark:()=>!side.hidden && landmark(),letter:()=>active?.letter,canShow,show,chips,feedback,clear,reset};
 }
 
 // Make the inspected pair the entry point, including older text-heavy runs.
