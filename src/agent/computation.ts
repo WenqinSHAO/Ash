@@ -113,6 +113,7 @@ export interface Calculation {
   params?:unknown;
   rows?:Args;
   library?:{id:string;code:string}[];
+  map?:(id:unknown,args:unknown)=>unknown;
   mark?:(id:unknown)=>unknown;
   result?:(id:unknown)=>Pick<Computed,"value"|"dependencies">;
 }
@@ -159,7 +160,11 @@ export function compute(world:World, task:Calculation):Promise<Computed> {
         if (Object.hasOwn(message,"value")) return finish(undefined,message.value);
         if (!Array.isArray(message.query) || ++count>1024) return finish("Invalid query or 1,024 query limit exceeded.");
         let value:unknown;
-        if (message.query[0]==="mark") {
+        if(message.query[0]==="map") {
+          if(!task.map)throw Error("Map data is available only in scratch calculations with geographic tools.");
+          value=task.map(message.query[1],message.query[2]);
+          api.deps.all=api.deps.groups=true;
+        } else if (message.query[0]==="mark") {
           if (!task.mark) throw Error("Reference marks are available only in scratch calculations.");
           value=task.mark(message.query[1]);
           api.deps.all=api.deps.groups=true;

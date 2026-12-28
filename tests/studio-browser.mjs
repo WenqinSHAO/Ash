@@ -826,8 +826,38 @@ try {
   await click("#procedures button");
   await until("!document.querySelector('#procedures button')");
   assert.equal(app.store.procedures()[0].watched,false);
+  // Import one synthetic OSM building, pick it, and inspect a temporary
+  // alignment. No geocoder, provider, or hidden scene mutation is involved.
+  const snapshot=app.store.snapshotId();
+  await click('[data-tab="references"]');
+  const geoFile=path.join(tmp,"map.json");
+  fs.writeFileSync(geoFile,JSON.stringify({elements:[{type:"way",id:9,tags:{name:"Court",building:"yes"},
+    geometry:[[0,0],[.0001,0],[.0001,.0001],[0,.0001],[0,0]].map(([lon,lat])=>({lon,lat}))}]}));
+  const mapInput=await send("Runtime.evaluate",{expression:'document.querySelector("#tabBody input[type=file]")'});
+  await send("DOM.setFileInputFiles",{objectId:mapInput.result.objectId,files:[geoFile]});
+  await until("!!tabBody.querySelector('.map-view')");
+  await click(".map-view");
+  await until("!!tabBody.querySelector('canvas')");
+  const centreMap=await run("(()=>{const b=tabBody.querySelector('canvas').getBoundingClientRect();return {x:b.x+b.width/2,y:b.y+b.height/2}})()");
+  for(const type of ["mousePressed","mouseReleased"])await send("Input.dispatchMouseEvent",{type,...centreMap,button:"left",clickCount:1});
+  await until("tabBody.innerText.includes('Court · way/9')");
+  await run("Array.from(tabBody.querySelectorAll('button')).find(b=>b.textContent==='Add to chat').click()");
+  assert.match(await run("chatInput.value"),/way\/9 mapXY/);
+  await run("chatInput.value='';chatInput.blur();chatInput.dispatchEvent(new Event('input'))");
+  const mapId=app.store.maps()[0].id;
+  turns.push([["align_map",{map:mapId,anchors:[{mapXY:[0,0],sceneXY:[0,0]},{mapXY:[30,0],sceneXY:[30,0]}]}]]);
+  await click(".map-audit");
+  await until("chatInput.value.startsWith('/map-audit ') && !sendBtn.disabled");
+  await click("#sendBtn");
+  await until("messages.innerText.includes('Show map fit')");
+  await run("Array.from(messages.querySelectorAll('button')).find(b=>b.textContent.includes('Show map fit')).click()");
+  await until("!hideMap.hidden && vpStats.innerText.includes('90°')");
+  await click("#hideMap button");
+  assert(await run("hideMap.hidden"));
+  assert.equal(app.store.maps()[0].frame,undefined);
+  assert.equal(app.store.snapshotId(),snapshot);
   assert.deepEqual(errors,[]);
-  console.log("Studio passed · reference geometry, scene picker, pin links, inline correction, comparison, search, reuse, citations, suggestions, move, copy, delete, drag, snap, contacts, collisions, undo, redo, brief, plan, Walk/Fly, time of day, opaque and transparent sky exports, lighting, lamp, fixture batch, agent lighting preview, stable stats, smoothing, bookmarks, overlay, PNG, scoped comment, picks, separate outlines, item comparison, accept, reject, step progression");
+  console.log("Studio passed · OSM import, feature pick, read-only map overlay, reference geometry, scene picker, pin links, inline correction, comparison, search, reuse, citations, suggestions, move, copy, delete, drag, snap, contacts, collisions, undo, redo, brief, plan, Walk/Fly, time of day, opaque and transparent sky exports, lighting, lamp, fixture batch, agent lighting preview, stable stats, smoothing, bookmarks, overlay, PNG, scoped comment, picks, separate outlines, item comparison, accept, reject, step progression");
 } finally {
   ws?.close();
   chrome.kill();

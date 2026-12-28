@@ -720,6 +720,7 @@
         <button type="button" id="capturePng" title="Download the settled view · 1024 × 768 · no overlays">↓ PNG</button>
         <div class="seg" id="viewModes"></div>
         <div class="seg" id="presets"></div>
+        <span id="hideMap" hidden style="font-size:11px"></span>
         <button id="frameSelection" type="button" title="Frame the selected geometry (F)">Focus</button>
         <button id="resetView" type="button" title="Reset camera">Reset</button>
         <div class="seg" id="selectModes"></div>
@@ -846,6 +847,7 @@
 <div id="lightbox"><img id="lightboxImg" alt="" /></div>
 
 <script type="module">
+import { createMaps } from "/maps.js";
 import { createAlignment,matchCard } from "/alignment.js";
 import { createAnnotations } from "/annotations.js";
 import { adjustEnvironment, clearDay } from "/environment.js";
@@ -1237,6 +1239,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   function applyState(data, advance) {
     const prev = state.data;
     state.data = data;
+    if(prev && (prev.project.id!==data.project.id || prev.revision.snapshotId!==data.revision.snapshotId))geoMaps.clear();
     if(prev && (prev.project.id!==data.project.id || prev.revision.snapshotId!==data.revision.snapshotId))alignment.reset();
     if(tour && (tour.snapshot!==data.revision.snapshotId || prev.project.id!==data.project.id)) {
       closeTour(prev.project.id===data.project.id);
@@ -1703,6 +1706,23 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     return panel;
   }
 
+  const geoMaps=createMaps({state,fetchJson,refreshState,toast,redraw:drawOverlay,
+    compose(text,append) {
+      const input=$("chatInput");
+      if(state.chatTab!=="scene" || state.composerTarget || (!append && input.value.trim()))
+        return toast("Use an empty Scene message for this map audit.",true);
+      input.value+=(input.value?" ":"")+text;
+      input.focus();updateSendDisabled();
+    },
+    top(center,span) {
+      if(vp.mode!=="accepted"||placementEdit||tour||state.cameraMode!=="orbit"){
+        toast("Return to the accepted orbit view to inspect a map.",true);return false;
+      }
+      vp.nav={yaw:0,elevation:90,center:[...center,0],scale:FULL.h*.72/span,framed:false};
+      vp.preset="top";setPresetActive("top");requestViewport(false);return true;
+    }
+  });
+
   function renderSidebar() {
     const d = state.data;
     if (!d) return;
@@ -1719,7 +1739,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     const counts = {
       instances: d.world.instances.length,
       objects: d.world.objects.length,
-      references: d.references.length,
+      references: d.references.length+d.maps.length,
       views: d.views.length,
       history: d.revision.revisions.length,
     };
@@ -1937,12 +1957,9 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
         body.appendChild(div);
       }
     } else if (state.tab === "references") {
-      if (d.references.length === 0) {
-        body.innerHTML = '<div class="empty-note">No references yet. Attach reference images in the chat; the agent can also add web references.</div>';
-        return;
-      }
-      body.innerHTML = "";
-      body.appendChild(annotations.searchBox());
+      body.replaceChildren();
+      if(d.references.length)body.appendChild(annotations.searchBox());
+      geoMaps.sidebar(body);
       for (const r of d.references) {
         const div = document.createElement("div");
         div.className = "ref-item";
@@ -4296,6 +4313,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     const meta = vp.meta;
     if(!$("pairReview").hidden)alignment.review.sceneReady(vp.mode==="accepted" && !!cameraForSelection());
     if (!meta || vp.displayKey !== viewportContextKey() || meta.sceneKey !== sceneKey(currentProposalViewId()) || (vp.mode !== "accepted" && vp.mode !== "proposal")) return;
+    if(vp.mode==="accepted")geoMaps.draw(ctx,meta,projectMetres);
     const scaleF = Math.max(0.8, meta.width / 800);
     if (state.marquee) {
       const m = state.marquee;
@@ -5661,6 +5679,11 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
           button.onclick=()=>openTour(m.runId,index);
           div.append(button);
         });
+        if(m.mapPreview && m.mapPreview.snapshot===state.data.revision.snapshotId) {
+          const b=document.createElement("button"),{id,frame,snapshot}=m.mapPreview;
+          b.textContent="Show map fit · "+frame.rmsM+" m RMS";
+          b.onclick=()=>geoMaps.overlay(id,frame,snapshot);div.append(b);
+        }
         if (m.lightPreview && m.runId) {
           const tryLook = document.createElement("button");
           tryLook.className = "light-preview";

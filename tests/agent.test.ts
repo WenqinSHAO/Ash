@@ -2232,3 +2232,42 @@ test("correction letters survive reordered replies, alternative targets, omissio
   changeMarks(store,world,{ref,id:ids[2],action:"save",label:"Revision"});
   assert.throws(()=>alignmentFeedback(store,follow,true),/changed/);
 });
+
+test("geographic audit reuses project map and scratch geometry while blocking new downloads, writes and editing",async()=>{
+  const {importMap}=await import("../src/agent/maps.ts");
+  const store=tempStore();
+  await setupAcceptedCube(store,"hall");
+  const snapshot=store.snapshotId();
+  const map=importMap(store,Buffer.from(JSON.stringify({elements:[{
+    type:"way",id:9,tags:{building:"yes",name:"Hall"},
+    geometry:[[0,0],[.00001,0],[.00001,.00001],[0,.00001],[0,0]].map(([lon,lat])=>({lon,lat}))
+  }]}))).id;
+  const anchors=[{mapXY:[0,0],sceneXY:[.5,.5]},{mapXY:[20,10],sceneXY:[20.5,10.5]}];
+  const client=new ScriptedClient([
+    {name:"load_map",args:{bbox:[0,0,.001,.001]}},
+    {name:"align_map",args:{map,anchors,save:true}},
+    {name:"edit_scene",args:{ops:[{op:"remove",id:"hall#1"}]}},
+    {name:"calculate",args:{code:"return 1;",saveAs:"unexpected"}},
+    {name:"query_map",args:{map,find:"hall"}},
+    {name:"align_map",args:{map,anchors}},
+    {name:"calculate",args:{code:'return scene.map("'+map+'",{id:"way/9",geometry:true}).rows[0].scenePaths[0].length;'}},
+    {name:"compare_map",args:{map,pairs:[{id:"way/9",instanceIds:["hall#1"]}]}},
+    "Verify the fit independently."
+  ]);
+  const result=await runAgentTurn({store,userText:"/map-audit "+map,webEnabled:true,client});
+  assert.deepEqual(result.run.toolCalls.map(t=>!!t.error),[true,true,true,true,false,false,false,false]);
+  assert.match(result.run.toolCalls[6].resultText!,/"value":5/);
+  assert.match(result.run.toolCalls[7].resultText!,/silhouette/);
+  assert.match(firstUserText(client.seen[0]),new RegExp(map));
+  assert.equal(store.loadChat().messages.at(-1)?.mapPreview?.id,map);
+  assert(!client.toolNamesSeen[0].includes("load_map"));
+  assert.equal(store.maps()[0].frame,undefined);
+  assert.equal(store.snapshotId(),snapshot);
+  assert.equal(store.procedures().length,0);
+  const follow=new ScriptedClient([{name:"align_map",args:{map,reusePreview:true,save:true}},"Saved."]);
+  await runAgentTurn({store,userText:"Save that fit.",client:follow,webEnabled:false});
+  assert.match(firstUserText(follow.seen[0]),/reusePreview:true/);
+  assert.deepEqual(store.maps()[0].frame,store.loadChat().messages.at(-3)?.mapPreview?.frame);
+  assert.equal(store.snapshotId(),snapshot);
+  assert.equal(result.proposalId,undefined);
+});

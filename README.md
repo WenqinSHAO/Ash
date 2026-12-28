@@ -724,3 +724,17 @@ Unsent drafts are local to the open Studio page and scene snapshot. Send before 
 In a revised comparison, your drawings remain orange and the letters stay attached to the original features. **Show Ash’s target** adds a proposed alternative alongside your scene drawing. **Unresolved** means the review lacks a usable scene match. Ash can explain what went wrong, suggest a narrower region and recommend a next action without editing the build.
 
 To revisit a submitted batch, open its revised comparison and choose **Reassess corrections**. This prepares a message you can edit before sending. The review reuses the submitted corrections while the scene snapshot and reference mark version are unchanged. A fresh comparison from the reference library starts independently.
+
+### Real-world neighbourhoods
+
+For a geographically faithful build, ask Ash to check street blocks and building footprints before placing details. With web tools enabled, it can fetch one bounded public OpenStreetMap extract through `load_map`. Give the place and a bounding box in **west, south, east, north** order if known. Only the numeric area and a fixed feature query go to Overpass. Avoid private locations. Set `DEEPSEEK_WEB_TOOLS=0` to keep map access local.
+
+> Load the OSM map for the cathedral area in Versailles with bbox [2.119, 48.794, 2.131, 48.802]. Keep the scene unchanged. Identify the block containing the cathedral and inspect its four bordering streets.
+
+In **Refs**, use **＋ OSM extract** to import Overpass JSON with full way geometry (`out geom;`, up to 8 MiB). **View** opens a zoomable plan. Click a feature and choose **Add to chat** to attach its map ID, feature ID and local coordinates. Pair this with a scene pin or selection. The map uses metres east and south from its own origin.
+
+**Audit** drafts a `/map-audit` request for a cached map. It allows queries, scratch calculations, fit previews and comparisons against the accepted scene. Downloads, saving an alignment and scene changes are disabled for this request. Ask Ash to fit two separated street junctions and verify a third one independently. **Show map fit** displays the outlines in the accepted top view. Mint lines are buildings and orange lines are streets. **Hide map** removes the overlay. Map lines are excluded from PNG captures.
+
+When satisfied, ask Ash in an ordinary Scene turn to save the verified alignment for the project. Retain the source map ID and anchor coordinates. Recheck old fits after moving streets or landmarks. See [Geographic audits](GEOGRAPHY.md) for limitations, measurement details and the Saint-Louis benchmark.
+
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), available under the Open Database License (ODbL).

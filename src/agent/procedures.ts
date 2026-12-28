@@ -38,7 +38,7 @@ function summary(p:Procedure) {
 
 // One runtime per scene turn. The only mutable scene capability is applying
 // an already simulated batch by its opaque, draft-bound token.
-export function procedureRuntime(session:TurnSession,planId?:string,workspace?:ReturnType<typeof planWorkspace>) {
+export function procedureRuntime(session:TurnSession,planId?:string,workspace?:ReturnType<typeof planWorkspace>,map?:import("./computation.ts").Calculation["map"]) {
   const {store}=session;
   const items = store.procedures();
   const visible = (p:Procedure)=>!p.planId || p.planId===planId;
@@ -152,6 +152,7 @@ export function procedureRuntime(session:TurnSession,planId?:string,workspace?:R
     }
     let marks:ReturnType<typeof store.loadAnnotations>|undefined;
     const {value,dependencies,queries}=await compute(world,{code,params,models,rows:input?.rows,library:helpers,
+      map:saved || saveAs!==undefined ? undefined : map,
       mark:saved || saveAs!==undefined ? undefined : id=>{
         marks ??= store.loadAnnotations();
         const m=marks.marks.find(item=>item.id===id);

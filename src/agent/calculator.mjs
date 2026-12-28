@@ -51,7 +51,7 @@ try {
       return v;
     };
     const scene = Object.create(null);
-    for(const name of ["instances","models","groups","parts","measure","probe","sample","contacts","result","mark"]) {
+    for(const name of ["instances","models","groups","parts","measure","probe","sample","contacts","result","mark","map"]) {
       scene[name] = (...args)=>{
         const answer = parse(query(stringify([name,...args],finite)));
         if (answer.error) throw Error(answer.error);

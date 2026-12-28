@@ -640,3 +640,30 @@ export function correctionTool() {
     }
   });
 }
+
+// Keep geographic schemas out of unrelated modelling turns.
+export function geographicTools(online:boolean) {
+  const map={type:"string",description:"Project map ID"};
+  const xy={type:"array",items:{type:"number"},minItems:2,maxItems:2};
+  const items=[
+    fn("query_map","No arguments lists maps. With map returns typed features. Local mapXY is box centre in east,south metres. Bounds [minX,minY,maxX,maxY]. geometry adds paths, holes and aligned scenePaths. block filters by feature box centre inside a derived street block.",{
+      type:"object",additionalProperties:false,properties:{map,id:{type:"string"},find:{type:"string"},block:{type:"string"},anchors:{type:"boolean",description:"Inspect saved or preview control points."},
+        kind:{type:"string",enum:["junction","street","path","building","space","water","block"]},
+        geometry:{type:"boolean"},offset:{type:"integer",minimum:0}}
+    }),
+    fn("align_map","Fit neighbourhood rotation and translation, no rescaling. Use junction node IDs or mapXY with matching sceneXY metres. Include independent points with check:true. Preview applies to this turn. Save a reliable frame for reuse only when wanted. replace required to overwrite.",{
+      type:"object",additionalProperties:false,required:["map"],properties:{map,reusePreview:{type:"boolean",description:"Instead of anchors, reuse the latest fit on this same map and scene snapshot."},save:{type:"boolean"},replace:{type:"boolean"},
+        anchors:{type:"array",minItems:2,maxItems:16,items:{type:"object",additionalProperties:false,required:["sceneXY"],
+          properties:{junction:{type:"string"},mapXY:xy,sceneXY:xy,check:{type:"boolean"}}}}}
+    }),
+    fn("compare_map","Audit projected OSM feature extents against draft group, placements or one placement part. Use specific way IDs for street segments. Reports centre offsets, bounds IoU and sampled voxel silhouette IoU for building placements.",{
+      type:"object",additionalProperties:false,required:["map","pairs"],properties:{map,pairs:{type:"array",minItems:1,maxItems:12,
+        items:{type:"object",required:["id"],additionalProperties:false,properties:{id:{type:"string"},groupId:{type:"string"},
+          partId:{type:"string"},instanceIds:{type:"array",items:{type:"string"}}}}}}
+    })
+  ];
+  if(online)items.push(fn("load_map","Cache one public OpenStreetMap neighbourhood. bbox [west,south,east,north] longitude/latitude, max 2 km per side. Use known coordinates for a public real place, never private locations. Check project maps first. Include streets around the perimeter.",{
+    type:"object",additionalProperties:false,required:["bbox"],properties:{bbox:{type:"array",items:{type:"number"},minItems:4,maxItems:4}}
+  }));
+  return items;
+}

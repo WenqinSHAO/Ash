@@ -1,3 +1,4 @@
+import {importMap} from "../agent/maps.ts";
 import {candidateLandmarks} from "../agent/landmarks.ts";
 import { compareMarks, comparisonImage } from "../agent/comparison.ts";
 import { alignmentFeedback,reviewPresentation } from "../agent/alignment.ts";
@@ -209,6 +210,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
   const fixturesModule = stripTypeScriptTypes(fs.readFileSync(path.join(HERE, "../core/fixtures.ts"), "utf8"));
   const walkModule = stripTypeScriptTypes(fs.readFileSync(path.join(HERE, "../core/walk.ts"), "utf8"));
   const geometryModule = stripTypeScriptTypes(fs.readFileSync(path.join(HERE,"../core/reference-geometry.ts"),"utf8"));
+  const mapsModule=fs.readFileSync(path.join(HERE,"maps.js"),"utf8");
   const pairModule=fs.readFileSync(path.join(HERE,"pair-review.js"),"utf8");
   const alignmentModule=fs.readFileSync(path.join(HERE,"alignment.js"),"utf8");
   const annotationModule = fs.readFileSync(path.join(HERE,"annotations.js"),"utf8");
@@ -321,7 +323,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       plans,
       objectEdits,
       chat: chat.messages,
-      references,
+      references,maps:store.maps(),
       activeRun,
       mock,
       model,
@@ -1011,6 +1013,16 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         sendJson(res,200,{revision:store.info().currentRevision,calibration:report.calibration,rows:report.rows,frame});
         return;
       }
+      if(url.pathname==="/maps.js") {
+        res.writeHead(200,{"Content-Type":"text/javascript","Cache-Control":"no-store"});
+        res.end(mapsModule);return;
+      }
+      if(url.pathname==="/api/maps") {
+        const id=url.searchParams.get("id");
+        if(url.searchParams.get("project")!==path.basename(projectDir) || !id || !store.maps().some(m=>m.id===id))
+          throw new HttpError(404,"Unknown project map.");
+        sendJson(res,200,store.mapSheet(id));return;
+      }
       if (url.pathname === "/reference-geometry.js") {
         res.writeHead(200, { "Content-Type":"text/javascript","Cache-Control":"no-store" });
         res.end(geometryModule);
@@ -1206,6 +1218,15 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       return;
     }
 
+    if(url.pathname==="/api/maps") {
+      const original=store;
+      const bytes=await readBody(req,8388608);
+      if(store!==original || url.searchParams.get("project")!==path.basename(projectDir) || activeRun)
+        throw new HttpError(409,"Wait for the current turn or refresh this project.");
+      try {sendJson(res,200,importMap(store,bytes))}
+      catch(e){throw new HttpError(400,e instanceof Error?e.message:"Invalid map.")}
+      return;
+    }
     if (url.pathname === "/api/upload") {
       const original = store;
       const bytes = await readBody(req, 8 * 1024 * 1024);

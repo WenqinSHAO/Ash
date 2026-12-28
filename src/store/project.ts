@@ -1,3 +1,5 @@
+import type {MapRecord} from "../agent/maps.ts";
+import type {MapSheet} from "../agent/geography.ts";
 import type { Annotations } from "../agent/annotations.ts";
 // Local project store: revisions, object blobs, proposals, chat, references,
 // runs and preview images live in one project folder as JSON + binary files.
@@ -65,6 +67,7 @@ export interface SavedView {
 }
 
 export interface ChatMessage {
+  mapPreview?:{id:string;frame:import("../agent/geography.ts").Frame;snapshot:string};
   alignment?:import("../agent/alignment.ts").AlignmentFeedback;
   workspaceStep?: {planId:string;subtaskId:string};
   viewTitles?:string[];
@@ -593,6 +596,23 @@ export class ProjectStore {
 
   saveProposal(proposal: Record<string, unknown> & { id: string }): void {
     writeJsonAtomic(path.join(this.root, "proposals", `${proposal.id}.json`), proposal);
+  }
+
+  maps():MapRecord[] {
+    return readJson(path.join(this.root,"maps","index.json"),[]);
+  }
+  saveMaps(records:MapRecord[]) {
+    writeJsonAtomic(path.join(this.root,"maps","index.json"),records);
+  }
+  private mapPath(id:string) {
+    if(!/^map-[0-9a-f]{12}$/.test(id))throw Error("Invalid map ID.");
+    return path.join(this.root,"maps",id+".json");
+  }
+  mapSheet(id:string):MapSheet {
+    return JSON.parse(fs.readFileSync(this.mapPath(id),"utf8"));
+  }
+  saveMapSheet(id:string,sheet:MapSheet) {
+    writeBytesAtomic(this.mapPath(id),Buffer.from(JSON.stringify(sheet)));
   }
 
   // --- plans ---------------------------------------------------------------
