@@ -299,22 +299,32 @@ function perspectiveBox(a: AABB, eye: Vec3, basis: ReturnType<typeof perspective
   tanHalf: number, near: number, W: number, H: number): ScreenBox | null {
   const { forward: f, right: r, up: u } = basis;
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  // Test in homogeneous coordinates. A box straddling the eye plane
+  // used to enter every tile, even when entirely outside a side plane.
   let front = false, crosses = false;
+  let left=false,right=false,above=false,below=false;
   for (const c of aabbCorners(a)) {
     const dx = c[0] - eye[0], dy = c[1] - eye[1], dz = c[2] - eye[2];
     const depth = dx * f[0] + dy * f[1] + dz * f[2];
+    const horizontal=dx*r[0]+dy*r[1]+dz*r[2];
+    const vertical=dx*u[0]+dy*u[1]+dz*u[2];
+    const halfY=depth*tanHalf,halfX=halfY*W/H;
+    if(horizontal>=-halfX-1e-8)left=true;
+    if(horizontal<=halfX+1e-8)right=true;
+    if(vertical>=-halfY-1e-8)below=true;
+    if(vertical<=halfY+1e-8)above=true;
     if (depth <= near) crosses = true;
     if (depth <= 0) continue;
     front = true;
     const k = H / (2 * depth * tanHalf);
-    const x = W / 2 + k * (dx * r[0] + dy * r[1] + dz * r[2]);
-    const y = H / 2 - k * (dx * u[0] + dy * u[1] + dz * u[2]);
+    const x = W / 2 + k * horizontal;
+    const y = H / 2 - k * vertical;
     x0 = Math.min(x0, x - 1);
     x1 = Math.max(x1, x + 1);
     y0 = Math.min(y0, y - 1);
     y1 = Math.max(y1, y + 1);
   }
-  if (!front) return null;
+  if (!front || !left || !right || !above || !below) return null;
   if (crosses) return { x0: 0, x1: W - 1, y0: 0, y1: H - 1 };
   if (x1 < 0 || x0 >= W || y1 < 0 || y0 >= H) return null;
   return { x0, x1, y0, y1 };
@@ -400,6 +410,9 @@ function renderPerspectiveItems(items: RenderItem[], bounds: AABB, options: Rend
 
   const visible: (ScreenBox & { item: RenderItem })[] = [];
   for (const item of items) {
+    const {min,max}=item.aabb;
+    const dx=Math.max(0,min[0]-ex,ex-max[0]),dy=Math.max(0,min[1]-ey,ey-max[1]),dz=Math.max(0,min[2]-ez,ez-max[2]);
+    if(dx*dx+dy*dy+dz*dz>cam.far*cam.far+1e-8)continue;
     const box = perspectiveBox(item.aabb, eye, basis, tanHalf, cam.near, W, H);
     if (box) visible.push({ item, ...box });
   }
@@ -694,6 +707,20 @@ function renderOrthoItems(items: RenderItem[], bounds: AABB, options: RenderOpti
   const halfW = W / 2;
   const halfH = H / 2;
   const candidates = orthoTiles(items, W, H, target, scale, r, u);
+  // All rays in this pass have the same direction. Pack the entering
+  // and exiting faces in traversal order once, avoiding allocations for
+  // the slab intervals of every pixel and every overlapping instance.
+  const faces=new Float64Array(6*n);
+  for(let i=0;i<n;i++) {
+    const {min,max}=items[i].aabb;
+    for(let k=0;k<3;k++){
+      const reverse=f[k]<=-1e-12;
+      faces[6*i+k]=reverse?max[k]:min[k];
+      faces[6*i+k+3]=reverse?min[k]:max[k];
+    }
+  }
+  const dx=f[0],dy=f[1],dz=f[2];
+  const flatX=Math.abs(dx)<1e-12,flatY=Math.abs(dy)<1e-12,flatZ=Math.abs(dz)<1e-12;
   for (let py = 0; py < H; py++) {
     const v = (halfH - (py + sample.y)) / scale;
     for (let px = 0; px < W; px++) {
@@ -708,19 +735,39 @@ function renderOrthoItems(items: RenderItem[], bounds: AABB, options: RenderOpti
       const bin = candidates(px, py);
       for (let j = 0; j < bin.length; j++) {
         const i = bin[j];
-        const aabb = items[i].aabb;
-        const hit = intersectAABB(ox, oy, oz, f[0], f[1], f[2], aabb.min, aabb.max);
-        if (hit === null) continue;
+        const j0=i*6;
+        let enter=0,exit=Infinity;
+        if(flatX) {
+          if(ox<faces[j0] || ox>faces[j0+3])continue;
+        } else {
+          enter=Math.max(0,(faces[j0]-ox)/dx);
+          exit=(faces[j0+3]-ox)/dx;
+          if(exit<enter)continue;
+        }
+        if(flatY) {
+          if(oy<faces[j0+1] || oy>faces[j0+4])continue;
+        } else {
+          enter=Math.max(enter,(faces[j0+1]-oy)/dy);
+          exit=Math.min(exit,(faces[j0+4]-oy)/dy);
+          if(exit<enter)continue;
+        }
+        if(flatZ) {
+          if(oz<faces[j0+2] || oz>faces[j0+5])continue;
+        } else {
+          enter=Math.max(enter,(faces[j0+2]-oz)/dz);
+          exit=Math.min(exit,(faces[j0+5]-oz)/dz);
+          if(exit<enter)continue;
+        }
         let k = count;
-        while (k > 0 && hitEnter[k - 1] > hit[0]) {
+        while (k > 0 && hitEnter[k - 1] > enter) {
           hitIndex[k] = hitIndex[k - 1];
           hitEnter[k] = hitEnter[k - 1];
           hitExit[k] = hitExit[k - 1];
           k--;
         }
         hitIndex[k] = i;
-        hitEnter[k] = hit[0];
-        hitExit[k] = hit[1];
+        hitEnter[k] = enter;
+        hitExit[k] = exit;
         count++;
       }
       if (count === 0) continue;
