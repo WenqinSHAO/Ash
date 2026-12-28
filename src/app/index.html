@@ -909,6 +909,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     reviewProposalId: null, // pending proposal currently under review (Before/After toggle)
     composerTarget: null, // { type: "proposal" | "plan", id } — routes the single chat composer to a review/plan comment
     openParts: new Set(),
+    focusedPlan: null,
     planStepOpen: new Set(), // expanded instruction <details> keys planId:subtaskId
     inspectedObjectId: null, // library model shown in the Object Inspector
     chatTab: "scene", // "scene" or an object id (sandboxed object-edit tab)
@@ -1239,7 +1240,13 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   function applyState(data, advance) {
     const prev = state.data;
     state.data = data;
-    if(prev && (prev.project.id!==data.project.id || prev.revision.snapshotId!==data.revision.snapshotId))geoMaps.clear();
+    const sameProject=prev?.project.id===data.project.id;
+    const newPlan=data.plans.find(p=>p.status==="pending_approval" &&
+      (!sameProject || !prev.plans.some(old=>old.id===p.id)));
+    if(!sameProject || newPlan || data.activeRun?.planId)
+      state.focusedPlan=data.activeRun?.planId || newPlan?.id || null;
+    if(!sameProject)geoMaps.clear();
+    else if(prev.revision.snapshotId!==data.revision.snapshotId)geoMaps.refresh();
     if(prev && (prev.project.id!==data.project.id || prev.revision.snapshotId!==data.revision.snapshotId))alignment.reset();
     if(tour && (tour.snapshot!==data.revision.snapshotId || prev.project.id!==data.project.id)) {
       closeTour(prev.project.id===data.project.id);
@@ -1306,7 +1313,8 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     if (vp.mode === "proposal" && !pendingIds.includes(vp.proposalId)) {
       vp.mode = "accepted";
       vp.proposalId = null;
-      vp.nav = null;
+      // The accepted world and its preview share scene coordinates.
+      if(!sameProject)vp.nav = null;
     } else if (vp.mode === "proposal" && vp.proposalId) {
       state.reviewProposalId = vp.proposalId;
     }
@@ -1344,9 +1352,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
         state.reviewProposalId = p0.id;
         vp.mode = "proposal";
         vp.proposalId = p0.id;
-        vp.preset = "iso";
-        vp.nav = p0.focusBounds ? frameNavOnBounds(p0.focusBounds, ISO.yaw, ISO.elevation) : null;
-        setPresetActive("iso");
+        openProposalCamera(p0);
         state.composerTarget = { type: "proposal", id: p0.id };
       }
     } else if (!data.activeRun) {
@@ -1361,9 +1367,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
         vp.mode = "proposal";
         vp.proposalId = targetP.id;
         if (state.cameraMode === "orbit") {
-          vp.preset = "iso";
-          vp.nav = targetP.focusBounds ? frameNavOnBounds(targetP.focusBounds, ISO.yaw, ISO.elevation) : null;
-          setPresetActive("iso");
+          openProposalCamera(targetP);
         }
         state.composerTarget = { type: "proposal", id: targetP.id };
       }
@@ -1714,10 +1718,11 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       input.value+=(input.value?" ":"")+text;
       input.focus();updateSendDisabled();
     },
-    top(center,span) {
-      if(vp.mode!=="accepted"||placementEdit||tour||state.cameraMode!=="orbit"){
-        toast("Return to the accepted orbit view to inspect a map.",true);return false;
+    top(center,span,keep) {
+      if(vp.mode==="object"||placementEdit||tour){
+        toast("Return to the scene to inspect a map.",true);return false;
       }
+      if(keep || state.cameraMode!=="orbit")return true;
       vp.nav={yaw:0,elevation:90,center:[...center,0],scale:FULL.h*.72/span,framed:false};
       vp.preset="top";setPresetActive("top");requestViewport(false);return true;
     }
@@ -2084,6 +2089,13 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     return { yaw: yawDeg, elevation: elevDeg, center, scale, framed: false };
   }
 
+  function openProposalCamera(p) {
+    if(!p.focusBounds)return;
+    const angle=p.reviewAngle || vp.nav || ISO;
+    vp.nav=frameNavOnBounds(p.focusBounds,angle.yaw,angle.elevation);
+    setPresetActive(null);
+  }
+
   function snapshotCameraExplicit() {
     if (!vp.meta?.center || !vp.nav) return;
     vp.nav = {
@@ -2107,7 +2119,8 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       const p = pending.find((x) => x.id === vp.proposalId);
       if (p) return p;
     }
-    return pending[0];
+    // Never arm the decision dock for a different proposal after a decision.
+    return null;
   }
 
   function pendingItems(p) {
@@ -2157,6 +2170,8 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     const previous = sceneKey(state.reviewProposalId);
     state.reviewProposalId = p.id;
     state.reviewId = item?.id || null;
+    const owner=proposalOwner(p);
+    if(owner)state.focusedPlan=owner.id;
     state.composerTarget = { type: "proposal", id: p.id };
     if (previous !== sceneKey(p.id)) {
       selectionEpoch++;
@@ -2170,7 +2185,8 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     state.reviewClip = item && bounds ? Math.ceil(bounds.max[2] * 20) / 20 : undefined;
     syncClipRange();
     if (bounds) {
-      vp.nav = frameNavOnBounds(bounds, vp.nav?.yaw ?? ISO.yaw, vp.nav?.elevation ?? ISO.elevation);
+      const angle=(!item && p.reviewAngle) || vp.nav || ISO;
+      vp.nav = frameNavOnBounds(bounds,angle.yaw,angle.elevation);
       setPresetActive(null);
     }
     if (item && itemChanges(p,item).some(c => c.kind === "set_groups")) $("sceneGroups").open = true;
@@ -2209,7 +2225,9 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   };
   $("reviewFocus").onclick = () => {
     const p = activeReviewProposal();
-    if (p) frameBounds(reviewBounds(p, activeItem(p)));
+    if(p && state.cameraMode==="orbit" && !activeItem(p) && p.reviewAngle) {
+      openProposalCamera(p);requestViewport(false);
+    } else if (p) frameBounds(reviewBounds(p, activeItem(p)));
   };
 
   function activeObjectEditId() {
@@ -3438,12 +3456,13 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       return;
     }
     const pending = d ? pendingProposals(d) : [];
-    if (pending.length > 1) {
+    if (pending.length > 1 || pending.length && !activeReviewProposal()) {
       const select = document.createElement("select");
       select.setAttribute("aria-label", "Pending proposals");
       pending.forEach((p,i) => select.add(new Option("Proposal " + (i+1) + " · " + friendlyText(p.summary,32), p.id)));
-      select.value = activeReviewProposal().id;
-      select.onchange = () => selectReviewProposal(proposalById(select.value), true);
+      if(!activeReviewProposal())select.add(new Option("Choose a proposal…",""),0);
+      select.value = activeReviewProposal()?.id || "";
+      select.onchange = () => select.value && selectReviewProposal(proposalById(select.value), true);
       container.append(select);
     }
   }
@@ -4313,7 +4332,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     const meta = vp.meta;
     if(!$("pairReview").hidden)alignment.review.sceneReady(vp.mode==="accepted" && !!cameraForSelection());
     if (!meta || vp.displayKey !== viewportContextKey() || meta.sceneKey !== sceneKey(currentProposalViewId()) || (vp.mode !== "accepted" && vp.mode !== "proposal")) return;
-    if(vp.mode==="accepted")geoMaps.draw(ctx,meta,projectMetres);
+    geoMaps.draw(ctx,meta,projectMetres,perspectiveBasisJS);
     const scaleF = Math.max(0.8, meta.width / 800);
     if (state.marquee) {
       const m = state.marquee;
@@ -5141,6 +5160,12 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
           const btn = document.createElement("button");
           btn.type = "button";
           btn.className = "primary";
+          if(plan.steps[next.index-1]?.status==="partial") {
+            const note=document.createElement("span");
+            note.className="plan-hint";
+            note.textContent="Step "+position(next.index-1)+" was only partly accepted.";
+            actions.append(note);
+          }
           btn.textContent = `${next.retry ? "Retry" : "Run"} step ${position(next.index)}: ${clipText(plan.subtasks[next.index].title, 46)}`;
           btn.disabled = busy;
           btn.addEventListener("click", () => void planAction(plan.id, "run-step", { index: next.index, subtaskId:plan.subtasks[next.index].id }, btn));
@@ -5150,6 +5175,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
             split.type = "button";
             split.textContent = "Split step";
             split.title = "Ask Ash to divide this step into smaller reviewable parts without editing the scene";
+            split.dataset.advance="true";
             split.disabled = busy;
             split.onclick = ()=>void planAction(plan.id,"split-step",{index:next.index,subtaskId:plan.subtasks[next.index].id},split);
             actions.appendChild(split);
@@ -5158,6 +5184,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
             const skip = document.createElement("button");
             skip.type = "button";
             skip.textContent = `Skip step ${position(next.index)}`;
+            skip.dataset.advance="true";
             skip.disabled = busy;
             skip.addEventListener("click", () => void planAction(plan.id, "skip-step", { index: next.index, subtaskId:plan.subtasks[next.index].id }, skip));
             actions.appendChild(skip);
@@ -5180,6 +5207,16 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     return card;
   }
 
+  function proposalOwner(p) {
+    return state.data.plans.find(plan=>plan.steps.some(s=>s.proposalId===p.id));
+  }
+  function reviewOrigin(p) {
+    const plan=proposalOwner(p);
+    if(!plan)return "";
+    const i=plan.steps.findIndex(s=>s.proposalId===p.id);
+    return "Step "+(plan.subtasks[i].label??i+1)+" · "+plan.subtasks[i].title+" · ";
+  }
+
   function renderPlans() {
     $("planActions").replaceChildren();
     const panel = $("plansPanel");
@@ -5199,14 +5236,37 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       panel.innerHTML = "";
       return;
     }
-    for (const plan of active) {
-      const card = buildPlanCard(plan, busy);
-      if (active.length > 1) {
-        const name = document.createElement("strong");
-        name.textContent = clipText(plan.goal, 34);
-        $("planActions").lastChild?.prepend(name);
-      }
-      panel.appendChild(card);
+    const review=activeReviewProposal();
+    if(!state.focusedPlan)state.focusedPlan=(review && proposalOwner(review) || active[0]).id;
+    const plan=active.find(p=>p.id===state.focusedPlan);
+    if(active.length>1 || !plan) {
+      const picker=document.createElement("select");
+      picker.setAttribute("aria-label","Active plan");
+      picker.style.cssText="width:100%;margin-bottom:4px";
+      if(!plan)picker.add(new Option("Plan closed · choose a plan to resume",""));
+      for(const p of active)picker.add(new Option((p.parentStep?"Follow-up · ":"")+clipText(p.goal,84)+" · "+p.id.slice(-4),p.id));
+      picker.value=plan?.id||"";
+      picker.disabled=busy;
+      picker.onchange=()=>{
+        state.focusedPlan=picker.value;
+        if(state.composerTarget?.type==="plan")state.composerTarget=null;
+        renderPlans();renderComposer();
+      };
+      panel.append(picker);
+    }
+    if(!plan)return;
+    const otherReview=review && !plan.steps.some(s=>s.proposalId===review.id);
+    const blocked=plan.blockedBy || otherReview;
+    panel.appendChild(buildPlanCard(plan,busy));
+    if(blocked) {
+      const dock=$("planActions");
+      for(const b of dock.querySelectorAll(".primary,button[data-advance]"))b.disabled=true;
+      const note=document.createElement("div");
+      note.className="plan-hint";
+      note.textContent=plan.blockedBy?.reason || "Reviewing another proposal. Decide it before running this plan.";
+      const related=active.find(p=>p.id===plan.blockedBy?.id);
+      if(related)note.append(" "+clipText(related.goal,52));
+      dock.prepend(note);
     }
     panel.scrollTop = scrollTop;
   }
@@ -5573,6 +5633,16 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
           div.append(report);
         }
       }
+      const audit=m.role==="assistant" && /^\/map-audit\b/i.test(d.chat[messageIndex-1]?.text.trim()||"");
+      if(audit && !m.error && m.text.length>480) {
+        const summary=document.createElement("summary");
+        summary.textContent="Read full map audit";
+        report=document.createElement("details");
+        report.className="match-report";report.append(summary);
+        const first=m.text.split("\n").find(t=>t.length>30 && !/^(#|Map evidence|[|])/.test(t));
+        if(first)div.append(Object.assign(document.createElement("p"),{textContent:clipText(first.replaceAll("**",""),240)}));
+        div.append(report);
+      }
       report.appendChild(text);
       // Preserve the text around each citation. Never nest buttons in URLs.
       if(m.text?.includes("mark-")) {
@@ -5679,11 +5749,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
           button.onclick=()=>openTour(m.runId,index);
           div.append(button);
         });
-        if(m.mapPreview && m.mapPreview.snapshot===state.data.revision.snapshotId) {
-          const b=document.createElement("button"),{id,frame,snapshot}=m.mapPreview;
-          b.textContent="Show map fit · "+frame.rmsM+" m RMS";
-          b.onclick=()=>geoMaps.overlay(id,frame,snapshot);div.append(b);
-        }
+        if(m.mapPreview)geoMaps.card(div,m.mapPreview,audit);
         if (m.lightPreview && m.runId) {
           const tryLook = document.createElement("button");
           tryLook.className = "light-preview";
@@ -5732,7 +5798,8 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     head.className = "proposal-head";
     head.innerHTML = '<strong>' + (p.recoveredFromRunId ? "Recovered proposal" : "Proposal") +
       '</strong><span class="badge ' + esc(p.status) + '">' + esc(p.status) + '</span>';
-    head.title = p.id;
+    head.title = reviewOrigin(p)+p.id;
+    if(pending && reviewOrigin(p))head.querySelector("strong").textContent=reviewOrigin(p).slice(0,-3);
     if (pending) {
       head.dataset.review = p.id + "/";
       head.append("All changes (" + pendingItems(p).length + ")");
@@ -5830,7 +5897,8 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     const item = activeItem(p);
     const busy = !!state.data.activeRun;
     const label = document.createElement("strong");
-    label.textContent = item?.title || "All remaining changes (" + pendingItems(p).length + ")";
+    const owner=proposalOwner(p);
+    label.textContent = (owner && owner.id!==state.focusedPlan?"Other plan · ":"")+reviewOrigin(p)+(item?.title || "All remaining changes (" + pendingItems(p).length + ")");
     label.title = label.textContent;
     dock.append(label);
     for (const action of ["accept", "reject"]) {
@@ -5857,6 +5925,8 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     if (state.deciding) return;
     state.deciding = true;
     renderDecisionDock();
+    if(state.cameraMode==="orbit" && vp.nav?.framed && vp.meta?.sceneKey===sceneKey(currentProposalViewId()))
+      snapshotCameraExplicit();
     const endpoint = action + (item ? "-changes" : "-all");
     const key = sceneKey(p.id);
     const others = pendingItems(p);

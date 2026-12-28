@@ -1,3 +1,4 @@
+import {textPage} from "./context.ts";
 import {createHash} from "node:crypto";
 import type {ProjectStore} from "../store/project.ts";
 import {worldToLocalPoint,type World} from "../core/model.ts";
@@ -176,6 +177,7 @@ export function mapRuntime(store:ProjectStore,web:boolean,load=download) {
   const cache=new Map<string,MapSheet>(),previews=new Map<string,Frame>();
   const records=store.maps(),snapshot=store.snapshotId();
   let requests=0,scratchQueries=0;
+  let compared:MapRecord|undefined;
   function get(id:unknown) {
     const r=records.find(r=>r.id===id);
     if(!r)throw Error("Use query_map without arguments for project maps.");
@@ -201,6 +203,14 @@ export function mapRuntime(store:ProjectStore,web:boolean,load=download) {
     }
     if(name==="query_map" && !args.map)return {maps:list(),attribution};
     const {r,sheet,frame}=get(args.map);
+    if(name==="query_map" && args.audit===true) {
+      const messages=store.loadChat().messages;
+      const report=messages.findLast((m,i)=>m.role==="assistant" && !m.error && m.mapPreview?.id===r.id &&
+        /^\/map-audit\b/i.test(messages[i-1]?.text.trim()??""));
+      if(!report?.mapPreview)throw Error("No earlier fitted audit for this map.");
+      return {map:r.id,attribution,earlierSnapshot:report.mapPreview.snapshot!==snapshot,
+        auditFrame:report.mapPreview.frame,report:textPage(report.text,args)};
+    }
     if(name==="align_map") {
       if(!world.metersPerUnit)throw Error("Map alignment requires a metric scene.");
       let raw=args.anchors;
@@ -226,17 +236,28 @@ export function mapRuntime(store:ProjectStore,web:boolean,load=download) {
         Object.assign(r,item);
       }
       previews.delete(r.id);previews.set(r.id,fit);
-      return {saved:args.save===true,...summary(item,snapshot),note:"Rigid fit in metres. Check independent landmarks before relying on this alignment."};
+      const checks=fit.anchors.filter(a=>a.check);
+      const previousCheckErrorsM=frame && checks.length ? checks.map(a=>{
+        const [x,y]=project(a.mapXY,frame);
+        return round(Math.hypot(x-a.sceneXY[0],y-a.sceneXY[1]));
+      }):undefined;
+      return {saved:args.save===true,previousCheckErrorsM,...summary(item,snapshot),note:"Rigid fit in metres. Check independent landmarks before relying on this alignment."};
     }
     const meta={map:r.id,frame:summary({...r,frame,snapshot:previews.has(r.id)?snapshot:r.snapshot},snapshot).frame,attribution};
     if(name==="query_map")return {...meta,
       ...(args.anchors===true && frame?{anchors:frame.anchors}:{}),...featureQuery(sheet,args,frame)};
     if(name!=="compare_map"||!frame)throw Error("Align this map with align_map first.");
+    const rows=compare(sheet,frame,world,args.pairs);
+    compared=r;
     return {...meta,note:"Scene minus projected map in metres. boundsIoU compares rectangles. silhouette samples building footprints vs full voxel projections including roofs. Streets are centre lines. Recheck identities and fit.",
-      rows:compare(sheet,frame,world,args.pairs)};
+      rows};
   }
-  function preview() {
+  function preview(audit=false) {
     const last=[...previews].at(-1);
+    // An audit can compare with an existing registration without fitting
+    // again. Keep its original snapshot so it cannot appear newly verified.
+    if(audit && !last && compared?.frame && compared.snapshot)
+      return {id:compared.id,frame:compared.frame,snapshot:compared.snapshot};
     return last && {id:last[0],frame:last[1],snapshot};
   }
   return {execute,scratch,list,preview};

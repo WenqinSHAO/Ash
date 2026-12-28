@@ -2264,10 +2264,41 @@ test("geographic audit reuses project map and scratch geometry while blocking ne
   assert.equal(store.maps()[0].frame,undefined);
   assert.equal(store.snapshotId(),snapshot);
   assert.equal(store.procedures().length,0);
-  const follow=new ScriptedClient([{name:"align_map",args:{map,reusePreview:true,save:true}},"Saved."]);
+  const follow=new ScriptedClient([{name:"query_map",args:{map,audit:true}},
+    {name:"align_map",args:{map,reusePreview:true,save:true}},
+    {name:"align_map",args:{map,anchors:[...anchors,{mapXY:[1,1],sceneXY:[1.5,2.5],check:true}]}},
+    {name:"align_map",args:{map,anchors}},"Saved."]);
   await runAgentTurn({store,userText:"Save that fit.",client:follow,webEnabled:false});
   assert.match(firstUserText(follow.seen[0]),/reusePreview:true/);
+  assert.match(JSON.stringify(follow.seen[1]),/Verify the fit independently/);
+  assert.match(JSON.stringify(follow.seen[3]),/previousCheckErrorsM.*?1/);
   assert.deepEqual(store.maps()[0].frame,store.loadChat().messages.at(-3)?.mapPreview?.frame);
+  const savedCheck=new ScriptedClient([{name:"compare_map",args:{map,pairs:[{id:"way/9",instanceIds:["hall#1"]}]}},
+    "Compared using saved alignment."]);
+  await runAgentTurn({store,userText:"/map-audit "+map,webEnabled:false,client:savedCheck});
+  assert.equal(store.loadChat().messages.at(-1)?.mapPreview?.snapshot,snapshot);
   assert.equal(store.snapshotId(),snapshot);
   assert.equal(result.proposalId,undefined);
+});
+
+test("large reconstruction and fine-grained planning route separately from local edits",()=>{
+  assert.equal(planningReason("Re-engineer the cathedral",0),"reconstruction");
+  assert.equal(planningReason("Rebuild the wings, facades and domes of this building",0),"reconstruction");
+  assert.equal(planningReason("Please investigate and propose plan to fix the two wings.",0),"explicit");
+  assert.equal(planningReason("Please further sub-task this area by area",0),"explicit");
+  assert.equal(planningReason("Rebuild a door on the cathedral",0),undefined);
+  assert.equal(planningReason("Please create a plan view of the cathedral",0),undefined);
+  assert.equal(planningReason("No planning. Rebuild the whole castle",0),undefined);
+});
+
+test("an unedited step can spend its final reserve on a split, keeping approval and geometry intact",async()=>{
+  const store=tempStore(),plan=workPlan(store);
+  const client=new ScriptedClient([{name:"query_scene",args:{}},splitChoir]);
+  const result=await runAgentTurn({store,client,userText:plan.request.text,
+    planStep:{planId:plan.id,index:0},budgets:{maxToolCalls:1}});
+  assert.equal(result.error,undefined);
+  assert.deepEqual(client.toolNamesSeen[1],["refine_step"]);
+  assert.match(JSON.stringify(client.seen[1].at(-1)),/refine_step alone now/);
+  assert.equal(result.refinement?.children.length,2);
+  assert.equal(store.listProposals().length,0);
 });

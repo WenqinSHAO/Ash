@@ -45,6 +45,7 @@ export interface PlanRequestInfo {
 }
 
 export interface PlanRecord {
+  parentStep?: {planId:string;subtaskId:string};
   id: string;
   baseRevision?: number;
   createdAt: string;
@@ -151,16 +152,31 @@ export function planView(plan: PlanRecord, proposalStatusById: Map<string, strin
   return { ...plan, steps, status };
 }
 
+// A plan requested while reviewing a proposal refines that specific step.
+// Keep this separate from inline step splits and never infer links from titles.
+export function planBlocker(plans:PlanRecord[],plan:PlanRecord) {
+  const child=plans.find(p=>p.parentStep?.planId===plan.id &&
+    (p.status==="approved" || p.status==="pending_approval"));
+  if(child)return {id:child.id,reason:"Finish or close the follow-up plan first."};
+  const link=plan.parentStep;
+  if(link) {
+    const parent=plans.find(p=>p.id===link.planId);
+    const step=parent?.steps.find((_,i)=>parent.subtasks[i].id===link.subtaskId);
+    if(step?.status==="awaiting_review")return {id:link.planId,reason:"Decide the original proposal before starting its follow-up."};
+  }
+}
+
 export function buildStepSystemPrompt(baseSystemPrompt: string): string {
   return `${baseSystemPrompt}
 
 === PLAN STEP EXECUTION MODE (USER-VALIDATED PLAN) ===
 - You are executing ONE approved step of a plan that the user validated. Earlier steps that the user accepted are already part of the current accepted world shown in the context; rejected/skipped steps are not.
 - Do ONLY the current subtask. Do not redo completed steps, do not attempt later steps, and do NOT call plan_tasks — the user advances steps one at a time.
-- Before editing, consider the size of the scripts and the number of independent checks. Prefer small patch_script calls. If the step is too large, use refine_step when offered. Split only this step, preserve its checks and references and leave other goals alone. A change of scope needs user direction.
+- Before editing, compare the cost of surveying, scripting, checking renders and correcting defects to the available turn. If multiple independent assemblies still require their own geometry, reference comparisons and fixes, use refine_step when offered for 2–4 smaller deliverables. Preserve the requested fidelity. Do not substitute generic masses or skip checks to meet a limit.
+- Prefer small patch_script calls. Split only this step, preserve its checks and references and leave other goals alone. A change of scope needs user direction.
 - Earlier summaries are excerpts. When a step depends on prior work, use read_artifact for the relevant rows or the full step report BEFORE redoing measurements. Prior results are evidence only. Verify stale or rejected work against the accepted scene.
 - Save reusable measurements, layout tables, assumptions or audit findings as keyed JSON via save_artifact before building. Include units, reference IDs and outstanding decisions. Keep chat concise. Use calculate for arithmetic, never create helper models. Skip bookkeeping for simple edits.
-- Use tools economically for this step (build/replace objects, place/move instances, annotate semantic parts, at most a render or two), then call submit_proposal once with a concise summary of this step's changes (dimensions, positions, density, assumptions). The user reviews and accepts/rejects this step's proposal in the viewport before any later step runs.
+- Use tools economically for this step (build/replace objects, place/move instances, annotate semantic parts, focused draft renders from the visible side and an oblique angle for detailed work), then call submit_proposal once with a concise summary of this step's changes (dimensions, positions, density, assumptions). The user reviews and accepts/rejects this step's proposal in the viewport before any later step runs.
 - If the step needs no change (for example a question or verification), give a short final answer without submitting a proposal.
 - Stay consistent with the plan goal, earlier accepted steps and reference images; mention any deviation in your proposal summary.`;
 }
@@ -205,9 +221,18 @@ export function planningReason(request: string, referenceCount: number) {
   const text = request.toLowerCase().replace(/\s+/g," ").trim();
   if (planningOptOut(text) || /\b(?:just answer|explain|why|what is|how (?:to|do|does|can))\b/.test(text)) return;
   const steps = /\b(?:step[ -]by[ -]step|(?:take|do|build) it in steps|take steps|(?:split|break|divide) .*?into (?:steps|sub-?tasks|phases))\b/;
-  const plan = /\b(?:plan_tasks|(?:spatial|hierarchical) planning|(?:use|create|propose) sub-?tasks|(?:make|create|propose|give me) (?:a |an )?(?:detailed )?plan|plan (?:it |this )?first)\b/;
+  const plan = /\b(?:plan_tasks|(?:spatial|hierarchical) planning|(?:use|create|propose) sub-?tasks|(?:make|create|propose|give me) (?:a |an )?(?:detailed )?plan(?! (?:view|of)\b)|(?:further )?sub-?task (?:it|this|that)|plan (?:it |this )?first)\b/;
   if (steps.test(text) || plan.test(text) || /^(?:please )?plan (?!view\b|of\b)/.test(text)) return "explicit";
 
+  // Large reconstructions can have just one subject and no attached
+  // images. Require both construction intent and evidence of broad scope.
+  const rebuild=/\b(?:re-?engineer(?:ing)?|rebuild|remodel|rework|reconstruct|refactor|overhaul|recreate|model|build)\b/;
+  const assembly=/\b(?:cathedral|castle|palace|monument|building|bridge|station|museum|city|district|block|terrain|landscape|interior|exterior|fa[cç]ade|neighbou?rhood|village|ship|factory)\b/;
+  const parts=new Set(text.match(/\b(?:wings?|domes?|fa[cç]ades?|towers?|roofs?|elevations?|aisles?|portals?|floors?|streets?|blocks?|buildings?|bridges?|rooms?)\b/g));
+  if(rebuild.test(text) && assembly.test(text) &&
+     (/\b(?:entire|whole|complex|detailed|faithful(?:ly)?|high[- ]fidelity|from scratch|area by area)\b/.test(text) ||
+       parts.size>=3 || /\bre-?engineer(?:ing)? (?:the |this |our )?(?:cathedral|building|district|terrain|city|exterior)\b/.test(text)))
+    return "reconstruction";
   const build = /\b(?:build|model|recreate|reconstruct|furnish|populate|design|create|fill|modeling|modelling)\b/;
   const scene = /\b(?:scene|room|interior|apartment|building|landscape|terrain|house|environment|bedroom|bathroom|kitchen)\b/;
   const broad = /\b(?:whole|entire|complex|complicated|complete|full)\b/;
@@ -215,7 +240,7 @@ export function planningReason(request: string, referenceCount: number) {
 }
 
 export const planningPrompt = `You are Ash, planning a voxel scene for user approval. This is a planning-only turn.
-Call plan_tasks alone with a short goal in the user’s language and 2–6 ordered, independently reviewable subtasks. Do not write scripts or build anything.
+Call plan_tasks alone with a short goal in the user’s language and 2–12 ordered, independently reviewable subtasks. For high-fidelity reconstructions budget separate steps for independent assemblies, often 8–12 for one elevation. If this exceeds 12, use milestones with explicit instructions to refine_step before work on large milestones. Do not pack the remaining work into the last step. Do not write scripts or build anything.
 Use the scene, attached images and project brief. Include the relevant reference and mark IDs in each instruction, including verification. Start with spatial layout and constraints, then group related details. Defer exact measurements and verification to the step that needs them. Never invent measurements.
 When the user asks for review or checks, include a distinct final verification step against the images and accepted scene. Include a concrete doneWhen for each step. Keep each instruction under 600 characters.
 Use read_history only for ambiguous follow-ups. For images named but missing, read_reference can retrieve them. Save only explicit standing rules from this message with remember_instruction before planning. The plan runs only after approval.`;

@@ -22,7 +22,7 @@ import {
 } from "../agent/deepseek.ts";
 import { changeBrief } from "../agent/context.ts";
 import { runAgentTurn, type ActivityEntry } from "../agent/harness.ts";
-import { canSplit, installRefinement, isResolvedStepStatus, planView, type PlanRecord, type PlanStepState } from "../agent/plan.ts";
+import { canSplit, installRefinement, isResolvedStepStatus, planBlocker, planView, type PlanRecord, type PlanStepState } from "../agent/plan.ts";
 import { MockDeepSeekClient } from "../agent/mock.ts";
 import {
   acceptAllRemaining,
@@ -320,7 +320,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       revision: { snapshotId: store.snapshotId(), current: info.currentRevision, max: info.maxRevision, revisions: store.listRevisions() },
       world: { metersPerUnit: mpu, objects, instances, maxHeightM, groupCount: world.groups?.length ?? 0 },
       proposals: proposals.map(p => ({ ...p, reviewItems: reviewItems(p, world) })),
-      plans,
+      plans:plans.map(p=>({...p,blockedBy:planBlocker(plans,p)})),
       objectEdits,
       chat: chat.messages,
       references,maps:store.maps(),
@@ -1644,6 +1644,12 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       if (!raw) throw new HttpError(404, "plan not found");
       if (typeof body.index==="number" && body.subtaskId!==undefined && raw.subtasks[body.index]?.id!==body.subtaskId) {
         throw new HttpError(409,"This step has changed. Refresh the plan.");
+      }
+      if (["approve","run-step","split-step","skip-step"].includes(action)) {
+        const statuses=proposalStatusMap();
+        const plans=store.listPlans().map(p=>planView(p,statuses));
+        const blocker=planBlocker(plans,raw);
+        if(blocker)throw new HttpError(409,blocker.reason+" "+blocker.id);
       }
       if (action === "approve") {
         if (raw.status !== "pending_approval") throw new HttpError(400, "plan is not awaiting approval");

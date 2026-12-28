@@ -134,7 +134,7 @@ export interface RunRecord {
   steps: number;
   toolBudget?: { limit: number; used: number; reserveUsed: boolean };
   refinement?: {reason:string; children:string[]; trigger:"agent"|"user"|"output-limit"};
-  planningReason?: "explicit" | "multi-reference" | "output-limit";
+  planningReason?: "explicit" | "multi-reference" | "reconstruction" | "output-limit";
   sceneContext?: {
     version: string;
     overviewBytes: number;

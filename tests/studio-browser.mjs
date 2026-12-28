@@ -854,8 +854,38 @@ try {
   await until("!hideMap.hidden && vpStats.innerText.includes('90°')");
   await click("#hideMap button");
   assert(await run("hideMap.hidden"));
+  await click('[data-preset="iso"]');
+  await until("vpStats.innerText.includes('elev 35')");
+  await run("Array.from(tabBody.querySelectorAll('button')).find(b=>b.textContent==='Overlay').click()");
+  await until("!hideMap.hidden && vpStats.innerText.includes('elev 35')");
+  assert(await run("vpOverlay.getContext('2d').getImageData(0,0,vpOverlay.width,vpOverlay.height).data.some(n=>n>0)"));
+  await click("#hideMap button");
+  await run("Array.from(messages.querySelectorAll('button')).find(b=>b.textContent==='Plan scene fixes').click()");
+  await until("chatInput.value.includes('audit:true')");
   assert.equal(app.store.maps()[0].frame,undefined);
   assert.equal(app.store.snapshotId(),snapshot);
+  // Keep the user's orbit and a visibly stale guide across acceptance.
+  await run("Array.from(tabBody.querySelectorAll('button')).find(b=>b.textContent==='Overlay').click()");
+  await until("!hideMap.hidden");
+  turns.push([
+    ["run_script",{name:"marker",code:'const s=stack({w:3,d:3,h:3});s.box([0,0,0],[2,2,2],"#ffa500");return s;'}],
+    ["edit_scene",{ops:[{op:"place",id:"marker",objectId:"marker",at:[2,1,1]}]}],
+    ["submit_proposal",{summary:"Add a survey marker."}]
+  ]);
+  await run("chatInput.value='Place a survey marker';chatInput.dispatchEvent(new Event('input'));sendBtn.click()");
+  await until("vpStats.innerText.includes('proposal preview') && reviewActions.querySelector('.accept:enabled')");
+  await click('[data-preset="back"]');
+  await until("vpStats.innerText.includes('yaw 180°')");
+  await click("#reviewActions .accept");
+  await until("reviewPanel.hidden && vpStats.innerText.includes('accepted world') && vpStats.innerText.includes('yaw 180°')");
+  assert(await run("hideMap.innerText.includes('Earlier fit')"));
+  await click("#hideMap button");
+  await click('[data-tab="references"]');
+  await run("Array.from(tabBody.querySelectorAll('button')).find(b=>b.textContent==='Overlay').click()");
+  await until("!hideMap.hidden && hideMap.innerText.includes('Earlier fit')");
+  await camera("walk");
+  await until("vpStats.innerText.includes('walk') || vpStats.innerText.includes('fly')");
+  await click("#hideMap button");
   assert.deepEqual(errors,[]);
   console.log("Studio passed · OSM import, feature pick, read-only map overlay, reference geometry, scene picker, pin links, inline correction, comparison, search, reuse, citations, suggestions, move, copy, delete, drag, snap, contacts, collisions, undo, redo, brief, plan, Walk/Fly, time of day, opaque and transparent sky exports, lighting, lamp, fixture batch, agent lighting preview, stable stats, smoothing, bookmarks, overlay, PNG, scoped comment, picks, separate outlines, item comparison, accept, reject, step progression");
 } finally {

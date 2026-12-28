@@ -73,3 +73,30 @@ for (const id of ["cathedral-facade","cathedral-choir","cathedral-dome"]) {
   assert.equal(recovered,scripts[id].script);
 }
 console.log("First read of three scripts, bytes",{full,paged});
+
+// Later projects also have the north elevation rebuild and a full map audit.
+const north=store.getPlan("plan-my7ikmvn-8a3c");
+if(north) {
+  const {reviewCamera}=await import("../src/agent/review-camera.ts");
+  for(const step of north.steps.slice(-5,-1)) {
+    const p=store.getProposal(step.proposalId);
+    const before=store.loadWorldAtRevision(p.baseRevision),after=store.loadWorldAtRevision(p.baseRevision+1);
+    const angles=store.getRun(p.runId).toolCalls.filter(t=>t.name==="render_view"&&!t.error)
+      .map(t=>JSON.parse(t.resultText)).filter(m=>m.of==="draft"&&m.yaw!==undefined)
+      .map(({yaw,elevation})=>({yaw,elevation}));
+    const camera=reviewCamera(before,after,p.focusBounds,angles);
+    assert.ok(camera && Math.abs(camera.yaw-180)<50);
+    console.log("North front r"+(p.baseRevision+1),camera);
+  }
+}
+const audit=store.loadChat().messages.find(m=>m.runId==="run-my7lrihf-7fc3"&&m.mapPreview)?.mapPreview;
+if(audit) {
+  const {register}=await import("../src/agent/geography.ts");
+  const {anchors,errorsM}=audit.frame;
+  const checks=anchors.flatMap((a,i)=>a.check?[i]:[]);
+  const report=errors=>({rms:Math.sqrt(errors.reduce((s,n)=>s+n*n,0)/errors.length),max:Math.max(...errors)});
+  const baseline=report(checks.map(i=>errorsM[i]));
+  const spread=report(checks.map(i=>register(anchors.map((a,j)=>({...a,check:i===j}))).errorsM[i]));
+  console.log("Audit holdouts",checks.length,{baseline,spread});
+  assert.ok(spread.rms<baseline.rms && spread.max>baseline.max);
+}

@@ -61,6 +61,7 @@ export interface ProposalRecord {
   changes: ProposalChange[];
   /** Changed-region bounds in metres; used to frame review renders on the difference. */
   focusBounds?: AABB;
+  reviewAngle?: {yaw:number;elevation:number};
   /** Set when this proposal revises a previous pending proposal. */
   supersedes?: string;
   /** Set on an old proposal when a revision supersedes it. */

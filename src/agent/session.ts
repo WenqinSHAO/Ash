@@ -27,6 +27,7 @@ import {
 } from "../core/model.ts";
 import { CAMERA_PRESETS, cameraBasis } from "../core/camera.ts";
 import { boxesWorldBoundsMetres, partVolume, validatePartInputs, type SemanticPart } from "../core/semantic.ts";
+import { reviewCamera } from "./review-camera.ts";
 import { renderObject, renderWorld } from "../core/render.ts";
 import { runScript, ScriptError } from "../dsl/sandbox.ts";
 import {
@@ -211,6 +212,7 @@ export class TurnSession {
     else if(this.views.length<4)this.views.push(view);
     else this.views[3]=view;
   }
+  private readonly draftAngles:{yaw:number;elevation:number}[]=[];
   private readonly inspected=new Map<string,InspectedView>();
   readonly deliveredRenders=new Set<string>();
   readonly views:PresentedView[]=[];
@@ -592,6 +594,10 @@ export class TurnSession {
     this.renderCount++;
     const rel = this.store.saveRender(this.runId, `render-${this.renderCount}.png`, png);
     const dataUrl = `data:image/png;base64,${png.toString("base64")}`;
+    if(of==="draft" && !result.meta.perspective && result.meta.opaquePixels && this.hasNewEdits() &&
+       result.meta.elevation>=0 && result.meta.elevation<=90) {
+      this.draftAngles.push({yaw:result.meta.yaw,elevation:result.meta.elevation});
+    }
     let viewId:string|undefined;
     if(!this.referenceWorld && result.meta.opaquePixels && (result.meta.perspective || result.meta.elevation>=0 && result.meta.elevation<=90) && (of==="base" ||
         (of==="draft" && !this.revisingProposalId && !this.hasNewEdits())) && !focusGroup?.proposalId) {
@@ -1476,7 +1482,13 @@ export class TurnSession {
     }
 
     const focusBounds = this.focusBoundsForChanges(changes);
+    let reviewAngle:ProposalRecord["reviewAngle"];
+    if(focusBounds && changes.some(c=>c.kind!=="set_groups")) {
+      try {reviewAngle=reviewCamera(this.baseWorld,this.currentWorld(),focusBounds,this.draftAngles)}
+      catch { /* Optional camera hints must never prevent submission. */ }
+    }
     const proposal: ProposalRecord = {
+      ...(reviewAngle ? {reviewAngle} : {}),
       id: proposalId,
       runId: this.runId,
       createdAt: new Date().toISOString(),

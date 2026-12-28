@@ -1,3 +1,4 @@
+import { reviewCamera } from "../src/agent/review-camera.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mix, parseColor, ramp, shade, toHex } from "../src/core/color.ts";
@@ -404,4 +405,15 @@ test("PNG encoder and contact sheet produce valid structures", () => {
   assert.equal(sheet.width, 8 * 2 + 2 * 4 + 8);
   assert.equal(sheet.height, 8 * 2 + 2 * 3 + 8);
   assert.equal(toHex(sheet.pixels[0]), "#000000");
+});
+
+test("review camera sees the changed face even when the last inspected side was blocked",()=>{
+  const world=createWorld();
+  addObject(world,obj('const s=stack({w:12,d:6,h:12});s.box([0,0,0],[11,5,11],"#999");return s;', "wall"));
+  addObject(world,obj('const s=stack({w:4,d:1,h:4});s.box([0,0,0],[3,0,3],"#f00");return s;', "trim"));
+  placeInstance(world,{objectId:"wall",at:[0,1,0],id:"wall"});
+  const before=structuredClone(world);
+  placeInstance(world,{objectId:"trim",at:[4,0,4],id:"trim"});
+  const camera=reviewCamera(before,world,{min:[4,0,4],max:[8,1,8]},[{yaw:0,elevation:0}]);
+  assert.equal(camera?.yaw,180);
 });

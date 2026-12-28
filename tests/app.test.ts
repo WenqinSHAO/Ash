@@ -727,6 +727,9 @@ test("M1 app server: user-validated plan workflow — approve, step runs, per-st
       { name: "submit_proposal", args: { summary: "Step 1: added the red cube." } },
       "Step 1 done.",
     ]),
+    new ScriptedClient([{name:"plan_tasks",args:{goal:"Detail the red cube",subtasks:[
+      {title:"Edges",instruction:"Review edge geometry."},{title:"Faces",instruction:"Review faces."}
+    ]}}]),
     new ScriptedClient([
       { name: "run_script", args: { name: "b_cube", code: cubeBlue } },
       { name: "edit_scene", args: { ops: [{ op: "place", objectId: "b_cube", id: "b_cube#1", at: [1.5, 0.5, 0] }] } },
@@ -815,14 +818,28 @@ test("M1 app server: user-validated plan workflow — approve, step runs, per-st
     const blocked2 = await post(`/api/plans/${planId}/run-step`, { index: 1 });
     assert.equal(blocked2.status, 409);
 
-    // accept step 1's proposal → step 2 can run
+    // A follow-up plan from a proposal comment cannot start on an
+    // undecided draft, or allow the outer plan to advance mid-follow-up.
+    assert.equal((await post(`/api/proposals/${p1.id}/comment`,{text:"Please further sub-task this area by area"})).status,200);
+    const child=await waitFor(async()=>{
+      const st=await getState();
+      return !st.activeRun && st.plans.find((p:{goal:string})=>p.goal==="Detail the red cube");
+    },8000,"child plan");
+    assert.deepEqual(child.parentStep,{planId,subtaskId:"a"});
+    assert.match(child.request.text,/Build red cube/);
+    assert.equal((await post(`/api/plans/${child.id}/approve`)).status,409);
+    // accept step 1's proposal → the follow-up remains active
     const acc1 = await post(`/api/proposals/${p1.id}/accept-all`);
     assert.equal(acc1.body.ok, true);
     const s3 = await waitFor(async () => {
       const st = await getState();
-      return st.plans[0].steps[0].status === "accepted" ? st : null;
+      return st.plans.find((p:{id:string})=>p.id===planId).steps[0].status === "accepted" ? st : null;
     }, 8000, "step 1 accepted");
     assert.equal(s3.world.instances.length, 1);
+    assert.equal(s3.plans.find((p:{id:string})=>p.id===planId).blockedBy.id,child.id);
+    for(const action of ["run-step","skip-step","split-step"])
+      assert.equal((await post("/api/plans/"+planId+"/"+action,{index:1})).status,409);
+    assert.equal((await post(`/api/plans/${child.id}/reject`)).status,200);
     const viewport={yaw:15,elevation:40,centerMetres:[1,2,3],scalePxPerM:50,width:800,height:600};
     assert.equal((await post(`/api/plans/${planId}/run-step`,{viewport,sceneKey:"stale"})).status,409);
     const run2 = await post(`/api/plans/${planId}/run-step`, {viewport,sceneKey:app.store.snapshotId()});
@@ -830,11 +847,11 @@ test("M1 app server: user-validated plan workflow — approve, step runs, per-st
     assert.equal(run2.body.index, 1);
     const s4 = await waitFor(async () => {
       const st = await getState();
-      return st.activeRun === null && st.plans[0].steps[1].status === "awaiting_review" && st.proposals.length === 2 ? st : null;
+      return st.activeRun === null && st.plans.find((p:{id:string})=>p.id===planId).steps[1].status === "awaiting_review" && st.proposals.length === 2 ? st : null;
     }, 10000, "step 2 review");
     const p2 = s4.proposals.find((p: { id: string }) => p.id !== p1.id);
     assert.equal(app.store.getRun(String(run2.body.runId))?.request.viewport?.yaw,15);
-    assert.equal(s4.plans[0].steps[1].proposalId, p2.id);
+    assert.equal(s4.plans.find((p:{id:string})=>p.id===planId).steps[1].proposalId, p2.id);
     assert.equal(p2.status, "pending");
     assert.equal(s4.world.objects.length, 1, "step 2 draft does not include its unaccepted item yet");
 
@@ -843,9 +860,9 @@ test("M1 app server: user-validated plan workflow — approve, step runs, per-st
     assert.equal(rej2.body.ok, true);
     const s5 = await waitFor(async () => {
       const st = await getState();
-      return st.plans[0].status === "done" ? st : null;
+      return st.plans.find((p:{id:string})=>p.id===planId).status === "done" ? st : null;
     }, 8000, "plan done");
-    assert.equal(s5.plans[0].steps[1].status, "rejected");
+    assert.equal(s5.plans.find((p:{id:string})=>p.id===planId).steps[1].status, "rejected");
     assert.deepEqual(s5.world.instances.map((i: { id: string }) => i.id), ["a_cube#1"]);
     const done = await post(`/api/plans/${planId}/run-step`, {});
     assert.equal(done.status, 400);
@@ -878,7 +895,7 @@ test("M1 app server: user-validated plan workflow — approve, step runs, per-st
     assert.equal(oldPlan.supersededBy, newPlan.id);
     const planCommentMsg = s7.chat.find((m: { revisesPlanId?: string }) => m.revisesPlanId === oldPlanId);
     assert.ok(planCommentMsg);
-    assert.match(JSON.stringify(clients[4].seen[0]), /USER COMMENT ON PENDING PLAN/);
+    assert.match(JSON.stringify(clients[5].seen[0]), /USER COMMENT ON PENDING PLAN/);
 
     // reject the revised plan
     const rejPlan = await post(`/api/plans/${newPlan.id}/reject`);

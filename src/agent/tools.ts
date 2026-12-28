@@ -400,7 +400,7 @@ export function buildToolSchemas(webEnabled: boolean, planningOnly = false): Ope
     fn(
       "plan_tasks",
       planningOnly ? "Save a concise plan for user approval. Call alone." :
-      "Propose a step-by-step plan for USER VALIDATION — use ADAPTIVELY only for genuinely large or multi-part tasks; simple single-object edits, questions and small follow-ups should be done directly without planning. Calling plan_tasks does NOT execute anything: it validates and saves a pending plan (goal + 2–6 small ordered subtasks; hard cap 12) for the user to approve, reject, or request changes in the UI. " +
+      "Propose a step-by-step plan for USER VALIDATION — use ADAPTIVELY only for genuinely large or multi-part tasks; simple single-object edits, questions and small follow-ups should be done directly without planning. Calling plan_tasks does NOT execute anything: it validates and saves a pending plan (goal + 2–12 independently reviewable steps, one detailed assembly per step) for the user to approve, reject, or request changes in the UI. " +
         "After the user approves, the subtasks run one at a time as separate focused turns, each producing its own proposal that the user accepts or rejects before the next step runs. " +
         "Use this for large or multi-part requests (many objects or furniture pieces, a whole room/building/terrain/scene, multiple references, anything that would need a huge reply or long script) before building anything; do not call it for single-object edits, small fixes, questions or reference lookups — handle those directly. " +
         "Call plan_tasks alone, before any edits, then finish the turn with a short message describing the plan and asking the user to approve, reject or request changes — do not start building or submit a proposal in the same turn. " +
@@ -647,7 +647,7 @@ export function geographicTools(online:boolean) {
   const xy={type:"array",items:{type:"number"},minItems:2,maxItems:2};
   const items=[
     fn("query_map","No arguments lists maps. With map returns typed features. Local mapXY is box centre in east,south metres. Bounds [minX,minY,maxX,maxY]. geometry adds paths, holes and aligned scenePaths. block filters by feature box centre inside a derived street block.",{
-      type:"object",additionalProperties:false,properties:{map,id:{type:"string"},find:{type:"string"},block:{type:"string"},anchors:{type:"boolean",description:"Inspect saved or preview control points."},
+      type:"object",additionalProperties:false,properties:{map,audit:{type:"boolean",description:"Read latest fitted audit with its own anchors. Page report by offset. Verify older evidence."},id:{type:"string"},find:{type:"string"},block:{type:"string"},anchors:{type:"boolean",description:"Inspect saved or preview control points."},
         kind:{type:"string",enum:["junction","street","path","building","space","water","block"]},
         geometry:{type:"boolean"},offset:{type:"integer",minimum:0}}
     }),

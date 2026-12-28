@@ -36,8 +36,8 @@ function vector(features) {
 }
 export function createMaps({state,fetchJson,refreshState,toast,compose,redraw,top}) {
   const hide=document.getElementById("hideMap");
-  let active,expanded;
-  function clear(){active=null;expanded=null;hide.hidden=true}
+  let active,expanded,loading=0;
+  function clear(){loading++;active=null;expanded=null;hide.hidden=true}
   hide.onclick=()=>{clear();redraw()};
   async function load(id) {
     const project=state.data.project.id;
@@ -45,30 +45,79 @@ export function createMaps({state,fetchJson,refreshState,toast,compose,redraw,to
     if(project!==state.data.project.id)throw Error("Project changed.");
     return sheet;
   }
-  async function overlay(id,fit,snapshot) {
+  function quality(fit) {
+    const checks=fit.errorsM.filter((_,i)=>fit.anchors[i].check);
+    return checks.length?"max check "+Math.max(...checks)+" m":"no independent check";
+  }
+  function refresh() {
+    if(!active)return;
+    const {fit,snapshot}=active;
+    hide.hidden=false;hide.replaceChildren();
+    hide.append((snapshot!==state.data.revision.snapshotId?"Earlier fit · recheck · ":"")+"RMS "+fit.rmsM+" m · "+quality(fit)+" · ",credit()," ");
+    button(hide,"Hide map",e=>{e.stopPropagation();clear();redraw()});
+    hide.querySelector("a").onclick=e=>e.stopPropagation();
+  }
+  function card(div,{id,frame,snapshot},audit) {
+    const old=snapshot!==state.data.revision.snapshotId;
+    button(div,(old?"Earlier map fit":"Show map fit")+" · "+quality(frame),()=>overlay(id,frame,snapshot));
+    button(div,"Test better fit",()=>compose("/map-audit "+id+" Compare a spread-out fit to the existing one using the same independent junctions. Preview the better fit and explain the difference briefly."));
+    if(audit)button(div,"Plan scene fixes",()=>compose("Plan the most important scene corrections from the latest audit of "+id+". Read it with query_map audit:true and recheck the fit first. Show where the discrepancies are. Preserve intentional simplifications. Do not change the saved fit."));
+  }
+  async function overlay(id,fit,snapshot,keep=false) {
+    const token=++loading;
     try {
-      if(snapshot!==state.data.revision.snapshotId)throw Error("Scene changed. Recheck the map fit.");
       const sheet=await load(id);
-      if(snapshot!==state.data.revision.snapshotId)return;
-      const anchors=fit.anchors.map(a=>a.sceneXY);
-      const points=k=>anchors.map(p=>p[k]);
+      if(loading!==token)return;
+      const points=k=>fit.anchors.map(a=>a.sceneXY[k]);
       const low=k=>Math.min(...points(k)),high=k=>Math.max(...points(k));
-      if(!top([0,1].map(k=>(low(k)+high(k))/2),Math.max(80,high(0)-low(0),high(1)-low(1))))return;
-      active={fit,draw:vector(sheet.features)};
-      hide.hidden=false;hide.replaceChildren();
-      const checks=fit.errorsM.filter((_,i)=>fit.anchors[i].check);
-      hide.append("Fit RMS "+fit.rmsM+" m · "+(checks.length?"max check "+Math.max(...checks)+" m":"no independent check")+" · ",credit()," ");
-      button(hide,"Hide map",e=>{e.stopPropagation();clear();redraw()});
-      hide.querySelector("a").onclick=e=>e.stopPropagation();
-      redraw();
+      if(!top([0,1].map(k=>(low(k)+high(k))/2),Math.max(80,high(0)-low(0),high(1)-low(1)),keep))return;
+      active={fit,snapshot,features:sheet.features,draw:vector(sheet.features)};
+      refresh();redraw();
     } catch(e){toast(e.message,true)}
   }
-  function draw(ctx,meta,project) {
-    if(!active || meta.projection==="perspective" || meta.elevation<89.99)return;
+  function draw(ctx,meta,project,basis) {
+    if(!active)return;
     const {angle,shift:[x,y]}=active.fit,c=Math.cos(angle),s=Math.sin(angle);
+    if(meta.projection==="perspective") {
+      if(!meta.eyeMetres)return;
+      // Project ground lines once per camera. Clip segments crossing the eye
+      // plane before perspective division. Keep them out of the depth buffer.
+      const {forward:f,right:r,up:u}=basis(meta.yaw,meta.pitch||0);
+      const [ex,ey,ez]=meta.eyeMetres,near=meta.nearMetres??.03;
+      const k=meta.height/(2*Math.tan((meta.fov||70)*Math.PI/360));
+      const camera=([a,b])=>{
+        const dx=x+c*a-s*b-ex,dy=y+s*a+c*b-ey;
+        return [r,u,f].map(v=>dx*v[0]+dy*v[1]-ez*v[2]);
+      };
+      const clip=(a,b)=>a[2]>=near?a:a.map((v,i)=>v+(b[i]-v)*(near-a[2])/(b[2]-a[2]));
+      const screen=([a,b,d])=>[meta.width/2+k*a/d,meta.height/2-k*b/d];
+      if(active.meta!==meta) {
+        const paths={};
+        for(const feature of active.features) {
+          if(!colors[feature.kind]||feature.kind==="block")continue;
+          const path=paths[feature.kind]??=new Path2D();
+          for(const line of [...feature.paths,...feature.holes??[]]) {
+            let prev;
+            for(const xy of line) {
+              const next=camera(xy);
+              if(prev && Math.max(prev[2],next[2])>=near) {
+                path.moveTo(...screen(clip(prev,next)));path.lineTo(...screen(clip(next,prev)));
+              }
+              prev=next;
+            }
+          }
+        }
+        active.meta=meta;active.paths=paths;
+      }
+      ctx.save();ctx.globalAlpha=.72;
+      for(const [kind,path] of Object.entries(active.paths)){
+        ctx.strokeStyle=colors[kind];ctx.lineWidth=kind==="street"?2:1;ctx.stroke(path);
+      }
+      ctx.restore();return;
+    }
     const [u,v]=project([x,y,0],meta),[a,b]=project([x+c,y+s,0],meta),[d,e]=project([x-s,y+c,0],meta);
     ctx.save();ctx.transform(a-u,b-v,d-u,e-v,u,v);
-    active.draw(ctx,Math.hypot(a-u,b-v),true);ctx.restore();
+    active.draw(ctx,meta.scale,true);ctx.restore();
   }
   async function inspect(r,box) {
     if(box.childElementCount){box.hidden=!box.hidden;return}
@@ -164,10 +213,18 @@ export function createMaps({state,fetchJson,refreshState,toast,compose,redraw,to
         element("div","Lon/lat "+r.origin.map(v=>v.toFixed(4)).join(", ")));
       button(row,"View",()=>inspect(r,box)).className="map-view";
       button(row,"Audit",()=>compose("/map-audit "+r.id+" Check street blocks and building footprints against this scene. Verify the fit independently and suggest next steps.")).className="map-audit";
-      if(r.frame && r.snapshot===state.data.revision.snapshotId)
-        button(row,"Overlay",()=>overlay(r.id,r.frame,r.snapshot));
+      const latest=state.data.chat.findLast(m=>m.mapPreview?.id===r.id)?.mapPreview;
+      const candidate=latest && (latest.snapshot===state.data.revision.snapshotId || r.snapshot!==state.data.revision.snapshotId) ? latest : r;
+      if(candidate?.frame) {
+        const {frame,snapshot}=candidate;
+        row.append(element("div",(snapshot===state.data.revision.snapshotId?"":"Earlier fit · recheck · ")+quality(frame)));
+        button(row,"Overlay",()=>overlay(r.id,frame,snapshot,true));
+        button(row,"Frame map",()=>overlay(r.id,frame,snapshot));
+        if(r.frame && candidate!==r && JSON.stringify(r.frame)!==JSON.stringify(frame))
+          button(row,"Saved fit",()=>overlay(r.id,r.frame,r.snapshot,true));
+      }
       row.append(box,credit());body.append(row);
     }
   }
-  return {sidebar,clear,overlay,draw};
+  return {sidebar,clear,refresh,card,draw};
 }
