@@ -7,12 +7,14 @@
 
 import path from "node:path";
 import { startAppServer } from "../app/server.ts";
+import {configuredCodexModel,CODEX_EFFORT} from "../agent/codex.ts";
 import { configuredDeepSeekModel, modelSupportsVision } from "../agent/deepseek.ts";
 
-function parseArgs(argv: string[]): { project: string; port: number; mock: boolean; projectsRoot?: string } {
+function parseArgs(argv: string[]): { project: string; port: number; mock: boolean; backend:"deepseek"|"codex"; projectsRoot?: string } {
   let project = "projects/default";
   let projectsRoot: string | undefined;
   let port = 4400;
+  let backend=process.env.ASH_BACKEND??"deepseek";
   let mock = process.env.ASH_MOCK === "1";
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -28,19 +30,23 @@ function parseArgs(argv: string[]): { project: string; port: number; mock: boole
       const v = Number(argv[++i]);
       if (!Number.isInteger(v) || v < 0 || v > 65535) throw new Error("--port must be an integer 0..65535");
       port = v;
+    } else if (a==="--backend") {
+      backend=argv[++i];
     } else if (a === "--mock") {
       mock = true;
     } else if (a === "--help" || a === "-h") {
       console.log(
         [
-          "Usage: npm run app -- [--project <folder>] [--projects-root <folder>] [--port N] [--mock]",
+          "Usage: npm run app -- [--project <folder>] [--projects-root <folder>] [--port N] [--backend deepseek|codex] [--mock]",
           "",
           "  --project <folder>      project folder (default projects/default; created if missing)",
           "  --projects-root <folder> folder listed in the UI Projects menu (default: parent of --project)",
           "  --port N             local port (default 4400)",
+          "  --backend NAME       deepseek (default) or codex (requires codex login)",
+          "                       ASH_BACKEND, ASH_CODEX_BIN, ASH_CODEX_MODEL (gpt-6.3-astra, high)",
           "  --mock               use the scripted demo agent (no API key needed)",
           "",
-          "Environment (real backend): DEEPSEEK_API_KEY (required), DEEPSEEK_MODEL (default deepseek-flash —",
+          "DeepSeek environment: DEEPSEEK_API_KEY (required), DEEPSEEK_MODEL (default deepseek-flash —",
           "  vision-capable, so the agent can see reference images and its own renders; text-only models such as",
           "  deepseek-v4-pro ignore images), DEEPSEEK_BASE_URL (default https://api.deepseek.com),",
           "  DEEPSEEK_WEB_TOOLS (default on; set 0 to disable).",
@@ -51,10 +57,11 @@ function parseArgs(argv: string[]): { project: string; port: number; mock: boole
       throw new Error(`unknown argument "${a}" (try --help)`);
     }
   }
-  return { project, port, mock, ...(projectsRoot ? { projectsRoot } : {}) };
+  if(backend!=="deepseek" && backend!=="codex")throw Error("Choose --backend deepseek or codex.");
+  return { project, port, mock,backend, ...(projectsRoot ? { projectsRoot } : {}) };
 }
 
-let args: { project: string; port: number; mock: boolean; projectsRoot?: string };
+let args: { project: string; port: number; mock: boolean; backend:"deepseek"|"codex"; projectsRoot?: string };
 try {
   args = parseArgs(process.argv.slice(2));
 } catch (err) {
@@ -67,20 +74,22 @@ try {
     projectDir: args.project,
     port: args.port,
     mock: args.mock,
+    backend:args.backend,
     ...(args.projectsRoot ? { projectsRoot: args.projectsRoot } : {}),
   });
   const model = configuredDeepSeekModel();
   const backend = args.mock
     ? "mock demo (scripted bedroom + bed; no model calls)"
+    : args.backend==="codex" ? `Codex · ${configuredCodexModel()} · ${CODEX_EFFORT}`
     : `DeepSeek thin harness (model ${model})`;
   console.log(`Ash M1 app: ${app.url}`);
   console.log(`project: ${path.resolve(args.project)}`);
   console.log(`projects root: ${path.resolve(args.projectsRoot ?? path.dirname(path.resolve(args.project)))}`);
   console.log(`backend: ${backend}`);
-  if (!args.mock && !process.env.DEEPSEEK_API_KEY) {
+  if (!args.mock && args.backend==="deepseek" && !process.env.DEEPSEEK_API_KEY) {
     console.warn("DEEPSEEK_API_KEY is not set — agent requests will fail until you export it (or run with --mock).");
   }
-  if (!args.mock && !modelSupportsVision(model)) {
+  if (!args.mock && args.backend==="deepseek" && !modelSupportsVision(model)) {
     console.warn(
       `Warning: model "${model}" is text-only. Attached reference images and render_view images will be ignored by the model. ` +
         `DeepSeek vision requires deepseek-flash — set DEEPSEEK_MODEL=deepseek-flash (or unset it to use the default).`,

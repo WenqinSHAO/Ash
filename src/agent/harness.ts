@@ -125,9 +125,11 @@ function fmt(n: number, digits = 2): string {
 }
 
 function turnLimits(opts: RunAgentTurnOptions) {
+  const maxToolCalls = opts.budgets?.maxToolCalls ?? (opts.objectEdit ? 48 : 64);
   return {
-    maxSteps: opts.budgets?.maxSteps ?? 48,
-    maxToolCalls: opts.budgets?.maxToolCalls ?? (opts.objectEdit ? 48 : 64),
+    // Native tools yield one RPC per step. Allow the same call budget plus closure and report.
+    maxSteps: opts.budgets?.maxSteps ?? (opts.client.nativeTools ? maxToolCalls + 2 : 48),
+    maxToolCalls,
     maxTotalMs: opts.budgets?.maxTotalMs ?? 20 * 60_000,
   };
 }
@@ -546,7 +548,10 @@ function compactImages(messages: ModelMessage[]): number {
 
 async function chatStep(client: AgentClient, messages: ModelMessage[], tools: unknown[],
   calls: NonNullable<RunRecord["modelCalls"]>, hint?: string) {
-  const images = compactImages(messages);
+  const retained = compactImages(messages);
+  const latest = messages.at(-1)?.content;
+  // App-server already holds prior images. Count only those sent on this exchange.
+  const images = client.nativeTools ? (Array.isArray(latest) ? latest.filter(p=>p.type==="image_url").length : 0) : retained;
   // Add a transient hint after image compaction so even an omitted image
   // carries the warning. Keep saved results and historical messages intact.
   if (hint) {
@@ -573,6 +578,14 @@ async function chatStep(client: AgentClient, messages: ModelMessage[], tools: un
 }
 
 export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentTurnResult> {
+  try {
+    return await executeTurn(opts.client.nativeTools ? {...opts,webEnabled:false} : opts);
+  } finally {
+    opts.client.close?.();
+  }
+}
+
+async function executeTurn(opts: RunAgentTurnOptions): Promise<RunAgentTurnResult> {
   const correcting=opts.correction;
   const compare=correcting ? undefined : opts.userText.trim().match(/^\/compare\s+(ref-\d+)\b/i)?.[1]?.toLowerCase();
   if(!compare && !correcting && /^\/compare\b/i.test(opts.userText.trim()))throw Error("Use /compare ref-0001 followed by an optional mark and question.");
@@ -837,6 +850,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
     { role: "user", content: userContent },
   ];
   let tools = buildToolSchemas(webEnabled).concat(procedureTools(!!workspace));
+  if(client.nativeTools)tools=tools.filter(t=>t.function.name!=="add_reference");
   if(maps)tools.push(...geographicTools(webEnabled && !inspecting));
   const auditTools=new Set(["read_reference","reference_geometry","compare_reference","query_scene","list_parts","measure","probe","inspect_object","render_view","inspect_selection","validate_scene"]);
   if(maps && inspecting)for(const name of ["query_map","align_map","compare_map","calculate"])auditTools.add(name);
@@ -1174,7 +1188,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
     try {
       const remainingTools=atToolLimit ? reserveOptions() : undefined;
       const offered = planReason ? planningTools : remainingTools ? tools.filter(t=>remainingTools.includes(t.function.name)) : tools;
-      reply = await chatStep(client, messages, session.seenReferences.size ? offered :
+      reply = await chatStep(client, messages, client.nativeTools || session.seenReferences.size ? offered :
         offered.filter(t=>!["suggest_marks","reference_geometry","compare_reference","present_alignment"].includes(t.function.name)), modelCalls, budgetHint);
       // chatStep compacts older images before sending them. Only offer
       // frames that survived in at least one successful model request.
@@ -1214,7 +1228,11 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
       if (planReason && !planCreatedId) {
         if (!reminded && steps < maxSteps && !atToolLimit) {
           reminded = true;
-          budgetHint = "A plan card is required. Call plan_tasks now.";
+          const reminder = "A plan card is required. Call plan_tasks now.";
+          // After a native turn finishes only the reminder is new. The thread
+          // already has the prompt and any previous tool results.
+          if(client.nativeTools)messages.push({role:"user",content:reminder});
+          else budgetHint = reminder;
           continue;
         }
         error = "No plan was saved. The model did not return valid steps.";
@@ -1319,6 +1337,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
   if(compare && !error)session.ensureComparison(compare,alignment?.corrections?undefined:opts.userText.match(/\bmark-\d+\b/)?.[0]);
   const presentation=session.views.length && !error ? {snapshot:baseSnapshot,revision:baseRevision,views:session.views}:undefined;
   const assistantMessage: ChatMessage = {
+    provider:{backend:client.backend,model:client.model,effort:client.effort},
     ...(!error && maps?{mapPreview:maps.preview(mapAudit)}:{}),
     ...(presentation?{viewRefs:presentation.views.map(v=>v.alignment?.ref??""),viewTitles:presentation.views.map(v=>v.alignment?"Align · "+v.title:v.title)}:{}),
     ...(workspaceStep ? {workspaceStep} : {}),
@@ -1343,6 +1362,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
     finishedAt: new Date().toISOString(),
     model: client.model,
     backend: client.backend,
+    ...(client.effort ? {effort:client.effort} : {}),
     request: {
       text: opts.userText,
       ...(alignment?{alignment}:{}),
@@ -1524,7 +1544,7 @@ async function runObjectEditTurn(opts: RunAgentTurnOptions): Promise<RunAgentTur
     { role: "system", content: buildObjectEditSystemPrompt(buildSystemPrompt(webEnabled, opts, session.budgets), objectId) },
     { role: "user", content: userContent },
   ];
-  const tools = buildObjectEditToolSchemas(webEnabled);
+  const tools = buildObjectEditToolSchemas(webEnabled).filter(t=>!client.nativeTools || t.function.name!=="add_reference");
   const allowedNames = new Set(tools.map((t) => t.function.name));
 
   const userMessage: ChatMessage = {
@@ -1617,7 +1637,7 @@ async function runObjectEditTurn(opts: RunAgentTurnOptions): Promise<RunAgentTur
     }
     let reply: ModelReply;
     try {
-      reply = await chatStep(client, messages, session.seenReferences.size ? tools :
+      reply = await chatStep(client, messages, client.nativeTools || session.seenReferences.size ? tools :
         tools.filter(t=>!["suggest_marks","reference_geometry","compare_reference","present_alignment"].includes(t.function.name)), modelCalls);
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
@@ -1718,6 +1738,7 @@ async function runObjectEditTurn(opts: RunAgentTurnOptions): Promise<RunAgentTur
   }
   if (error && !answer) answer = `Agent error: ${error}`;
   const assistantMessage: ChatMessage = {
+    provider:{backend:client.backend,model:client.model,effort:client.effort},
     id: newId("m"),
     role: "assistant",
     text: answer,
@@ -1736,6 +1757,7 @@ async function runObjectEditTurn(opts: RunAgentTurnOptions): Promise<RunAgentTur
     finishedAt: new Date().toISOString(),
     model: client.model,
     backend: client.backend,
+    ...(client.effort ? {effort:client.effort} : {}),
     request: { text: opts.userText, referenceIds: attachedIds, objectEditId: objectId },
     status: error ? "error" : "ok",
     ...(error ? { error } : {}),

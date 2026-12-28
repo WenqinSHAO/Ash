@@ -11,7 +11,7 @@ language), `RESEARCH.md` (landscape and positioning) and [the roadmap](ROADMAP.m
 
 M0 proved the substrate (stack model, orthographic voxel renderer, sandboxed
 DSL, six sample scripts, viewer). **M1 makes the whole loop real**: a local
-browser app, a DeepSeek thin-harness agent that works in a private draft,
+browser app, a choice of DeepSeek or Codex working in a private draft,
 interactive proposal cards with per-item Before, After and Diff views, revisions
 with undo/redo, reference photos, a 2D layout-plot upload, and web search /
 reference sharing.
@@ -27,6 +27,10 @@ npm install                     # typescript + @types/node (typechecking only)
 export DEEPSEEK_API_KEY="..."
 npm run app -- --project projects/myworld
 
+# Codex app-server (logged-in Codex CLI, GPT-6.3 Astra, high reasoning effort)
+codex login status
+npm run app -- --project projects/myworld --backend codex
+
 # keyless scripted demo (same UI + review loop; scripted bedroom + bed, no model calls)
 npm run app -- --project projects/demo --mock
 ```
@@ -37,6 +41,18 @@ Open the printed address (default **http://127.0.0.1:4400**). Then:
 2. Press Enter. Watch the agent's activity: it reads your references, writes object scripts, renders drafts, inspects slices, places instances, and submits a **proposal** — the viewport switches to **Proposal preview** automatically.
 3. Select a row in the proposal card to inspect just that change, or choose **All changes**. The arrows above the viewport cycle through pending items. **Before** shows the accepted scene. **After** adds the selected edits. Hold **B** to peek at Before. **Diff** dims unchanged pixels and highlights new, gone and changed pixels in mint, coral and gold. Differences depend on the viewing angle and cutaway. Adjust **clip top** to see behind walls.
 4. Use the viewport **selection tools** to point precisely: **Object** (click instances), **Part** (click an agent-labelled semantic part such as a door, room or window on that placement), **Pin** (click a surface point), **Area** (drag a rectangle over visible geometry; in Area mode shift-drag / right-drag pans). Pin/area selections automatically snap to a semantic part when the picked voxels belong to one (the chip/summary shows it, e.g. `semantic: door "Bathroom door"`). Numbered coloured chips appear above the composer with matching overlays (`#1 instances`, `#2 area`, `#3 pin`); reference them in your message. The **Scene** tab shows the semantic part hierarchy under each placement (click a part to select it on that specific instance); **Models** is the model library and its parts target all placements. **Clear selection** resets them. Attach more images or ask the agent to search the web and show references (`add_reference` cards appear in chat and under References).
+
+### Compare Codex and DeepSeek
+
+Use the **Assistant** selector to choose the backend for the next request, including plan steps, comments, object edits and reference feedback. Each tab starts with the server default on reload. Set it with `--backend codex` or `ASH_BACKEND=codex`. DeepSeek remains the default otherwise. New replies show the provider. Hover for the model and effort. The run record also stores them. The mock demo hides the selector.
+
+Codex uses the local CLI's login (`codex login`) and account usage limits. The CLI must support [app-server](https://developers.openai.com/codex/app-server/) with isolated dynamic tools, tested with 0.180.0. Use `ASH_CODEX_BIN` for an executable outside PATH and `ASH_CODEX_MODEL` to override `gpt-6.3-astra`. Effort is high. A failed initialization, unsupported isolation or model mismatch stops the request. Ash never silently switches providers.
+
+Each Codex request starts an ephemeral thread in a temporary directory. The selected model receives Ash's request context, images and tool results. Ash exposes its own tools only, runs the same scene checks and keeps proposal approval in Studio. Codex retains the exchanges during that request. Later steps start fresh with Ash's project and plan context. Native calls come back one at a time, so Ash allows one exchange per tool call plus room for closure and a report. The regular scene and object tool budgets still apply. Search, URL imports and new OSM downloads are unavailable to Codex. Both backends can inspect saved references and cached maps.
+
+To compare vision, send the same read-only `/compare` request with the same camera and accepted revision to each provider. Compare visible discrepancies, evidence and uncertainty. Raw model step counts differ because the two providers handle tool calls differently. See [the Saint-Louis launch and comparison prompts](CATHEDRAL.md).
+
+`npm test` uses a fake app-server. To check a real login and vision path, run `node tests/codex-live.mjs` explicitly. This uses account quota for a synthetic reference and a rendered voxel object in a temporary project.
 
 ### Annotating and reusing a reference
 
@@ -303,7 +319,7 @@ turn. Each committed edit creates a revision you can Undo and Redo.
 
 The header **Projects ▾** button lists every Ash project folder in the projects folder (default: the parent of `--project`, so `projects/` when running `npm run app -- --project projects/appartment`), marks the current one, and lets you click another to switch. Enter a name under **Create a new project** to create a folder (slugified id, empty world) and open it. Switching reloads the page with clean per-project state; it is refused while an agent turn is running. Use `--projects-root <folder>` to point the menu at a different projects folder.
 
-Environment for the real backend: `DEEPSEEK_API_KEY` (required), `DEEPSEEK_MODEL` (default **`deepseek-flash`**, DeepSeek's alias for the latest Flash family (currently V4.1 Flash) — the vision-capable model; the agent must see your reference images and its own renders. Text-only models such as `deepseek-v4-pro` silently ignore images, so the app warns if one is configured), `DEEPSEEK_BASE_URL` (default `https://api.deepseek.com`; a trailing `/v1` is accepted), `DEEPSEEK_WEB_TOOLS=0` to disable search/fetch. Web tools use DeepSeek Search (`/v1/tools/search`) and Fetch (`/v1/tools/fetch`).
+DeepSeek environment: `DEEPSEEK_API_KEY` (required), `DEEPSEEK_MODEL` (default **`deepseek-flash`**, DeepSeek's alias for the latest Flash family (currently V4.1 Flash) — the vision-capable model; the agent must see your reference images and its own renders. Text-only models such as `deepseek-v4-pro` silently ignore images, so the app warns if one is configured), `DEEPSEEK_BASE_URL` (default `https://api.deepseek.com`; a trailing `/v1` is accepted), `DEEPSEEK_WEB_TOOLS=0` to disable search/fetch. Web tools use DeepSeek Search (`/v1/tools/search`) and Fetch (`/v1/tools/fetch`).
 
 Project data lives in the `--project` folder (created if missing): `project.json`, `revisions/`, `objects/` (content-addressed voxel blobs), `proposals/`, `previews/`, `renders/`, `references/`, `runs/`, `chat.json`, and `brief.json` after the first instruction. Camera bookmarks live in `views.json` after the first save. `projects/` is gitignored.
 
@@ -316,7 +332,7 @@ Project data lives in the `--project` folder (created if missing): `project.json
 - **Object library & sandboxed editing**: clicking a model in Models opens a sidebar **Inspector card** (thumbnail preview, stats, placements list with jump-to-placement, semantic part tree) without disturbing the viewport/chat; **Place in scene** adds a `Model · id` chip to the Scene composer, switches to Scene with tab highlighting synced, selects the model's existing placements as an instance selection group (reusing normal instance selection — highlighted/overlaid in the viewport and selected in the sidebar) and frames the camera on them, and lets you mark pins/areas and say where/how (the agent resolves placement and batch instructions like “all chairs like this”) and **Edit object** enters the full isolated Object-edit view (per-model `Object · id` chat tab, sandboxed candidate; `propose_object_edit` returns a summary and an agent-proposed name/id). Candidate review uses the viewport Before/After on the isolated model with save choices: update the model & all its placements (new object version), save as a new object using the agent’s proposed name/id (original and placements untouched), or discard.
 - **Tests** — core renderer/DSL, voxel picking, selection resolution (pin/area/instances/object), viewer, M1 mock demo flow, locks/conflicts/review, selection tools and context, web/reference tools, app server + UI-relevant routes, fake DeepSeek SSE endpoint + full harness turn, headless-Chrome UI flows (manual check scripts).
 
-M1 does **not** include: LOD tiers, progressive refinement operations/parent-child attachments, Codex backend, multi-project library, manual pixel painting, palette lint, export sheets, or a hardened sandbox (`node:vm` is still not a security boundary for untrusted scripts).
+M1 does **not** include: LOD tiers, progressive refinement operations/parent-child attachments, multi-project library, manual pixel painting, palette lint, export sheets, or a hardened sandbox (`node:vm` is still not a security boundary for untrusted scripts).
 
 ## M0 tools (still available)
 
@@ -434,6 +450,7 @@ src/agent/
   changes.ts        typed proposal changes, locks, apply/preview helpers
   review.ts         accept/reject single changes, accept-all/reject-all
   deepseek.ts       DeepSeek streaming client + Search/Fetch APIs
+  codex.ts          Codex app-server adapter for native Ash tools and images
   harness.ts        thin context/tool loop, system prompt, run records, budgets
   tools.ts          tool schemas + web search/fetch tool wrappers
   mock.ts           scripted apartment-demo client (`--mock`)
@@ -507,7 +524,6 @@ DSL_REFERENCE.md    the object-script reference written for an LLM
 - Remaining semantic-part work: DSL `part()` declarations (script-declared parts), hover/live gravity with exact bypass, granularity drill-down, decomposition into separate objects (`CORE_CONTRACT.md` §8).
 - Saved viewpoints and custom eye heights (`CORE_CONTRACT.md` §7).
 - LOD resolver/hysteresis; progressive-refinement operations and parent/child attachments; density-parametric sample scripts.
-- Codex adapter beside the DeepSeek harness.
 - Manual script/pixel edits, palette lint, sprite-sheet/direction exports, hardened script sandbox.
 - An end-to-end run with a real `DEEPSEEK_API_KEY` and a vision model (`deepseek-flash`, the default) on a real prompt + reference images (M1 was verified with the scripted mock client and a fake DeepSeek SSE endpoint).
 

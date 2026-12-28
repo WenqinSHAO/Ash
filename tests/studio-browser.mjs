@@ -44,11 +44,11 @@ const turns = [
     ["submit_proposal", { summary:"Two lights at opposite ends." }],
   ],
 ];
-const app = await startAppServer({ projectDir:path.join(tmp,"studio"), mock:true, port:0,
-  makeClient() {
+const app = await startAppServer({ projectDir:path.join(tmp,"studio"), backend:"codex", port:0,
+  makeClient(backend) {
     const calls = turns.shift() ?? [];
     const answer=calls[0]?.[0]==="present_alignment"?"Check mark-1. "+"A long explanation. ".repeat(32):"Done.";
-    return { model:"scripted", backend:"scripted", async chat() {
+    return { model:"scripted", backend:backend==="codex"?"codex-app-server":"deepseek-thin", async chat() {
       const next = calls.shift();
       if (!next) return {content:answer,toolCalls:[],finish:"stop"};
       const [name,args] = next;
@@ -110,6 +110,10 @@ try {
   const click = q => run("document.querySelector("+JSON.stringify(q)+").click()");
   await send("Runtime.enable");
   await until("document.getElementById('projectMeta')?.innerText.includes('revision')");
+  assert.equal(await run("agentBackend.value"),"codex");
+  assert.match(await run("backendPill.innerText"),/Codex .*high/);
+  await run("agentBackend.value='deepseek';agentBackend.dispatchEvent(new Event('change'))");
+  assert.match(await run("backendPill.innerText"),/DeepSeek/);
   // Mark the reference, reuse it in the composer, then review an Ash suggestion.
   await click('[data-tab="references"]');
   await click(".ref-item");
@@ -252,6 +256,8 @@ try {
   const beforeTour=await run("vpStats.innerText.split(' · ').slice(2,5)");
   await run("chatInput.value='Show me the floor'; chatInput.dispatchEvent(new Event('input')); sendBtn.click()");
   await until("messages.querySelectorAll('.show-view').length===2");
+  assert.equal(await run("messages.querySelector('.provider').innerText"),"DeepSeek");
+  await run("agentBackend.value='codex';agentBackend.dispatchEvent(new Event('change'))");
   assert.equal(await run("tour.hidden"),true);
   assert.deepEqual(await run("vpStats.innerText.split(' · ').slice(2,5)"),beforeTour);
   await click(".show-view");
@@ -281,6 +287,7 @@ try {
   await run("sendBtn.click()");
   await until("messages.querySelectorAll('.show-view').length===3");
   await until("messages.querySelectorAll('.match-card img').length===2 && [...messages.querySelectorAll('.match-card img')].every(i=>i.naturalWidth)");
+  assert.equal(await run("Array.from(messages.querySelectorAll('.provider')).at(-1).innerText"),"Codex");
   assert.equal(await run("messages.querySelector('.match-report').open"),false);
   await run("Array.from(messages.querySelectorAll('.show-view')).at(-1).click()");
   await until("tourTitle.innerText==='Floor match' && tourReason.innerText.includes('Which corner?')");

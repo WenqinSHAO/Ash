@@ -30,6 +30,10 @@ export interface SearchItem {
 export interface AgentClient {
   readonly model: string;
   readonly backend: string;
+  /** A stateful client owns a single native tool session per agent run. */
+  readonly nativeTools?: boolean;
+  readonly effort?: string;
+  close?():void;
   chat(messages: ModelMessage[], tools: unknown[]): Promise<ModelReply>;
   search?(query: string, count: number): Promise<SearchItem[]>;
   fetchPage?(url: string): Promise<{ title: string; content: string }>;

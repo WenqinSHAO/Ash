@@ -23,6 +23,7 @@ import {
 import { changeBrief } from "../agent/context.ts";
 import { runAgentTurn, type ActivityEntry } from "../agent/harness.ts";
 import { canSplit, installRefinement, isResolvedStepStatus, planBlocker, planView, type PlanRecord, type PlanStepState } from "../agent/plan.ts";
+import { CodexClient, configuredCodexModel, CODEX_EFFORT } from "../agent/codex.ts";
 import { MockDeepSeekClient } from "../agent/mock.ts";
 import {
   acceptAllRemaining,
@@ -60,8 +61,9 @@ export interface AppServerOptions {
   host?: string;
   /** Use the scripted mock agent instead of DeepSeek (keyless demo/tests). */
   mock?: boolean;
+  backend?: "deepseek"|"codex";
   /** Optional injected client factory (tests). */
-  makeClient?: () => AgentClient;
+  makeClient?: (backend:"deepseek"|"codex") => AgentClient;
 }
 
 export interface AppServerHandle {
@@ -203,7 +205,10 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
   let store = ProjectStore.open(projectDir, { createIfMissing: true, name: path.basename(projectDir) });
   const projectsRoot = path.resolve(options.projectsRoot ?? path.dirname(projectDir));
   const mock = options.mock === true;
-  const model = mock ? "mock-apartment" : configuredDeepSeekModel();
+  const backend=options.backend ?? process.env.ASH_BACKEND ?? "deepseek";
+  if(backend!=="deepseek" && backend!=="codex")throw Error("ASH_BACKEND must be deepseek or codex.");
+  const codexModel=configuredCodexModel(),deepseekModel=configuredDeepSeekModel();
+  const model = mock ? "mock-apartment" : backend==="codex" ? codexModel : deepseekModel;
   const visionCapable = mock ? true : modelSupportsVision(model);
   const webEnabled = webToolsEnabledFromEnv();
   const environmentModule = stripTypeScriptTypes(fs.readFileSync(path.join(HERE, "../core/environment.ts"), "utf8"));
@@ -215,7 +220,15 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
   const alignmentModule=fs.readFileSync(path.join(HERE,"alignment.js"),"utf8");
   const annotationModule = fs.readFileSync(path.join(HERE,"annotations.js"),"utf8");
   const indexHtml = fs.readFileSync(INDEX_HTML_PATH, "utf8");
-  const makeClient = options.makeClient ?? ((): AgentClient => (mock ? new MockDeepSeekClient() : new DeepSeekClient()));
+  let codex:CodexClient|undefined;
+  function makeClient(req:http.IncomingMessage):AgentClient {
+    const selected=req.headers["x-ash-backend"] ?? backend;
+    if(selected!=="deepseek" && selected!=="codex")throw new HttpError(400,"Unknown Ash backend.");
+    if(options.makeClient)return options.makeClient(selected);
+    if(mock)return new MockDeepSeekClient();
+    if(selected==="codex")return codex=new CodexClient({model:codexModel});
+    return new DeepSeekClient({model:deepseekModel});
+  }
 
   let activeRun: { id: string; startedAt: string; request: string; activity: ActivityEntry[]; planId?: string; subtaskId?: string; objectEditId?: string } | null = null;
   let navCache: {
@@ -327,9 +340,14 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       activeRun,
       mock,
       model,
+      backend:mock?"mock":backend,
+      providers:mock?undefined:{
+        deepseek:{model:deepseekModel,vision:modelSupportsVision(deepseekModel),web:webEnabled},
+        codex:{model:codexModel,effort:CODEX_EFFORT,vision:true,web:false}
+      },
       defaultModel: DEFAULT_DEEPSEEK_MODEL,
       visionCapable,
-      webEnabled,
+      webEnabled:backend==="deepseek" && webEnabled,
     };
   }
 
@@ -626,7 +644,8 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
     return text.length <= max ? text : text.slice(0, max) + "…";
   }
 
-  function launchPlanStep(plan: PlanRecord, index: number, splitOnly=false, viewport?:SelectionCameraMetres): string {
+  function launchPlanStep(req:http.IncomingMessage,plan: PlanRecord, index: number, splitOnly=false, viewport?:SelectionCameraMetres): string {
+    const client=makeClient(req);
     const now = new Date().toISOString();
     const prev = plan.steps[index] ?? { status: "pending" as const };
     plan.steps[index] = {
@@ -643,7 +662,6 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
     plan.updatedAt = now;
     store.savePlan(plan);
     const runId = newId("run");
-    const client = makeClient();
     activeRun = {
       id: runId,
       startedAt: now,
@@ -1331,7 +1349,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         const runId=newId("run");
         activeRun={id:runId,startedAt:new Date().toISOString(),request:"Correct reference mark",activity:[]};
         try {
-          const result=await runAgentTurn({store,runId,client:makeClient(),webEnabled:false,userText:feedback,correction:body,
+          const result=await runAgentTurn({store,runId,client:makeClient(req),webEnabled:false,userText:feedback,correction:body,
             budgets:{maxSteps:6,maxToolCalls:10,maxRenders:2},onActivity:entry=>activeRun?.activity.push(entry)});
           if(result.error)throw new HttpError(502,result.error);
           sendJson(res,200,{preview:result.run.correction?.preview,answer:result.answer});
@@ -1462,7 +1480,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         throw new HttpError(400,"Compare the attached alignment reference or clear it first.");
       const {lighting} = presentation(body.lighting,undefined);
       const runId = newId("run");
-      const client = makeClient();
+      const client = makeClient(req);
       activeRun = { id: runId, startedAt: new Date().toISOString(), request: text.slice(0, 300), activity: [] };
       const myActive = activeRun;
       void runAgentTurn({
@@ -1572,7 +1590,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
           for (const id of body.referenceIds as string[]) if (store.getReference(id)) refIds.push(id);
         }
         const runId = newId("run");
-        const client = makeClient();
+        const client = makeClient(req);
         activeRun = {
           id: runId,
           startedAt: new Date().toISOString(),
@@ -1655,7 +1673,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         if (raw.status !== "pending_approval") throw new HttpError(400, "plan is not awaiting approval");
         raw.status = "approved";
         raw.updatedAt = new Date().toISOString();
-        const runId = launchPlanStep(raw, 0, false, body.viewport!==undefined ? messageContext(body).viewport : undefined);
+        const runId = launchPlanStep(req,raw, 0, false, body.viewport!==undefined ? messageContext(body).viewport : undefined);
         sendJson(res, 200, { ok: true, planId, runId, index: 0 });
         return;
       }
@@ -1736,7 +1754,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         }
         if (action==="split-step" && !canSplit(eff,target)) throw new HttpError(400,"This step cannot be split.");
         const viewport=action==="run-step" && body.viewport!==undefined ? messageContext(body).viewport : undefined;
-        const runId = launchPlanStep(raw, target, action==="split-step",viewport);
+        const runId = launchPlanStep(req,raw, target, action==="split-step",viewport);
         sendJson(res, 200, { ok: true, planId, runId, index: target });
         return;
       }
@@ -1780,7 +1798,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         if (!text) throw new HttpError(400, "Write a comment first.");
         if (text.length > 4000) throw new HttpError(400, "Comment is too long (max 4000 characters).");
         const runId = newId("run");
-        const client = makeClient();
+        const client = makeClient(req);
         const { selectionGroups, modelRefs, refIds, viewport, alignment } = messageContext(body);
         activeRun = { id: runId, startedAt: new Date().toISOString(), request: `Revise plan ${planId}: ${text.slice(0, 240)}`, activity: [] };
         const myActive = activeRun;
@@ -1847,7 +1865,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       const { selectionGroups: commentSelections, modelRefs, refIds, viewport, alignment } = messageContext(body, proposalId);
       const {lighting} = presentation(body.lighting,undefined);
       const runId = newId("run");
-      const client = makeClient();
+      const client = makeClient(req);
       activeRun = { id: runId, startedAt: new Date().toISOString(), request: `Revise ${proposalId}: ${text.slice(0, 240)}`, activity: [] };
       const myActive = activeRun;
       void runAgentTurn({
@@ -1988,6 +2006,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
     url: `http://${urlHost}:${port}`,
     store,
     async close(): Promise<void> {
+      codex?.close();
       await new Promise<void>((resolve) => {
         server.closeAllConnections?.();
         server.close(() => resolve());

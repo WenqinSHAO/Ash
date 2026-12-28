@@ -237,6 +237,7 @@
   .plan-hint { color: var(--muted); font-size: 12px; display: inline-flex; align-items: center; gap: 5px; }
   .chat-head { padding: 9px 12px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 8px; }
   .chat-head strong { font-size: 13px; }
+  #agentBackend { font: 11px var(--mono); color: var(--text); cursor: pointer; }
   .chat-head .status { color: var(--muted); margin-left: auto; font-size: 12px; white-space: nowrap; }
   #messages { flex: 1; overflow: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 10px; }
   .msg { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--panel-2); }
@@ -795,6 +796,10 @@
     <section class="chat">
       <div class="chat-head">
         <strong>Assistant</strong>
+        <select id="agentBackend" aria-label="Assistant backend for this tab" hidden>
+          <option value="deepseek">DeepSeek</option>
+          <option value="codex">Codex</option>
+        </select>
         <span class="status" id="chatStatus"></span>
       </div>
       <div class="chat-tabs" id="chatTabs" hidden></div>
@@ -1212,7 +1217,10 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   // ------------------------------------------------------------------ state
 
   async function fetchJson(url, options) {
-    const res = await fetch(url, Object.assign({ cache: "no-store" }, options || {}));
+    const headers = new Headers(options?.headers);
+    if (options?.method === "POST" && url.startsWith("/api/") && !$("agentBackend").hidden)
+      headers.set("X-Ash-Backend", $("agentBackend").value);
+    const res = await fetch(url, {cache:"no-store", ...options, headers});
     if (!res.ok) {
       const text = await res.text().catch(() => "");
       throw new Error(text || "HTTP " + res.status);
@@ -1433,16 +1441,24 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     );
     $("pendingPill").textContent = reviewCount ? `${reviewCount} change${reviewCount === 1 ? "" : "s"} to review` : "no pending changes";
     $("pendingPill").style.color = reviewCount ? "var(--amber)" : "";
-    if (d.mock) {
-      $("backendPill").textContent = "mock demo backend";
-      $("backendPill").style.color = "";
-    } else if (d.visionCapable === false) {
-      $("backendPill").textContent = `${d.model || "text-only model"} — text-only: images ignored (use ${d.defaultModel || "deepseek-flash"})`;
-      $("backendPill").style.color = "var(--amber)";
-    } else {
-      $("backendPill").textContent = `DeepSeek · ${d.model || d.defaultModel || "deepseek-flash"}` + (d.webEnabled ? " + web" : "");
-      $("backendPill").style.color = "";
-    }
+    const picker = $("agentBackend"), pill = $("backendPill");
+    if (picker.hidden && d.providers) picker.value = d.backend;
+    picker.hidden = !d.providers;
+    picker.disabled = !!d.activeRun;
+    const provider = d.providers?.[picker.value];
+    const label = picker.selectedOptions[0].textContent;
+    pill.textContent = provider ? [label, provider.model, provider.effort,
+      provider.web && "web", !provider.vision && "text only · images ignored"].filter(Boolean).join(" · ") : "mock demo backend";
+    pill.style.color = provider?.vision === false ? "var(--amber)" : "";
+    picker.title = pill.textContent + " · Applies to the next request in this tab";
+  }
+  $("agentBackend").addEventListener("change", renderHeader);
+
+  function providerBadge({provider}) {
+    const name = {"deepseek-thin":"DeepSeek", "codex-app-server":"Codex"}[provider?.backend];
+    if (!name) return "";
+    const title = [provider.model, provider.effort].filter(Boolean).join(" · ");
+    return '<span class="provider" title="' + esc(title) + '">' + name + '</span>';
   }
 
   // --------------------------------------------------------------- sidebar
@@ -5547,7 +5563,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       const head = document.createElement("div");
       head.className = "msg-head";
       head.innerHTML =
-        `<strong>${m.role === "user" ? "You" : "Ash"}</strong><span>${fmtTime(m.createdAt)}</span>` +
+        `<strong>${m.role === "user" ? "You" : "Ash"}</strong><span>${fmtTime(m.createdAt)}</span>` + providerBadge(m) +
         (m.error ? '<span class="badge conflict">error</span>' : "");
       div.appendChild(head);
       const text = document.createElement("div");
@@ -5605,7 +5621,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       const head = document.createElement("div");
       head.className = "msg-head";
       head.innerHTML =
-        `<strong>${m.role === "user" ? "You" : "Ash"}</strong><span>${fmtTime(m.createdAt)}</span>` +
+        `<strong>${m.role === "user" ? "You" : "Ash"}</strong><span>${fmtTime(m.createdAt)}</span>` + providerBadge(m) +
         (m.error ? '<span class="badge conflict">error</span>' : "") +
         (m.revisesProposalId ? `<span class="badge">Review · ${esc(proposalById(m.revisesProposalId)?.reviewItems.find(i => m.reviewChangeIds?.includes(i.id))?.title || m.revisesProposalId)}</span>` : "") +
         (m.planSubtaskId ? `<span class="badge">plan step ${esc(String(m.planStepLabel ?? (m.planStepIndex ?? 0) + 1))}</span>` : "") +
@@ -5781,7 +5797,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     }
 
     if (nearBottom) container.scrollTop = container.scrollHeight;
-    $("chatStatus").textContent = busy ? "working on your request…" : d.chat.length ? "" : "";
+    $("chatStatus").textContent = busy ? "working…" : "";
     updateSendDisabled();
   }
 

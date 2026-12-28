@@ -67,6 +67,7 @@ export interface SavedView {
 }
 
 export interface ChatMessage {
+  provider?:{backend:string;model:string;effort?:string};
   mapPreview?:{id:string;frame:import("../agent/geography.ts").Frame;snapshot:string};
   alignment?:import("../agent/alignment.ts").AlignmentFeedback;
   workspaceStep?: {planId:string;subtaskId:string};
@@ -103,6 +104,7 @@ export interface ChatRecord {
 }
 
 export interface RunRecord {
+  effort?:string;
   presentation?:import("../agent/presentation.ts").Presentation;
   correction?:{draft:import("../agent/annotations.ts").Mark;preview?:import("../agent/annotations.ts").Mark};
   comparison?:{ref:string;revision:number;snapshot:string;version:number;
