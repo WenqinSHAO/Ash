@@ -139,6 +139,7 @@ export interface RunRecord {
     workspaceBytes?: number;
     historyBytes?: number;
     referenceBytes?: number;
+    alignmentBytes?: number;
     models: number;
     placements: number;
     groups: number;

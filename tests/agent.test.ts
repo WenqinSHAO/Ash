@@ -2027,3 +2027,38 @@ test("alignment requests reuse the supplied frame and pass verified feedback wit
   assert.equal(store.loadAnnotations().marks.length,1);
   assert.equal(store.snapshotId(),snapshot);
 });
+
+test("alignment checks stay local, preserve exceptions and recall exact picks without recalling photos",async()=>{
+  const store=tempStore(),ref=markImage(store),other=markImage(store);
+  await setupAcceptedCube(store,"chair");
+  await setupAcceptedCube(store,"lamp");
+  const w=store.loadCurrentWorld(),revision=store.info().currentRevision;
+  const pick=(id:string)=>resolveSelection(w,{kind:"instances",instanceIds:[id+"#1"]},1,revision);
+  const alignment={ref,snapshot:store.snapshotId(),gestures:[{id:"R1",shape:"point" as const,points:[[3,33]]}]};
+  const selections=[pick("chair")];
+  changeMarks(store,w,{ref:other,action:"save",label:"Lamp",intent:"layout",decision:"intentional",target:{instanceIds:["lamp#1"]}});
+  const client=new ScriptedClient(["Check."]);
+  const result=await runAgentTurn({store,userText:"R1 is the end of the bench",client,alignment,selections});
+  assert.equal(result.run.modelCalls?.[0].images,1);
+  assert.match(firstUserText(client.seen[0]),/"overlapXY":\["lamp#1"\]/);
+  assert.match(firstUserText(client.seen[0]),/"decision":"intentional"/);
+  assert(result.run.sceneContext!.alignmentBytes!<2500);
+  assert.equal(result.run.toolCalls.length,0);
+  for(const [id,refs,expect] of [["chair",[],true],["lamp",[],false],["chair",[other],false]] as const) {
+    const next=new ScriptedClient(["OK"]);
+    const r=await runAgentTurn({store,userText:"Inspect this",selections:[pick(id)],referenceIds:[...refs],client:next});
+    assert.equal(r.run.modelCalls?.[0].images,refs.length);
+    assert.equal(firstUserText(next.seen[0]).includes("end of the bench"),expect);
+    assert.equal(!!r.run.sceneContext?.alignmentBytes,expect);
+  }
+  await assert.rejects(runAgentTurn({store,userText:"/compare "+other,alignment,client:new ScriptedClient([])}),/clear it first/);
+  const now=new Date().toISOString();
+  const plan:PlanRecord={id:newId("plan"),createdAt:now,updatedAt:now,status:"approved",goal:"Two rooms",
+    subtasks:[{id:"a",title:"Room",instruction:"Examine "+other},{id:"b",title:"Chair",instruction:"Examine "+ref}],
+    steps:[{status:"pending"},{status:"pending"}],request:{text:"Two rooms",referenceIds:[ref,other],alignment}};
+  store.savePlan(plan);
+  const step=await runAgentTurn({store,userText:plan.request.text,planStep:{planId:plan.id,index:0},client:new ScriptedClient(["OK"])});
+  assert.deepEqual(step.run.request.referenceIds,[other]);
+  assert.equal(step.run.modelCalls?.[0].images,1);
+  assert.equal(step.run.sceneContext?.alignmentBytes,undefined);
+});

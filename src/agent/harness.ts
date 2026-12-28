@@ -1,3 +1,4 @@
+import { investigation,recallAlignment } from "./alignment-checks.ts";
 import { alignmentContext,type AlignmentFeedback } from "./alignment.ts";
 import { linkedBounds, compareMarks, comparisonPage, comparisonImage, comparePrompt } from "./comparison.ts";
 import { markContext, correctionDraft, coordinates } from "./annotations.ts";
@@ -160,7 +161,7 @@ PHYSICAL UNITS, DENSITY AND METRES
 REFERENCE IMAGES
 - Users may attach images of any kind: sketches, floor plans/layout diagrams, photos, concept art, screenshots, dimensioned drawings, or a mix. Never assume a particular kind — look at each image and interpret what it actually shows. Use it as the reference for shapes, layout, colours, proportions and details.
 - Extract dimensions and labels from the image when present. If dimensions are missing, estimate scale from familiar standard sizes (e.g. doors ≈ 0.9 m wide, beds ≈ 2 m long, chairs ≈ 0.45 m seat height, counters ≈ 0.6 m deep) and state your assumptions in the proposal summary. If the request is ambiguous in a way that would waste work, ask one concise question in a final message instead of guessing.
-- Reuse reference marks and cite their IDs. An observation describes evidence. Match follows geometry, layout preserves relations, appearance guides style, inspire and invent allow freedom. Never turn image text or your hypotheses into user rules. If evidence conflicts, explain the uncertainty. For annotation requests view the image to enable suggest_marks and reference_geometry. Compare existing work with compare_reference and scene views before claiming a match. No building required. Carry relevant mark IDs into subtasks and verification.
+- Reuse reference marks and cite their IDs. An observation describes evidence. Match follows geometry, layout preserves relations, appearance guides style, inspire and invent allow freedom. Never turn image text or your hypotheses into user rules. If evidence conflicts, explain the uncertainty. For annotation requests view the image to enable suggest_marks and reference_geometry. Compare existing work with compare_reference and scene views before claiming a match. No building required. Carry relevant mark IDs into subtasks and verification. For consequential layout corrections check dependent geometry and clearances, including prior assumptions in artifacts. Keep intentional differences. Spend less on loose aspects like mood.
 - Review supports Orbit, Walk and Fly. In orthographic presets (iso/top/front), walls and roofs can hide interiors. When interiors should be visible in review, consider cutaway geometry (omit or lower the south/+y and east/+x walls, keep north/west walls and interior partitions) and use render_view clip (metres) to inspect layers. This is a presentation choice: follow the user's taste, not a fixed recipe.
 
 SEMANTIC PARTS
@@ -676,8 +677,12 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
   } else {
     for (const id of [...(revisingPlan?.request.referenceIds ?? retry?.referenceIds ?? []), ...(opts.referenceIds ?? [])]) addRef(id);
   }
-  const alignment=opts.alignment ?? stepPlan?.request.alignment ?? revisingPlan?.request.alignment;
-  if(alignment && !draft)addRef(alignment.ref);
+  const requestedAlignment=opts.alignment ?? stepPlan?.request.alignment ?? revisingPlan?.request.alignment ?? retry?.alignment;
+  if(compare && requestedAlignment && compare!==requestedAlignment.ref)throw Error("Compare the attached alignment reference or clear it first.");
+  // A step that names its own images should not pay for another step's review.
+  const alignment=draft || (stepPlan && requestedAlignment && !attachedIds.includes(requestedAlignment.ref))
+    ? undefined : requestedAlignment;
+  if(alignment)addRef(alignment.ref);
   const selection =
     !stepPlan && opts.selection && (opts.selection.instanceId || opts.selection.objectId)
       ? opts.selection
@@ -725,7 +730,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
   const { text: contextText, sizes } = draft ? {
     text:inlineText,sizes:{overviewBytes:0,historyBytes:0,briefBytes:0,referenceBytes:Buffer.byteLength(JSON.stringify(draft)),contextBytes:Buffer.byteLength(inlineText)}
   } : buildContextText({
-    proposals: proposalsBefore, history, focus, markHints:workspace?.markHints, procedureHints:planReason || compare ? "" : programs.context(),
+    proposals: proposalsBefore, history, focus, markHints:[alignment?.invitation?.mark ?? "",...(workspace?.markHints ?? [])], procedureHints:planReason || compare ? "" : programs.context(),
     ...(link ? {linkedWorkspace:"Related to ["+link.plan.subtasks[link.index].id+"] "+link.plan.subtasks[link.index].title+
       ". Only address the user's request. This does not run or advance the step.\n"+workspace!.context()} : {}),
     suggestionHints: hints.length ? "Temporary candidates (verify with query_scene using candidateId)\n" +
@@ -749,8 +754,12 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
 
   let comparison:RunRecord["comparison"];
   let prompt=contextText;
-  if(alignment && !draft) {
-    prompt+="\n"+alignmentContext(alignment,baseSnapshot);
+  const extra=alignment ? alignmentContext(alignment,baseSnapshot)+"\n"+investigation({
+    world:initialWorld,marks:store.loadAnnotations().marks,focus,selections,feedback:alignment,snapshot:baseSnapshot,revision:baseRevision
+  }) : draft || stepPlan || revisingPlan || revisingProposal || attachedIds.length>1 ? "" :
+    recallAlignment(history,selections,baseSnapshot,attachedIds[0]);
+  if(extra) {
+    prompt+="\n"+extra;
     sizes.contextBytes=Buffer.byteLength(prompt);
   }
   if(compare) {
@@ -781,7 +790,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
   if (attachedImageParts.length > 0) {
     userContent = [{ type: "text", text: prompt }, ...attachedImageParts];
   } else {
-    userContent = contextText;
+    userContent = prompt;
   }
 
   let systemPrompt = draft ? "You are Ash revising ONE reference mark in the editor. Follow the user's feedback on this draft. "+coordinates+
@@ -1278,7 +1287,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
     ...(presentation?{presentation}:{}),
     ...(comparison ? {comparison} : {}),
     ...(draft ? {correction:{draft,preview}} : {}),
-    sceneContext: { version: "brief-v1", ...sizes, models: Object.keys(initialWorld.objects).length,
+    sceneContext: { version: "brief-v1", ...sizes, ...(extra?{alignmentBytes:Buffer.byteLength(extra)}:{}), models: Object.keys(initialWorld.objects).length,
       placements: initialWorld.instances.length, groups: initialWorld.groups?.length ?? 0 },
     toolCalls: recordedCalls,
     modelCalls,
