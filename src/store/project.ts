@@ -72,6 +72,7 @@ export interface ChatMessage {
   photoEstimates?:import("../agent/photos.ts").PhotoEstimate[];
   provider?:{backend:string;model:string;effort?:string};
   mapPreview?:{id:string;frame:import("../agent/geography.ts").Frame;snapshot:string};
+  sketch?:import("../agent/sketch.ts").Sketch;
   alignment?:import("../agent/alignment.ts").AlignmentFeedback;
   workspaceStep?: {planId:string;subtaskId:string};
   viewTitles?:string[];
@@ -124,6 +125,7 @@ export interface RunRecord {
   request: {
     alignment?:import("../agent/alignment.ts").AlignmentFeedback;
     text: string;
+    sketch?:import("../agent/sketch.ts").Sketch;
     viewport?: SelectionCameraMetres;
     referenceIds: string[];
     selection?: { instanceId?: string; objectId?: string };

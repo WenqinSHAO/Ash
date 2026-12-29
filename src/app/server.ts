@@ -41,6 +41,7 @@ import { instanceScale, rotatedDims, type ObjectVersion, type World } from "../c
 import { encodePng, withCameraMetadata } from "../core/png.ts";
 import { reviewGroups, reviewItems } from "../agent/review-items.ts";
 import { editPlacement, previewPlacement } from "./placements.ts";
+import { prepareSketch } from "../agent/sketch.ts";
 import { ViewportRenderer } from "./viewport.ts";
 import { groupSummaries } from "../core/groups.ts";
 import { compositeSky } from "../core/sky.ts";
@@ -654,7 +655,16 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         throw new HttpError(400,"Review pair corrections together in a read-only comparison.");
       if(!refIds.includes(alignment.ref))refIds.push(alignment.ref);
     }
-    return { viewport, refIds, modelRefs, selectionGroups, alignment };
+    let sketch;
+    if (body.sketch !== undefined) {
+      if (!viewport || typeof body.sceneKey !== "string" ||
+          !(body.view === "accepted" || (body.view === "proposal" && proposalId)) ||
+          /^\/compare\b/i.test(String(body.text).trim()))
+        throw new HttpError(400,"Send a sketch with its original view in scene chat or a proposal comment.");
+      try { sketch = prepareSketch(body.sketch, viewport, body.sceneKey, body.view); }
+      catch (e) { throw new HttpError(400, e instanceof Error ? e.message : "Invalid sketch."); }
+    }
+    return { viewport, refIds, modelRefs, selectionGroups, alignment, sketch };
   }
 
   // Opening a project must not write it. Reconcile an interrupted process
@@ -1514,7 +1524,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         if (typeof sel.objectId === "string" && sel.objectId) next.objectId = sel.objectId;
         if (next.instanceId || next.objectId) selection = next;
       }
-      const { selectionGroups, modelRefs, refIds, viewport, alignment } = messageContext(body);
+      const { selectionGroups, modelRefs, refIds, viewport, alignment, sketch } = messageContext(body);
       if(alignment && /^\/compare\b/i.test(text) && text.match(/^\/compare\s+(ref-\d+)\b/i)?.[1]?.toLowerCase()!==alignment.ref)
         throw new HttpError(400,"Compare the attached alignment reference or clear it first.");
       const {lighting} = presentation(body.lighting,undefined);
@@ -1526,7 +1536,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         store,
         runId,
         userText: text,
-        referenceIds: refIds,alignment,
+        referenceIds: refIds,alignment,sketch,
         viewport,lighting,
         ...(selection ? { selection } : {}),
         ...(selectionGroups.length ? { selections: selectionGroups } : {}),
@@ -1849,14 +1859,14 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         if (text.length > 4000) throw new HttpError(400, "Comment is too long (max 4000 characters).");
         const runId = newId("run");
         const client = makeClient(req);
-        const { selectionGroups, modelRefs, refIds, viewport, alignment } = messageContext(body);
+        const { selectionGroups, modelRefs, refIds, viewport, alignment, sketch } = messageContext(body);
         activeRun = { id: runId, startedAt: new Date().toISOString(), request: `Revise plan ${planId}: ${text.slice(0, 240)}`, activity: [] };
         const myActive = activeRun;
         void runAgentTurn({
           store,
           runId,
           userText: text,
-          referenceIds: refIds,alignment,
+          referenceIds: refIds,alignment,sketch,
           viewport,
           ...(selectionGroups.length ? { selections: selectionGroups } : {}),
           ...(modelRefs.length ? { modelRefs } : {}),
@@ -1912,7 +1922,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       if (text.length > 4000) throw new HttpError(400, "Comment is too long (max 4000 characters).");
       const item = itemId(body.reviewId);
       const reviewChangeIds = item ? scopedProposal(proposal, item).changes.map(c => c.id) : undefined;
-      const { selectionGroups: commentSelections, modelRefs, refIds, viewport, alignment } = messageContext(body, proposalId);
+      const { selectionGroups: commentSelections, modelRefs, refIds, viewport, alignment, sketch } = messageContext(body, proposalId);
       const {lighting} = presentation(body.lighting,undefined);
       const runId = newId("run");
       const client = makeClient(req);
@@ -1922,7 +1932,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         store,
         runId,
         userText: text,
-        referenceIds: refIds,alignment,
+        referenceIds: refIds,alignment,sketch,
         viewport, modelRefs, lighting,
         revisingProposalId: proposalId, reviewChangeIds,
         ...(commentSelections.length ? { selections: commentSelections } : {}),

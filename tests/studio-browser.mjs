@@ -47,11 +47,14 @@ const turns = [
     ["submit_proposal", { summary:"Two lights at opposite ends." }],
   ],
 ];
+const sketchRequests = [];
 const app = await startAppServer({ projectDir:path.join(tmp,"studio"), backend:"codex", port:0,
   makeClient(backend) {
     const calls = turns.shift() ?? [];
     const answer=calls[0]?.[0]==="present_alignment"?"Check mark-1. "+"A long explanation. ".repeat(32):"Done.";
-    return { model:"scripted", backend:backend==="codex"?"codex-app-server":"deepseek-thin", async chat() {
+    return { model:"scripted", backend:backend==="codex"?"codex-app-server":"deepseek-thin", async chat(messages) {
+      const content=messages.find(m=>m.role==="user")?.content;
+      if (messages.at(-1)?.role==="user" && Array.isArray(content) && content[0].text.includes("PLAYER SKETCH")) sketchRequests.push(content);
       const next = calls.shift();
       if (!next) return {content:answer,toolCalls:[],finish:"stop"};
       const [name,args] = next;
@@ -262,9 +265,27 @@ try {
   assert.equal(app.store.loadAnnotations().marks[1].target.worldMetres.length,3);
   await click("#markClose");
   await click('[data-tab="instances"]');
+  async function drawCurve(){
+    await click("#selectModes button:last-child");
+    const centre=await run("(()=>{const b=vpCanvas.getBoundingClientRect();return {x:b.x+b.width/2,y:b.y+b.height/2}})()");
+    for(const [type,dx,dy] of [["mousePressed",-24,24],["mouseMoved",-23,0],["mouseMoved",-12,-18],["mouseReleased",12,-24]]) {
+      await send("Input.dispatchMouseEvent",{type,x:centre.x+dx,y:centre.y+dy,button:"left",buttons:type==="mouseReleased"?0:1,clickCount:1});
+    }
+    await until("composerChips.querySelector('.sketch canvas')");
+  }
+  await drawCurve();
+  await drawCurve();
+  await click(".sketch button");
+  assert(await run("composerChips.innerText.includes('1/4')"));
   const beforeTour=await run("vpStats.innerText.split(' · ').slice(2,5)");
   await run("chatInput.value='Show me the floor'; chatInput.dispatchEvent(new Event('input')); sendBtn.click()");
   await until("messages.querySelectorAll('.show-view').length===2");
+  await until("messages.querySelector('.msg-sketch')?.naturalWidth>0 && !composerChips.querySelector('.sketch')");
+  const trace = app.store.loadChat().messages.at(-2).sketch;
+  assert.equal(trace.view,"accepted");
+  assert.equal(trace.strokes.length,1);
+  assert.equal(trace.strokes[0].length,4);
+  assert.equal(sketchRequests[0].at(-1).image_url.url,"data:image/png;base64,"+fs.readFileSync(path.join(app.store.root,trace.path)).toString("base64"));
   assert.equal(await run("messages.querySelector('.provider').innerText"),"DeepSeek");
   await run("agentBackend.value='codex';agentBackend.dispatchEvent(new Event('change'))");
   assert.equal(await run("tour.hidden"),true);
@@ -524,10 +545,14 @@ try {
     }
     await send("Emulation.clearDeviceMetricsOverride",{});
   }
+  await drawCurve();
   await run("chatInput.value='Can you check this lamp?'; chatInput.dispatchEvent(new Event('input')); sendBtn.click()");
   await until("messages.innerText.includes('Can you check this lamp?') && reviewActions.querySelector('.accept:enabled')");
   const comment = app.store.getRun(app.store.loadChat().messages.at(-1).runId);
   assert.deepEqual(comment.request.viewport,saved.camera);
+  assert.equal(comment.request.sketch.view,"proposal");
+  assert.ok(comment.request.sketch.sceneKey.endsWith("|"+await run("reviewScope.value")));
+  assert.equal(sketchRequests.length,2);
   assert.equal(comment.request.selections[0].view,"proposal");
   assert.ok(comment.request.reviewChangeIds.includes(await run("reviewScope.value")));
   assert.deepEqual(comment.request.referenceIds,[],"overlay photos are not sent without attachment");
@@ -944,7 +969,7 @@ try {
   await until("vpStats.innerText.includes('walk') || vpStats.innerText.includes('fly')");
   await click("#hideMap button");
   assert.deepEqual(errors,[]);
-  console.log("Studio passed · lens and aspect controls, reference camera, resume private draft, OSM import, feature pick, read-only map overlay, reference geometry, scene picker, pin links, inline correction, comparison, search, reuse, citations, suggestions, move, copy, delete, drag, snap, contacts, collisions, undo, redo, brief, plan, Walk/Fly, time of day, opaque and transparent sky exports, lighting, lamp, fixture batch, agent lighting preview, stable stats, smoothing, bookmarks, overlay, PNG, scoped comment, picks, separate outlines, item comparison, accept, reject, step progression");
+  console.log("Studio passed · scene and scoped After sketches, lens and aspect controls, reference camera, resume private draft, OSM import, feature pick, read-only map overlay, reference geometry, scene picker, pin links, inline correction, comparison, search, reuse, citations, suggestions, move, copy, delete, drag, snap, contacts, collisions, undo, redo, brief, plan, Walk/Fly, time of day, opaque and transparent sky exports, lighting, lamp, fixture batch, agent lighting preview, stable stats, smoothing, bookmarks, overlay, PNG, scoped comment, picks, separate outlines, item comparison, accept, reject, step progression");
 } finally {
   ws?.close();
   chrome.kill();

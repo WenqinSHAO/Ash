@@ -1,5 +1,7 @@
 # Ash priorities · 26 December 2026
 
+**Player feedback** · [Sketching, reusable photo places, tool friction and the voxel look](STUDIO-PRIORITIES.md).
+
 **Current direction (29 December)** · [Reliability, programmable geometry, measured drawings and modelling guidance](MODELLING.md). Protect unfinished work first. Let players choose how to build.
 
 **Prior direction (28 December)** · [Agent-directed views, adaptive reference alignment and user feedback](ALIGNMENT.md). Keep verification effort proportional to the decision and preserve supporting evidence.

@@ -145,6 +145,9 @@
     image-rendering: pixelated; cursor: grab; touch-action: none;
     box-shadow: 0 16px 44px rgba(0, 0, 0, 0.35);
   }
+  .chip.sketch { color:#ffb260; gap:6px; }
+  .chip.sketch canvas { max-width:76px; max-height:44px; }
+  .msg-sketch { display:block; max-width:100%; max-height:170px; margin:6px 0; }
   #vpCanvas.dragging { cursor: grabbing; }
   #vpOverlay {
     position: absolute; inset: 0; width: 100%; height: auto; aspect-ratio: 4 / 3;
@@ -4439,6 +4442,108 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     ctx.restore();
   }
 
+  // A drawing belongs to one displayed camera. Moving away hides the ink,
+  // but the composer still sends the original pixels and camera together.
+  let drawing = null, pen = null;
+  function sketchFrame() {
+    const viewport = cameraForSelection();
+    if (!viewport || !["accepted","proposal"].includes(vp.mode) ||
+        (vp.mode === "proposal" && (state.diff || vp.meta.diff))) return null;
+    return {viewport, sceneKey:vp.meta.sceneKey, view:vp.mode};
+  }
+  function sketchMatches() {
+    return drawing && drawing.key === JSON.stringify(sketchFrame());
+  }
+  function paintSketch(ctx) {
+    if (sketchMatches()) paintSketchLines(ctx,[...drawing.strokes, ...(pen ? [pen.line] : [])]);
+  }
+  function paintSketchLines(ctx, lines) {
+    ctx.save();
+    ctx.lineCap = ctx.lineJoin = "round";
+    for (const width of [5,2.5]) {
+      ctx.strokeStyle = width === 5 ? "#20190f" : "#ff962e";
+      ctx.lineWidth = width * Math.max(1, ctx.canvas.width/800);
+      for (const line of lines) {
+        ctx.beginPath();
+        for (const [x,y] of line) ctx.lineTo(x*ctx.canvas.width/1000,y*ctx.canvas.height/1000);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+  function samplePen(e) {
+    const rect = canvasEl.getBoundingClientRect();
+    const x = clamp(Math.round(1000*(e.clientX-rect.left)/rect.width),0,1000);
+    const y = clamp(Math.round(1000*(e.clientY-rect.top)/rect.height),0,1000);
+    const prev = pen.line.at(-1);
+    if (!prev || Math.hypot(x-prev[0],y-prev[1])>=2) pen.line.push([x,y]);
+    // Bound a long freehand gesture while keeping its endpoints.
+    if (pen.line.length>1024) pen.line = pen.line.filter((_,i)=>i%2===0);
+    drawOverlay();
+  }
+  function startSketch(e) {
+    const context = sketchFrame();
+    if (!context || state.chatTab!=="scene" || !$("markPicker").hidden || alignment.review.count())
+      return toast("Sketch on a settled scene or After view. Finish any mark corrections first.",true);
+    if (drawing && !sketchMatches()) return toast("Send or remove the sketch from the other view first.",true);
+    if (drawing?.strokes.length>=4) return toast("Four strokes per sketch. Undo one or send these first.",true);
+    if (!drawing) {
+      const frame = document.createElement("canvas");
+      const scale = Math.min(1,Math.sqrt(76800/(canvasEl.width*canvasEl.height)));
+      frame.width = Math.max(1,Math.floor(canvasEl.width*scale));
+      frame.height = Math.max(1,Math.floor(canvasEl.height*scale));
+      frame.getContext("2d").drawImage(canvasEl,0,0,frame.width,frame.height);
+      const proposalId = currentProposalViewId() || (state.composerTarget?.type==="proposal" ? state.composerTarget.id : undefined);
+      drawing = {context,key:JSON.stringify(context),proposalId,scope:sceneKey(proposalId),frame,strokes:[]};
+    }
+    pen = {id:e.pointerId,line:[]};
+    canvasEl.setPointerCapture(e.pointerId);
+    samplePen(e);
+    e.preventDefault();
+  }
+  function endSketch(e) {
+    if (e?.pointerId !== undefined && e.pointerId!==pen.id) return;
+    const {id} = pen;
+    if (e?.type==="pointerup" && sketchMatches()) {
+      samplePen(e);
+      const points = pen.line;
+      if (points.length>1) {
+        drawing.strokes.push(points.length<=48 ? points :
+          Array.from({length:48},(_,i)=>points[Math.round(i*(points.length-1)/47)]));
+        if (drawing.proposalId) state.composerTarget = {type:"proposal",id:drawing.proposalId};
+      }
+    }
+    pen = null;
+    if (!drawing.strokes.length) drawing = null;
+    if (canvasEl.hasPointerCapture(id)) canvasEl.releasePointerCapture(id);
+    renderComposer();
+    drawOverlay();
+  }
+  function sketchChip() {
+    const chip = document.createElement("span");
+    chip.className = "chip sketch";
+    const preview = document.createElement("canvas");
+    preview.width = drawing.frame.width;
+    preview.height = drawing.frame.height;
+    const ctx = preview.getContext("2d");
+    ctx.drawImage(drawing.frame,0,0);
+    paintSketchLines(ctx,drawing.strokes);
+    const undo = document.createElement("button"), clear = document.createElement("button");
+    undo.textContent = "Undo";
+    undo.title = "Undo last stroke";
+    clear.textContent = "×";
+    clear.title = "Remove sketch";
+    undo.onclick = clear.onclick = e => {
+      if (pen) return;
+      if (e.currentTarget===undo) drawing.strokes.pop();
+      if (e.currentTarget===clear || !drawing.strokes.length) drawing=null;
+      renderComposer();
+      drawOverlay();
+    };
+    chip.append(preview,"Sketch · "+(drawing.context.view==="proposal"?"After":"Scene")+" · "+drawing.strokes.length+"/4",undo,clear);
+    return chip;
+  }
+
   function drawOverlay() {
     $("heightHandle").hidden = true;
     renderPlacementTools();
@@ -4508,6 +4613,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       state.selections.forEach((g, idx) => { if (g.sceneKey === meta.sceneKey) drawSelectionGroup(ctx, g, idx, meta); });
     }
     drawPlacementPreview(ctx,meta);
+    paintSketch(ctx);
   }
 
   function currentProposalViewId() {
@@ -4648,6 +4754,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       ["part", "Part", "Part select: click a point to select the semantic part under it (annotated by the agent); drag orbits"],
       ["pin", "Pin", "Pin select: click a point on geometry to add a pin selection; drag orbits"],
       ["area", "Area", "Area select: drag a rectangle to select visible geometry (shift-drag or right-drag pans)"],
+      ["sketch", "Sketch", "Draw the shape you want over the scene or After view, then describe it in chat"],
     ];
     for (const [mode, label, title] of modes) {
       const b = document.createElement("button");
@@ -4658,6 +4765,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       b.addEventListener("click", () => {
         if(alignment.review.tool()?.side==="scene")alignment.review.cancel();
         setSelectMode(mode);
+        if (mode==="sketch") toast("Draw up to four strokes, then tell Ash what to change in chat.");
       });
       container.appendChild(b);
     }
@@ -4666,7 +4774,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   function setSelectMode(mode) {
     state.selectMode = mode;
     renderSelectModes();
-    canvasEl.style.cursor = mode === "area" || mode === "pin" ? "crosshair" : "";
+    canvasEl.style.cursor = mode === "area" || mode === "pin" || mode === "sketch" ? "crosshair" : "";
   }
 
   async function pickAtPixel(pixel, camera) {
@@ -4716,7 +4824,10 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   }
 
   canvasEl.addEventListener("contextmenu", (e) => e.preventDefault());
+  canvasEl.addEventListener("lostpointercapture", e => { if (pen) endSketch(e); });
   canvasEl.addEventListener("pointerdown", (e) => {
+    if (pen) return;
+    if (state.selectMode==="sketch" && !placementEdit && e.button===0 && !e.shiftKey) return startSketch(e);
     if (alignment.review.tool()?.side==="scene" && (vp.mode!=="accepted" || !cameraForSelection()))
       return toast("Wait for the accepted scene to finish rendering.",true);
     if (placementEdit?.drag || startPlacementDrag(e)) return;
@@ -4792,6 +4903,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     e.preventDefault();
   });
   canvasEl.addEventListener("pointermove", (e) => {
+    if (pen) { if (e.pointerId===pen.id) samplePen(e); return; }
     if (placementEdit?.drag) return dragPlacement(e);
     if (placementEdit && !vp.dragging && !state.walkLooking) placementCursor(placementHit(e));
     if (state.cameraMode === "walk") {
@@ -4855,6 +4967,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     requestViewport(true);
   });
   function endVpDrag(e) {
+    if (pen) return endSketch(e);
     if (placementEdit?.drag) {
       if (!e || e.pointerId===placementEdit.drag.pointer) {
         placementEdit.drag = null;
@@ -4945,7 +5058,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   canvasEl.addEventListener("wheel", (e) => {
     if (state.cameraMode === "walk" || !vp.nav?.center || !vp.meta?.scale) return;
     e.preventDefault();
-    if (placementEdit?.drag) return;
+    if (pen || placementEdit?.drag) return;
     const meta = vp.meta;
     const rect = canvasEl.getBoundingClientRect();
     const W = meta.width, H = meta.height;
@@ -5838,6 +5951,16 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
           div.append(report);
         }
       }
+      if (m.role === "user" && m.sketch) {
+        const link=document.createElement("a"), image=document.createElement("img");
+        link.href=image.src="/"+m.sketch.path;
+        link.target="_blank";
+        image.alt=m.sketch.view==="proposal" ? "Sketch on After" : "Scene sketch";
+        image.className="msg-sketch";
+        image.loading="lazy";
+        link.append(image);
+        div.append(link);
+      }
       if (m.role === "user" && m.selections && m.selections.length > 0) {
         const wrap = document.createElement("div");
         wrap.className = "msg-selections";
@@ -6113,6 +6236,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
         });
         chips.appendChild(chip);
       }
+      if (drawing?.strokes.length) chips.appendChild(sketchChip());
       for (const ref of state.modelRefs) {
         const chip = document.createElement("span");
         chip.className = "chip model-chip";
@@ -6185,7 +6309,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     const usableSelections = inObjectTab ? 0 : state.selections.length;
     const usableModelRefs = inObjectTab ? 0 : state.modelRefs.length;
     const canSend = text || (!inObjectTab && alignment.review.count()) || state.pendingRefs.length > 0 || usableSelections > 0 || usableModelRefs > 0;
-    $("sendBtn").disabled = busy || state.uploading || !canSend || ((inObjectTab || state.composerTarget) && !text);
+    $("sendBtn").disabled = busy || state.uploading || !canSend || ((inObjectTab || state.composerTarget || drawing) && !text);
     $("attachBtn").disabled = busy || state.uploading;
     const clearBtn = $("clearSelections");
     if (clearBtn) clearBtn.disabled = busy || state.selections.length === 0;
@@ -6273,6 +6397,13 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     const batch=alignment.review.count()>0;
     if (!batch && !text && state.pendingRefs.length === 0 && state.selections.length === 0 && state.modelRefs.length === 0) return;
     const target = state.composerTarget;
+    if (pen) return;
+    if (drawing) {
+      if (!text || batch || /^\/compare\b/i.test(text)) return toast("Describe the sketch in a normal message or proposal comment.",true);
+      if (drawing.scope!==sceneKey(drawing.proposalId) ||
+          (drawing.proposalId && (target?.type!=="proposal" || target.id!==drawing.proposalId)))
+        return toast("Return to the original review and comment there, or remove this sketch.",true);
+    }
     const batchRef=batch && alignment.feedback()?.ref;
     if(batch && (!batchRef || target || state.pendingRefs.some(r=>r.id!==batchRef) || vp.mode!=="accepted"))
       return toast("Use the accepted Scene with this reference alone to review the batch.",true);
@@ -6297,6 +6428,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       ...(target?.type === "proposal" ? scopeParams(target.id) : {}),
       ...(viewport && (vp.mode === "accepted" || (target?.type === "proposal" && target.id === vp.proposalId))
         ? { viewport, sceneKey: vp.meta.sceneKey, view: vp.mode } : {}),
+      ...(drawing ? {...drawing.context,sketch:{strokes:drawing.strokes,frame:drawing.frame.toDataURL("image/png").split(",")[1]}} : {}),
     };
     $("sendBtn").disabled = true;
     try {
@@ -6309,6 +6441,10 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       if (!data.ok) throw new Error("Could not start the turn");
       input.value = "";
       state.pendingRefs = [];
+      if (drawing) {
+        drawing = null;
+        if (state.selectMode==="sketch") setSelectMode("object");
+      }
       alignment.clear();
       selectionEpoch++;
       state.selections = [];

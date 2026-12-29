@@ -16,6 +16,13 @@ interactive proposal cards with per-item Before, After and Diff views, revisions
 with undo/redo, reference photos, a 2D layout-plot upload, and web search /
 reference sharing.
 
+**Sketch a correction** in the viewport next to Area. Draw up to four strokes
+over the scene or a proposal’s After view, then describe what they mean in chat.
+For example, “Follow this curve on both sides. Keep the base almost vertical.”
+The thumbnail keeps the original angle if you move. Undo removes the last stroke.
+Ash receives the marked frame and the 2D coordinates. The drawing stays with
+the message and leaves the reference library and geometry unchanged.
+
 ## M1 quick start
 
 Requires Node 24+ (runs TypeScript natively; no runtime dependencies).

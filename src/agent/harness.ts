@@ -87,6 +87,7 @@ export interface RunAgentTurnOptions {
   userText: string;
   referenceIds?: string[];
   selection?: { instanceId?: string; objectId?: string };
+  sketch?: ReturnType<typeof import("./sketch.ts").prepareSketch>;
   viewport?: SelectionCameraMetres;
   /** Selection groups resolved against the accepted world at send time. */
   selections?: SelectionGroup[];
@@ -875,6 +876,18 @@ async function executeTurn(opts: RunAgentTurnOptions): Promise<RunAgentTurnResul
       "\nFeature IDs are local to an extract. Map X east, Y south, metres. Compare only after fitting stable independent anchors. Verify on held-out points. Never fit the feature being audited as proof of its own accuracy. Centre lines are not road edges, derived blocks are not parcels. Cross-check photographs and user corrections. Scratch calculate: scene.map(mapId,{kind,find,id,geometry:true,offset}).rows returns query_map data without transcription.";
     sizes.contextBytes=Buffer.byteLength(prompt);
   }
+  let sketch: ChatMessage["sketch"];
+  if (opts.sketch) {
+    const {png, ...trace} = opts.sketch;
+    sketch = {...trace, path: store.saveRender(runId,"sketch.png",png)};
+    attachedImageParts.push({type:"image_url",image_url:{url:"data:image/png;base64,"+png.toString("base64")}});
+    prompt += "\nPLAYER SKETCH · last image, "+(trace.view==="proposal" ? "After proposal preview" : "accepted scene")+
+      " at the supplied viewport. Orange lines express the user's intent. Read them with the request. "+
+      "They are 2D guidance and leave depth open. Preserve features outside the request. "+
+      "When changing a silhouette, compare the result from this angle before submitting. "+
+      "Strokes [x,y] in 0–1000 from top left, y down: "+JSON.stringify(trace.strokes);
+    sizes.contextBytes=Buffer.byteLength(prompt);
+  }
   let userContent: unknown;
   if (attachedImageParts.length > 0) {
     userContent = [{ type: "text", text: prompt }, ...attachedImageParts];
@@ -927,6 +940,7 @@ async function executeTurn(opts: RunAgentTurnOptions): Promise<RunAgentTurnResul
   const userMessageText =
     stepPlan && stepSub ? `${splitMode ? "Split" : "Run"} plan step ${stepSub.label ?? stepIndex + 1}/${milestoneCount(stepPlan)} · ${stepSub.title}` : opts.userText;
   const userMessage: ChatMessage = {
+    ...(sketch ? {sketch} : {}),
     ...(opts.alignment?{alignment:opts.alignment}:{}),
     ...(workspaceStep ? {workspaceStep} : {}),
     id: newId("m"),
@@ -1424,6 +1438,7 @@ async function executeTurn(opts: RunAgentTurnOptions): Promise<RunAgentTurnResul
     request: {
       text: opts.userText,
       ...(alignment?{alignment}:{}),
+      ...(sketch ? {sketch} : {}),
       ...(opts.viewport ? { viewport: opts.viewport } : {}),
       referenceIds: attachedIds,
       ...(selection ? { selection } : {}),
