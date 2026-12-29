@@ -249,6 +249,10 @@
   .msg-text a { color: var(--accent); }
   .msg-images { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
   .msg-images img { max-width: 120px; max-height: 90px; border-radius: 5px; border: 1px solid var(--line); cursor: zoom-in; background: #22252b; }
+  .ref-photo { font-size:11px; line-height:1.45; color:var(--muted); margin:4px 0; overflow-wrap:anywhere; }
+  .ref-photo summary { cursor:pointer; color:var(--text); }
+  .ref-photo p { margin:4px 0; }
+  .ref-photo button { padding:3px 5px; font-size:11px; }
   .ref-card { border: 1px solid var(--line); border-radius: 6px; overflow: hidden; width: 150px; background: var(--panel); cursor: zoom-in; }
   .ref-card img { width: 150px; height: 100px; object-fit: cover; display: block; background: #22252b; }
   .ref-card .cap { padding: 4px 6px; font-size: 11px; color: var(--muted); word-break: break-word; }
@@ -409,7 +413,7 @@
   .viewport-body {
     container-type:size; background:radial-gradient(#393730 0.8px, transparent 1px) 0 0/14px 14px, var(--bg);
   }
-  .center .canvas-wrap,.center.reviewing .canvas-wrap { width:min(100%, 1066px, 133.33cqh); }
+  .center .canvas-wrap,.center.reviewing .canvas-wrap { width:min(100%, 1066px, var(--frame-width,133.33cqh)); }
   #vpCanvas,#vpOverlay,#vpMessage { border-radius:0; }
   #vpCanvas { border:0; outline:1px solid #494741; box-shadow:0 6px 0 #111; }
   .review-panel { max-height:42%; overflow:auto; background:#302b24; padding:9px 10px; border-left:3px solid var(--accent); flex:none; }
@@ -546,8 +550,12 @@
   #viewTools { color:var(--muted); font-size:12px; padding:12px; }
   #viewTools .hist-section { color:var(--accent); margin:4px 0 8px; }
   #viewTools input,#viewTools select { width:100%; min-width:0; accent-color:var(--accent); }
-  #viewName { padding:7px; color:var(--text); background:var(--bg); border:1px solid var(--line); }
+  #viewName,#viewLens { padding:7px; color:var(--text); background:var(--bg); border:1px solid var(--line); }
   #viewTools label { display:block; margin-top:10px; }
+  #viewLens { margin-top:4px; font:12px var(--mono); color-scheme:dark; }
+  #lensPresets { display:flex; gap:4px; margin:5px 0; }
+  #lensPresets button { flex:1; padding:4px; font:11px var(--mono); }
+  #lensTools small { display:block; line-height:1.4; }
   #viewTools output { float:right; color:var(--text); font:11px var(--mono); }
   #saveView { margin:6px 0 14px; width:100%; }
   #savedViews > div { display:flex; gap:4px; margin-bottom:5px; }
@@ -689,8 +697,25 @@
           <select id="viewRef" aria-label="Reference overlay"></select>
           <label>Opacity <output id="overlayValue">45%</output>
             <input id="viewOpacity" type="range" min="0" max="100" value="45" /></label>
-          <label id="viewFovRow">Field of view <output id="fovValue"></output>
-            <input id="viewFov" type="range" min="10" max="150" value="70" /></label>
+          <section id="lensTools" hidden>
+            <label title="35 mm equivalent focal length">Lens · mm (35 mm equiv.)
+              <input id="viewLens" type="number" step="any" inputmode="decimal" aria-label="Equivalent focal length in millimetres" />
+            </label>
+            <div id="lensPresets">
+              <button type="button" title="Wide" data-mm="24">24</button>
+              <button type="button" title="Moderate wide" data-mm="35">35</button>
+              <button type="button" title="Normal" data-mm="50">50</button>
+              <button type="button" title="Telephoto" data-mm="85">85</button>
+            </div>
+            <label id="viewFovRow">Vertical field of view <output id="fovValue"></output>
+              <input id="viewFov" type="range" min="10" max="150" step="0.1" value="70" /></label>
+            <small>A longer lens narrows the frame from the same spot.</small>
+            <label>Frame
+              <select id="viewAspect"><option value="4:3">4:3</option><option value="3:4">3:4</option>
+                <option value="16:9">16:9</option><option value="9:16">9:16</option><option value="1:1">Square</option>
+                <option value="custom" hidden>Saved frame</option></select>
+            </label>
+          </section>
           <p>Move the camera to match your photo. The overlay stays out of Diff, agent renders and PNGs.</p>
           <input id="viewName" type="text" required maxlength="80" placeholder="Kitchen doorway" aria-label="View name" />
           <button type="submit" class="primary" id="saveView">Save current view</button>
@@ -718,7 +743,7 @@
       <div class="viewport-toolbar">
         <div class="seg" id="cameraModes"></div>
         <button type="button" id="lightButton" aria-controls="lightTools" title="Lighting, atmosphere and edge smoothing">☀ Light</button>
-        <button type="button" id="capturePng" title="Download the settled view · 1024 × 768 · no overlays">↓ PNG</button>
+        <button type="button" id="capturePng" title="Download the settled view · 1024 px long edge · no overlays">↓ PNG</button>
         <div class="seg" id="viewModes"></div>
         <div class="seg" id="presets"></div>
         <span id="hideMap" hidden style="font-size:11px"></span>
@@ -857,6 +882,7 @@ import { createAlignment,matchCard } from "/alignment.js";
 import { createAnnotations } from "/annotations.js";
 import { adjustEnvironment, clearDay } from "/environment.js";
 import { daylight, lightTargets, lampsOf, withLamps, switchFixtures, anchorKey } from "/fixtures.js";
+import { equivalentLens, verticalFov } from "/camera.js";
 import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   navFloorHeight, bodyCollides as navBodyCollides, findWalkStart as navFindWalkStart,
   moveWalk as navMoveWalk } from "/walk.js";
@@ -925,6 +951,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     walkPose: null, // { x, y, footZ, yaw, pitch, presetId, eyeHeightM, radiusM, heightM } in metres
     walkPresetId: "adult",
     walkFov: WALK_FOV,
+    walkAspect:4/3,
     viewEpoch: 0,
     walkCollide: true,
     walkGrid: null, // { revision, cellMetres, min, dims, bits }
@@ -1997,10 +2024,44 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
 
         const align=document.createElement("button");
         align.className="align-ref";
-        align.textContent="Align";
+        align.textContent="Compare";
         align.onkeydown=e=>e.stopPropagation();
         align.onclick=e=>{e.stopPropagation();openTour(undefined,0,r)};
+        const photo=r.photo;
+        if(photo) {
+          const note=photo.observation,estimate=photo.ashEstimate;
+          const details=document.createElement("details");
+          details.className="ref-photo";
+          details.onclick=e=>e.stopPropagation();
+          details.onkeydown=e=>e.stopPropagation();
+          const summary=document.createElement("summary");
+          summary.textContent=[note?.anchor?.label,note?.posture,note?.light,note?.framing,
+            estimate && (estimate.needsRecheck?"Recheck angle":"≈ Ash angle")].filter(Boolean).join(" · ") || "Photo context";
+          details.append(summary);
+          function line(text) {
+            const p=document.createElement("p");
+            p.textContent=text;
+            details.append(p);
+          }
+          if(note)line("You · “"+note.words+"”");
+          if(note?.anchor)line("At r"+note.anchor.revision+" · "+note.anchor.kind+" ["+note.anchor.pointM.join(", ")+"] m");
+          if(photo.roughGuess)line("≈ Eye height "+photo.roughGuess.eye[2]+" m world Z, assuming the base is on the floor.");
+          if(estimate) {
+            line("Ash · ≈ "+Number(estimate.focalMm.toFixed(1))+" mm equivalent · "+estimate.reason+" "+estimate.uncertainty);
+            if(estimate.needsRecheck)line("Scene changed since r"+estimate.revision+". Check this angle against the current scene.");
+          }
+          line("To correct, describe where this photo was taken in Scene chat with "+r.id+".");
+          div.lastElementChild.append(details);
+        }
         div.lastElementChild.append(count,align);
+        if(photo?.ashEstimate) {
+          const match=document.createElement("button");
+          match.className="align-ref photo-angle";
+          match.textContent=photo.ashEstimate.needsRecheck?"Try old angle":"View from here";
+          match.onkeydown=e=>e.stopPropagation();
+          match.onclick=e=>{e.stopPropagation();openTour(undefined,0,r,undefined,photo.ashEstimate)};
+          div.lastElementChild.append(match);
+        }
         div.addEventListener("click", () => inspectReference(r));
         body.appendChild(div);
       }
@@ -2594,9 +2655,41 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     showReference();
   };
   $("viewOpacity").oninput = showReference;
+  function aspectOf(value) {
+    const [w,h]=value.split(":").map(Number);
+    return w/h;
+  }
+  function lensControls() {
+    $("lensTools").hidden=state.cameraMode!=="walk";
+    const mm=equivalentLens(state.walkFov,state.walkAspect);
+    $("viewFov").value=state.walkFov;
+    $("fovValue").textContent=+state.walkFov.toFixed(1)+"°";
+    if(document.activeElement!==$("viewLens"))$("viewLens").value=+mm.toFixed(2);
+    $("viewAspect").value=Array.from($("viewAspect").options).find(o=>Math.abs(aspectOf(o.value)-state.walkAspect)<.0001)?.value??"custom";
+    for(const b of $("lensPresets").children)b.classList.toggle("active",Math.abs(mm-Number(b.dataset.mm))<.05);
+  }
+  function changeLens(mm,aspect=state.walkAspect) {
+    const fov=mm>0 ? verticalFov(mm,aspect) : NaN;
+    if(!(fov>=10 && fov<=150)) {
+      toast("Choose a lens giving 10–150° vertical field of view.",true);
+    } else {
+      state.walkAspect=aspect;
+      state.walkFov=fov;
+      requestViewport(true);
+      scheduleWalkSettle();
+    }
+    $("viewLens").value=+equivalentLens(state.walkFov,state.walkAspect).toFixed(2);
+    lensControls();
+  }
+  $("viewLens").onchange=e=>changeLens(Number(e.target.value));
+  $("viewLens").onkeydown=e=>{
+    if(e.key==="Enter"){e.preventDefault();e.target.blur()}
+  };
+  for(const b of $("lensPresets").children)b.onclick=()=>changeLens(Number(b.dataset.mm));
+  $("viewAspect").onchange=e=>changeLens(equivalentLens(state.walkFov,state.walkAspect),aspectOf(e.target.value));
   $("viewFov").oninput = e => {
     state.walkFov = Number(e.target.value);
-    $("fovValue").textContent = state.walkFov + "°";
+    lensControls();
     requestViewport(true);
     scheduleWalkSettle();
   };
@@ -2798,9 +2891,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     $("tabBody").hidden = state.tab === "views" || state.tab === "light";
     $("viewForm").hidden = !scene;
     $("viewObjectHint").hidden = scene;
-    $("viewFovRow").hidden = state.cameraMode !== "walk";
-    $("viewFov").value = state.walkFov;
-    $("fovValue").textContent = state.walkFov + "°";
+    lensControls();
     const refs = $("viewRef");
     const key = d.references.map(r => r.id).join(",");
     if (refs.dataset.ids !== key) {
@@ -2822,7 +2913,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       open.disabled = !scene;
       open.textContent = v.name;
       const sub = document.createElement("small");
-      sub.textContent = [v.mode, v.camera.fov ? v.camera.fov+"°" : null, v.referenceId, v.lighting && "lit", "rev "+v.revision].filter(Boolean).join(" · ");
+      sub.textContent = [v.mode, v.camera.fov ? +equivalentLens(v.camera.fov,v.camera.width/v.camera.height).toFixed(1)+" mm · "+Number(v.camera.fov.toFixed(1))+"°" : null, v.referenceId, v.lighting && "lit", "rev "+v.revision].filter(Boolean).join(" · ");
       open.append(sub);
       open.onclick = () => restoreView(v);
       const remove = document.createElement("button");
@@ -2927,7 +3018,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       if(ref)await openTour(undefined,0,ref,match);
     } catch(e){if(token===tourRequest)toast(e.message,true)}
   }
-  async function openTour(runId,index,ref,match) {
+  async function openTour(runId,index,ref,match,estimate) {
     const token=++tourRequest,context=viewportContextKey();
     const project=state.data.project.id;
     try {
@@ -2952,11 +3043,16 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       const current={camera,mode:state.cameraMode==="orbit"?"orbit":state.walkCollide?"walk":"fly",
         presetId:state.walkPresetId,lighting:lit?structuredClone(light):undefined,look:structuredClone(light),
         quality:smooth?"edges":undefined,referenceId:pairedRef,opacity:Number($("viewOpacity").value)/100,
-        clip:vp.clipM,reviewClip:state.reviewClip,fov:state.walkFov,savedOrbit:structuredClone(state.savedOrbitNav),
+        clip:vp.clipM,reviewClip:state.reviewClip,fov:state.walkFov,aspect:state.walkAspect,savedOrbit:structuredClone(state.savedOrbitNav),
         preset:document.querySelector("#presets .active")?.dataset.preset};
       if(ref)Object.assign(data.views[0],current,{referenceId:undefined});
+      // Reuse only the camera. Old scene links, lighting and marks cannot
+      // assert a match on the new snapshot.
+      if(estimate)Object.assign(data.views[0],{camera:estimate.camera,clip:undefined,reviewClip:undefined,
+        title:ref.id+(estimate.needsRecheck?" · Previous angle · r"+estimate.revision:" · Approximate angle"),
+        reason:(estimate.needsRecheck?"Scene changed. Check this estimate again. ":"")+estimate.reason+" "+estimate.uncertainty});
       tour={...data,runId,prior:tour?.prior??current};
-      showTourView(index,!!ref);
+      showTourView(index,!!ref && !estimate);
     } catch(e) {if(token===tourRequest)toast(e.message,true);}
   }
   function closeTour(restore=true) {
@@ -2967,6 +3063,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     alignment.show(null,null);
     if(!prior || !restore)return;
     state.walkFov=prior.fov;
+    state.walkAspect=prior.aspect;
     state.walkPresetId=prior.presetId;
     restoreView(prior);
     light=prior.look;
@@ -3039,7 +3136,8 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     const key = viewportContextKey();
     const url = new URL(vp.displayUrl, location.href);
     const q = url.searchParams;
-    q.set("w","1024"); q.set("h","768");
+    const size=frameSize(1024,c.width/c.height);
+    q.set("w",String(size.w)); q.set("h",String(size.h));
     if (c.projection !== "perspective") {
       q.set("scale",String(c.scalePxPerM * 1024/c.width));
       q.set("center",c.centerMetres.join(","));
@@ -3256,6 +3354,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
         yaw:c.yaw, pitch:c.pitch };
       state.walkGrid = null;
       state.walkFov = c.fov;
+      state.walkAspect=c.width/c.height;
     } else if (!fly) {
       try {
         const grid = await loadWalkGrid(x, y, footZ);
@@ -3555,15 +3654,13 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     ].join("|");
   }
 
+  function frameSize(longSide,aspect) {
+    return aspect>=1 ? {w:longSide,h:Math.max(64,Math.round(longSide/aspect))} :
+      {w:Math.max(64,Math.round(longSide*aspect)),h:longSide};
+  }
   function viewportUrl(fast) {
-    const size =
-      state.cameraMode === "walk"
-        ? fast
-          ? { w: 200, h: 150 }
-          : { w: 480, h: 360 }
-        : fast
-          ? FAST
-          : FULL;
+    const size=state.cameraMode==="walk" ? frameSize(fast?Math.max(200,Math.ceil(64*Math.max(state.walkAspect,1/state.walkAspect))):480,state.walkAspect)
+      : fast ? FAST : FULL;
     const q = new URLSearchParams();
     q.set("view", vp.mode);
     if (!(vp.mode === "proposal" && state.diff)) {
@@ -3672,6 +3769,10 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       canvas.width = bitmap.width;
       canvas.height = bitmap.height;
       const overlayCanvas = $("vpOverlay");
+      const aspect=bitmap.width/bitmap.height;
+      canvas.style.aspectRatio=overlayCanvas.style.aspectRatio=String(aspect);
+      canvas.parentElement.style.setProperty("--frame-width",100*aspect+"cqh");
+      canvas.parentElement.style.setProperty("--half-frame-width",50*aspect+"cqh");
       if (overlayCanvas.width !== bitmap.width || overlayCanvas.height !== bitmap.height) {
         overlayCanvas.width = bitmap.width;
         overlayCanvas.height = bitmap.height;

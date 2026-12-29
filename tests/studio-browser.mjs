@@ -66,6 +66,11 @@ addObject(world,runScript('const s=stack({w:80,d:80,h:1});s.box([0,0,0],[79,79,0
 placeInstance(world,{id:"floor",objectId:"floor",at:[-1500,-1000,-50]});
 app.store.addRevision(world,{reason:"floor for walking"});
 app.store.addReference({bytes:encodePng(makeImage(12,9,0xffcccccc)),mime:"image/png",kind:"upload",filename:"photo.png"});
+app.store.appendChatMessage({role:"user",id:"photo",createdAt:"now",text:"ref-0001 was taken from the doorway in daylight.",referenceIds:["ref-0001"]});
+app.store.appendChatMessage({role:"assistant",id:"estimate",runId:"photo-run",text:"Estimated angle.",createdAt:"now",
+  photoEstimates:[{ref:"ref-0001",snapshot:app.store.snapshotId(),revision:2,index:0,
+    camera:{projection:"perspective",eyeMetres:[0,1.8,2],yaw:0,pitch:-45,fov:60,width:480,height:360},
+    reason:"Floor edge.",uncertainty:"Lens unknown."}]});
 const chrome = spawn(process.env.CHROME || "google-chrome", [
   "--headless=new", "--disable-background-networking", "--no-first-run",
   "--user-data-dir="+path.join(tmp,"profile"), "--remote-debugging-port=0", "--window-size=1280,820", app.url,
@@ -275,6 +280,13 @@ try {
   assert.deepEqual(await run("vpStats.innerText.split(' · ').slice(2,5)"),beforeTour);
   assert.equal(app.store.listViews().length,0);
   await click('[data-tab="references"]');
+  await click(".ref-photo summary");
+  await until("document.querySelector('.ref-photo').innerText.includes('doorway') && !markEditor.open");
+  await click(".photo-angle");
+  await until("!alignment.hidden && vpStats.innerText.includes('fly') && tourReason.innerText.includes('Lens unknown')");
+  await click("#tourClose");
+  await until("tour.hidden && !vpStats.innerText.includes('fly')");
+  assert.deepEqual(await run("vpStats.innerText.split(' · ').slice(2,5)"),beforeTour);
   await click(".align-ref");
   await until("!alignment.hidden && alignment.querySelector('img').naturalWidth>0");
   await click("#newPair");
@@ -458,6 +470,12 @@ try {
   await click("#reviewFocus");
   await until("vpStats.innerText.includes('pitch -')");
   await click('[data-tab="views"]');
+  await click('#lensPresets [data-mm="35"]');
+  await until("Number(viewLens.value)===35 && vpCanvas.width===480 && Number(viewFov.value)<50");
+  await run("viewAspect.value='9:16';viewAspect.dispatchEvent(new Event('change'))");
+  await until("vpCanvas.width===270 && vpCanvas.height===480 && Number(viewLens.value)===35 && +viewFov.value>50");
+  assert.ok(await run("Math.abs(vpCanvas.clientWidth/vpCanvas.clientHeight-9/16)<.01"));
+  await run("viewAspect.value='4:3';viewAspect.dispatchEvent(new Event('change'))");
   await run("viewRef.selectedIndex=1; viewRef.dispatchEvent(new Event('change')); viewFov.value=61; viewFov.dispatchEvent(new Event('input'))");
   await until("vpCanvas.width===480 && performance.getEntriesByType('resource').some(e=>e.name.includes('fov=61') && e.name.includes('w=480')) && !viewPhoto.hidden && viewPhoto.naturalWidth");
   await click("#lightButton");
@@ -566,6 +584,7 @@ try {
   const shot = JSON.parse(png.toString("utf8",49,41+png.readUInt32BE(33)));
   assert.deepEqual(shot.eyeMetres,saved.camera.eyeMetres);
   assert.equal(shot.fov,61);
+  assert.ok(Math.abs(shot.focalMm-Math.hypot(36,24)*.3/Math.tan(61*Math.PI/360))<.001);
   assert.deepEqual(shot.lighting,saved.lighting);
   assert.equal(shot.quality,"full");
   assert.equal(shot.view,"proposal");
@@ -593,6 +612,28 @@ try {
   assert.equal(clearShot.lighting.environment.hour,17.75);
   assert.equal(hasClearPixel(clearPng),true);
   assert.equal(app.store.listViews()[0].lighting.environment.visible,true);
+  fs.renameSync(path.join(tmp,second),path.join(tmp,"second-shot.bin"));
+  await run("viewAspect.value='9:16';viewAspect.dispatchEvent(new Event('change'));viewLens.value=32;viewLens.dispatchEvent(new Event('change'))");
+  await until("vpCanvas.width===270 && vpCanvas.height===480 && Number(viewLens.value)===32");
+  await run("viewName.value='Portrait'; saveView.click()");
+  await until("savedViews.querySelectorAll('.open-view').length===3");
+  const portrait=app.store.listViews()[2];
+  assert.deepEqual(portrait.camera.eyeMetres,saved.camera.eyeMetres);
+  await click(".open-view");
+  await until("vpCanvas.width===480 && vpCanvas.height===360");
+  await click("#savedViews > div:nth-child(3) .open-view");
+  await until("vpCanvas.width===270 && vpCanvas.height===480 && Number(viewLens.value)===32");
+  await click("#capturePng");
+  const portraitName=await waitFor(()=>fs.readdirSync(tmp).find(f=>f.endsWith(".png")),"portrait PNG");
+  const portraitPng=fs.readFileSync(path.join(tmp,portraitName));
+  assert.equal(portraitPng.readUInt32BE(16),576);
+  assert.equal(portraitPng.readUInt32BE(20),1024);
+  const portraitMeta=JSON.parse(portraitPng.toString("utf8",49,41+portraitPng.readUInt32BE(33)));
+  assert.ok(Math.abs(portraitMeta.focalMm-32)<.001);
+  assert.deepEqual(portraitMeta.eyeMetres,saved.camera.eyeMetres);
+  await click(".open-view");
+  await until("vpCanvas.width===480 && vpCanvas.height===360");
+
   await click("#reviewActions .accept");
   await until("reviewScope.options.length===2 && reviewScope.value && reviewActions.querySelector('.reject:enabled') !== null");
   assert.equal(app.store.loadCurrentWorld().instances.length,2);
@@ -903,7 +944,7 @@ try {
   await until("vpStats.innerText.includes('walk') || vpStats.innerText.includes('fly')");
   await click("#hideMap button");
   assert.deepEqual(errors,[]);
-  console.log("Studio passed · resume private draft, OSM import, feature pick, read-only map overlay, reference geometry, scene picker, pin links, inline correction, comparison, search, reuse, citations, suggestions, move, copy, delete, drag, snap, contacts, collisions, undo, redo, brief, plan, Walk/Fly, time of day, opaque and transparent sky exports, lighting, lamp, fixture batch, agent lighting preview, stable stats, smoothing, bookmarks, overlay, PNG, scoped comment, picks, separate outlines, item comparison, accept, reject, step progression");
+  console.log("Studio passed · lens and aspect controls, reference camera, resume private draft, OSM import, feature pick, read-only map overlay, reference geometry, scene picker, pin links, inline correction, comparison, search, reuse, citations, suggestions, move, copy, delete, drag, snap, contacts, collisions, undo, redo, brief, plan, Walk/Fly, time of day, opaque and transparent sky exports, lighting, lamp, fixture batch, agent lighting preview, stable stats, smoothing, bookmarks, overlay, PNG, scoped comment, picks, separate outlines, item comparison, accept, reject, step progression");
 } finally {
   ws?.close();
   chrome.kill();

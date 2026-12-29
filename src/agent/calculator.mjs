@@ -51,7 +51,7 @@ try {
       return v;
     };
     const scene = Object.create(null);
-    for(const name of ["instances","models","groups","parts","measure","probe","profile","slice","sample","contacts","result","mark","map"]) {
+    for(const name of ["instances","models","groups","parts","measure","probe","profile","fitLens","slice","sample","contacts","result","mark","map"]) {
       scene[name] = (...args)=>{
         const answer = parse(query(stringify([name,...args],finite)));
         if (answer.error) throw Error(answer.error);
@@ -73,6 +73,6 @@ try {
   send('{"value":'+result+'}');
 } catch (error) {
   const message=String(error?.message ?? error).slice(0,350);
-  const bare=/^(probe|profile|slice|measure|instances|models|groups|parts|sample|contacts|result) is not defined$/.exec(message);
+  const bare=/^(probe|profile|fitLens|slice|measure|instances|models|groups|parts|sample|contacts|result) is not defined$/.exec(message);
   send(JSON.stringify({error:bare ? "Use scene."+bare[1]+"(...). See procedures({action:'api'})." : message}));
 }

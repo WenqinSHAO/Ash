@@ -225,11 +225,17 @@ process and is intended for local use with trusted scripts.
   on the current scene. You keep the active review item. The revision number
   is a label, so opening a camera never rolls back edits.
 - To match a photo, select it in **Views**, adjust opacity and move the camera.
-  Walk and Fly also expose the vertical field of view. The photo fits inside
-  the frame without stretching. The saved view remembers the reference and
+  In Walk and Fly, set **Frame** to match the photo. Choose a lens preset
+  (24, 35, 50 or 85 mm), type a focal length or adjust the vertical field
+  of view. These controls describe the same camera. The lens uses the
+  diagonal of a 36 × 24 mm frame for 35 mm equivalence. Changing the frame
+  keeps the lens. With a fixed eye, a longer lens narrows the view. Moving
+  the eye also changes how near and far features line up. Orbit uses a
+  parallel projection. The photo fits inside the frame without stretching. The saved view remembers the reference and
   opacity. The × on the photo clears the overlay. Use **＋ Image** to attach
   the photo to a message if the agent should see it too.
-- Click **↓ PNG** after movement settles to download a 1024 × 768 render.
+- Click **↓ PNG** after movement settles to download a render with a
+  1024 px long edge (1024 × 768 by default, 576 × 1024 at 9:16).
   The file retains transparency and records the revision, scene key and
   camera in an Ash PNG text chunk. The image excludes the photo, selection
   outlines and interface. Diff produces the comparison colours.
@@ -337,7 +343,7 @@ turn. Each committed edit creates a revision you can Undo and Redo.
 - **Smooth edges when still** adds samples after movement stops. It can
   reveal thin details where a centre-ray pick still misses. **Sample entire
   PNG at 2×** traces four rays per output pixel on export, keeping the
-  1024 × 768 frame. Both options cost extra render time. PNG metadata
+  selected frame proportions. Both options cost extra render time. PNG metadata
   records the active lighting and sampling settings.
 
 ### Walking and flying
@@ -766,9 +772,39 @@ Try “Show me the entrance from above and from eye level. Explain the clearance
 
 ### Checking a correspondence in Studio
 
-In **Refs**, choose **Align** to keep an image beside the live scene. Click a reference point or drag a rough box. Scroll to zoom, Shift-drag to pan and switch to **Stack** for a wide image. Select the corresponding part, pin, group or objects in Studio as usual. In the composer, try “R1 is the junction on road #1. Check what that changes for the surrounding buildings.” The chips show what will travel with your message. Removing the alignment chip excludes that evidence. These picks leave saved annotations untouched.
+When sharing a photo in Scene chat, tell Ash where you were. For several
+photos name each one, for example “ref-0005 from pin 1, ref-0006 from pin 3”
+or “ref-0008 was taken sitting on office-chair-black#1 during daytime.”
+Expand the short note in **Refs** to see your description and any historical
+anchor. Pin numbers refer to the selections sent with that message. They
+are location hints. A picked floor voxel is rarely the camera height.
+
+Ash recognises common English descriptions and reuses them on relevant
+requests. Recognition is selective. Ambiguous phrases may be missed.
+To replace an observation, give a new description with the reference ID
+in Scene chat, including any pins again. This retires the previous estimated
+angle. Existing chat and marks stay intact. Earlier projects use the
+coordinates recorded with the original selections when available.
+
+In **Refs**, choose **Compare** to keep an image beside the live scene. Click a reference point or drag a rough box. Scroll to zoom, Shift-drag to pan and switch to **Stack** for a wide image. Select the corresponding part, pin, group or objects in Studio as usual. In the composer, try “R1 is the junction on road #1. Check what that changes for the surrounding buildings.” The chips show what will travel with your message. Removing the alignment chip excludes that evidence. These picks leave saved annotations untouched.
 
 **Ask Ash to match** drafts a read-only comparison. Ash can offer an inspected camera, explanation and question as an **Align** button in chat. Plans registered using control points can use **Plan overlay** when Ash shares the initial matched top view. Moving off that camera hides the overlay. Other comparisons are independent views and do not imply shared scale.
+
+If Ash has inspected and offered an approximate photo camera, **View from here**
+in Refs reopens that framing in Compare. After edits, **Try old angle** uses
+the original camera on the current scene without old landmark claims.
+Return to your previous view when finished. No bookmark or scene edit is
+created by opening an angle.
+
+For programmatic comparisons, `render_view` accepts `eye` with `focalMm` or
+vertical `fov`. Use `photoRef` instead of `size` to take the frame proportions
+from a seen JPEG, PNG or GIF. For other formats set the dimensions manually.
+With two separated photo landmarks and corresponding scene points,
+`compare_reference` can estimate a lens for an inspected perspective via
+`lens:{viewId,anchors}`. Prefer at least one additional `check:true` landmark.
+The same calculation is available as `scene.fitLens`. A fit assumes a centred
+rectilinear image. Off-centre cropping, distortion and incorrect scene
+geometry can all affect the result.
 
 **Open visual comparison** opens the inspected scene beside the reference. Click a letter to highlight the same proposed landmark on both sides. **Ash** identifies a model proposal, **Linked** a saved correspondence and **Candidate** an inferred possibility to check. **Focus pair** brings both into view. **Reframe** returns to the offered perspective. Longer replies expand under **Read full comparison**.
 
@@ -776,7 +812,7 @@ Click a mark in the reply or search results, or choose **Marks** in the referenc
 
 ### Correct or add pairs together
 
-Open a visual comparison and choose **Correct pairs**, or use **+ New pair** directly from **Refs → Align**. The panel above chat holds one draft per letter. Switch letters freely. The orange underline identifies letters with feedback. New pairs take the next free letter, up to 12 in one view.
+Open a visual comparison and choose **Correct pairs**, or use **+ New pair** directly from **Refs → Compare**. The panel above chat holds one draft per letter. Switch letters freely. The orange underline identifies letters with feedback. New pairs take the next free letter, up to 12 in one view.
 
 - Type the intended concept or explain the problem. **Wrong match**, **Missing in scene** and **Unsure** are useful even without a replacement.
 - Choose a drawing tool in the panel. On the reference, drag a line or box, click a point, or click corners and finish an outline. On the scene, click a pin, drag an area, or click visible surfaces for line endpoints and outline corners. Use **Object**, **Part** or a numbered Studio selection to refer to existing geometry or a group. For an unbuilt feature, the scene pick can indicate the intended site.

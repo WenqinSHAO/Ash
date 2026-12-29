@@ -14,7 +14,7 @@ export type InspectedView={
   path:string;
   registration?:{ref:string;reason:string;version:number};
 };
-export type PresentedView=InspectedView & {title:string;reason:string;alignment?:import("./alignment.ts").AlignmentOffer};
+export type PresentedView=InspectedView & {photoMatch?:boolean;title:string;reason:string;alignment?:import("./alignment.ts").AlignmentOffer};
 export type Presentation={snapshot:string;revision:number;views:PresentedView[]};
 
 export function sceneFocusGroup(world:World,focus:unknown,revision:number) {
@@ -48,8 +48,9 @@ export function offerView(view:InspectedView|undefined,args:Args):PresentedView 
     // Preserve the full inspected area at uniform scale, adding context around it.
     view={...view,camera:{...c,width:800,height:600,scalePxPerM:c.scalePxPerM*Math.min(800/c.width,600/c.height)}};
   }
-  if(c.projection==="perspective" ? c.width*3!==c.height*4 : c.clipMetres && c.clipMetres[0]!==0)
-    throw Error("Use Studio's 4:3 aspect (480 by 360) and omit clip or start it at zero.");
+  if(c.projection==="perspective") {
+    if(c.width/c.height<.25 || c.width/c.height>4)throw Error("Choose a perspective frame between 1:4 and 4:1.");
+  } else if(c.clipMetres && c.clipMetres[0]!==0)throw Error("Omit clip or start it at zero.");
   function field(key:string,max:number) {
     const value=args[key];
     if(typeof value!=="string" || !value.trim())

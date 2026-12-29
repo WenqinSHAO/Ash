@@ -1,3 +1,6 @@
+import {photoSize} from "./photo-size.ts";
+import {fitLens} from "../core/optics.ts";
+import {photoEvidence,photoIndex} from "./photos.ts";
 import { changeMarks, markPage, evidence, coordinates, searchMarks } from "./annotations.ts";
 import { alignmentOffer,reviewEvidence } from "./alignment.ts";
 import { inspectedView, offerView, sceneFocusGroup, type PresentedView, type InspectedView } from "./presentation.ts";
@@ -25,7 +28,7 @@ import {
   type World,
   type Yaw,
 } from "../core/model.ts";
-import { CAMERA_PRESETS, cameraBasis } from "../core/camera.ts";
+import { CAMERA_PRESETS, cameraBasis, verticalFov, equivalentLens } from "../core/camera.ts";
 import { boxesWorldBoundsMetres, partVolume, validatePartInputs, type SemanticPart } from "../core/semantic.ts";
 import { reviewCamera } from "./review-camera.ts";
 import { renderObject, renderWorld } from "../core/render.ts";
@@ -367,6 +370,16 @@ export class TurnSession {
     );
   }
 
+  private photoSizes=new Map<string,[number,number]|undefined>();
+  private referenceSize(id:unknown) {
+    if(typeof id!=="string" || !this.seenReferences.has(id))throw Error("View the photo first.");
+    if(!this.photoSizes.has(id)) {
+      const ref=this.store.getReference(id);
+      this.photoSizes.set(id,ref && photoSize(this.store.readReferenceBytes(ref)) || undefined);
+    }
+    return this.photoSizes.get(id);
+  }
+
   // --- render_view ----------------------------------------------------------
 
   renderViewTool(args: Record<string, unknown>, setup?: Lighting): ToolResult {
@@ -424,6 +437,16 @@ export class TurnSession {
       }
       if(args.widthMetres!==undefined && (typeof args.widthMetres!=="number" || !(args.widthMetres>=.01 && args.widthMetres<=1e6)
         || of==="object" || args.camera!==undefined || args.eye!==undefined))return err("Use widthMetres 0.01–1000000 on orbit scene views.");
+      if(args.photoRef!==undefined) {
+        if(args.eye===undefined || args.size!==undefined)return err("Use photoRef with eye, without size.");
+        const frame=this.referenceSize(args.photoRef);
+        if(!frame)return err("Unknown photo dimensions. Specify size manually instead.");
+        const ratio=frame[0]/frame[1];
+        if(ratio<.25 || ratio>4)return err("Use a narrower crop for this panoramic photo.");
+        size=ratio>=1?[480,Math.round(480/ratio)]:[Math.round(480*ratio),480];
+      }
+      if(args.focalMm!==undefined && (args.eye===undefined || args.fov!==undefined || typeof args.focalMm!=="number"))
+        return err("With eye, choose either focalMm (35 mm equivalent) or vertical fov.");
       if(args.eye===undefined && (args.pitch!==undefined || args.fov!==undefined))return err("Pitch and fov require eye.");
       if(args.eye!==undefined) {
         if(of==="object" || args.camera!==undefined || args.clip || view || args.elevation!==undefined)
@@ -441,10 +464,12 @@ export class TurnSession {
           pitch=Math.atan2(dz,Math.hypot(dx,dy))*180/Math.PI;
         }
         if(typeof pitch!=="number" || (args.fov!==undefined && typeof args.fov!=="number"))return err("Use degrees for pitch and fov.");
+        const aspect=size[0]/size[1];
+        const fov=typeof args.focalMm==="number"?verticalFov(args.focalMm,aspect):args.fov??70;
         result=renderWorld(world,{lighting,size,perspective:{
-          eye:eye.map(v=>this.fromMetres(v)) as [number,number,number],yaw:heading,pitch,fov:args.fov??70,
+          eye:eye.map(v=>this.fromMetres(v)) as [number,number,number],yaw:heading,pitch,fov,
           near:this.fromMetres(.03),far:this.fromMetres(300)}});
-        metaText={of,eye,yaw:result.meta.yaw,pitch,fov:args.fov??70,opaquePixels:result.meta.opaquePixels};
+        metaText={of,eye,yaw:result.meta.yaw,pitch,fov,focalMm:+equivalentLens(fov,aspect).toFixed(2),opaquePixels:result.meta.opaquePixels};
       } else if (args.camera !== undefined) {
         const cam = this.viewport;
         if (!cam || args.camera !== "user") return err("No user camera is available for this turn.");
@@ -909,7 +934,8 @@ export class TurnSession {
     const page=markPage(book,world,id,Number(args.offset ?? 0));
     const image=args.marksOnly===true ? undefined : this.store.referenceDataUrl(meta);
     if(image) this.seenReferences.add(id);
-    return ok(JSON.stringify(page.total ? {...info,...page} : info),image);
+    const photo=photoEvidence(photoIndex(this.store.loadChat().messages).get(id),this.store.snapshotId());
+    return ok(JSON.stringify({...info,photo,...(page.total ? page : {})}),image);
   }
 
   async addReferenceTool(args: Record<string, unknown>): Promise<ToolResult> {
@@ -1700,6 +1726,14 @@ export class TurnSession {
           if(!this.deliveredRenders.has(view.path))return err("Inspect this frame in a separate call before presenting it.");
           if(this.views.some(v=>v.path===view.path))return err("Already offered this view.");
           if(name==="present_alignment")view.alignment=alignmentOffer(args,this.store,this.seenReferences,this.baseWorld,this.alignmentFeedback);
+          if(args.photoMatch===true) {
+            if(view.camera.projection!=="perspective" || !view.alignment?.uncertainty)
+              return err("A photo estimate needs an inspected base perspective and uncertainty. Use render_view with eye and target.");
+            const size=this.referenceSize(view.alignment.ref);
+            if(size && Math.abs(view.camera.width/view.camera.height/(size[0]/size[1])-1)>.01)
+              return err("Different photo aspect. Render again with eye and photoRef, then inspect before offering.");
+            view.photoMatch=true;
+          }
           this.views.push(view);
           if(this.alignmentFeedback?.corrections && view.alignment?.landmarks) {
             const status=view.alignment.landmarks.map(l=>[l.letter,
@@ -1731,6 +1765,17 @@ export class TurnSession {
             const result=args.box ? {shape:"polygon",points:rotateBox(size,args.box,args.angle)} :
               fitColour(image,args.seeds,args.tolerance);
             return ok(JSON.stringify({size,...result}));
+          }
+          if(args.lens!==undefined) {
+            const lens=args.lens as Record<string,unknown>;
+            const v=this.inspected.get(String(lens?.viewId));
+            if(!v || !this.deliveredRenders.has(v.path) || v.camera.projection!=="perspective")
+              return err("Inspect a base perspective render with eye and photoRef first.");
+            const c=v.camera;
+            const size=this.referenceSize(ref);
+            if(!size)return err("Cannot check lens without known reference dimensions.");
+            if(Math.abs(c.width/c.height/(size[0]/size[1])-1)>.01)return err("Match the photo aspect with render_view photoRef first.");
+            return ok(JSON.stringify(fitLens(this.baseWorld,{...c,eye:c.eyeMetres},size,lens.anchors)));
           }
           const world=this.currentWorld();
           const marks=reviewEvidence(this.store.loadAnnotations(),this.alignmentFeedback).marks.filter(m=>m.ref===ref);

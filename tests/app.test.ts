@@ -1217,6 +1217,14 @@ test("M1 app server: perspective render endpoint and walkthrough nav grid", asyn
     assert.equal(meta.height, 150);
     assert.ok(meta.opaquePixels > 1000, `perspective interior should render geometry (${meta.opaquePixels})`);
 
+    const lensUrl=new URL(res.url);
+    lensUrl.searchParams.set("focalMm",String(meta.focalMm));
+    assert.equal((await fetch(lensUrl)).status,400);
+    lensUrl.searchParams.delete("fov");
+    const same=await fetch(lensUrl);
+    assert.equal(same.status,200);
+    assert.deepEqual(Buffer.from(await same.arrayBuffer()),Buffer.from(await res.arrayBuffer()));
+
     const missingEye = await fetch(app.url + "/api/render?view=accepted&projection=perspective&w=100&h=80");
     assert.equal(missingEye.status, 400);
     assert.match(await missingEye.text(), /eye=x,y,z/);
@@ -1443,7 +1451,7 @@ test("project viewpoints persist separately from scene history and reject invali
         projectId:start.project.id,snapshotId:start.revision.snapshotId,...extra}),
     });
     for (const extra of [{lighting:{sky:4}},{quality:"full"},{mode:"orbit"},{name:"  "},{presetId:"bad"},{referenceId:"fake",opacity:1},
-      {camera:{...camera,pitch:100}},{camera:{...camera,width:500}}]) {
+      {camera:{...camera,pitch:100}},{camera:{...camera,width:1500}}]) {
       assert.equal((await save(extra)).status,400);
     }
     assert.equal((await save({snapshotId:"stale"})).status,409);

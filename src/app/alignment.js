@@ -12,7 +12,7 @@ export function createAlignment({state,refresh,ask,toast,redraw,fetchJson,refres
     @media(min-width:1150px){.layout:has(.aligning){grid-template-columns:215px minmax(0,1fr) 335px}}
     .viewport-body.aligning{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:minmax(0,1fr);gap:10px;padding:8px;justify-items:center}
     .viewport-body.aligning.stack{grid-template-columns:minmax(0,1fr);grid-template-rows:repeat(2,minmax(0,1fr))}
-    .center .viewport-body.aligning.stack .canvas-wrap{width:min(100%,calc(66.66cqh - 12px))}
+    .center .viewport-body.aligning.stack .canvas-wrap{width:min(100%,calc(var(--half-frame-width,66.66cqh) - 12px))}
     #alignment{width:100%;height:100%;display:flex;flex-direction:column;background:#181817;border:1px solid var(--line);min-height:0}
     #alignment .row{padding:5px;flex-wrap:wrap;display:flex;align-items:center;gap:4px}
     #alignment button{font-size:11px;padding:4px 7px}

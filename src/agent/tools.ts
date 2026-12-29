@@ -159,6 +159,8 @@ export function buildToolSchemas(webEnabled: boolean, planningOnly = false): Ope
             groupId:{type:"string"},objectId:{type:"string"},instanceId:{type:"string"},partId:{type:"string"}}},
           widthMetres:{type:"number",description:"Override orbit scene width."},
           eye:{...vector,description:"Fly eye in metres. Aim at target/focus/selection or supply yaw and pitch. Zero faces -Y, positive yaw toward -X."},
+          photoRef:{type:"string",description:"Use seen photo aspect for perspective. Supply eye and omit size."},
+          focalMm:{type:"number",exclusiveMinimum:0,description:"35 mm equivalent focal length based on frame diagonal. With eye, instead of vertical fov in degrees."},
           pitch:{type:"number",minimum:-90,maximum:90},fov:{type:"number",minimum:10,maximum:150},
           camera: { type: "string", enum: ["user"], description: "Use the supplied viewport framing, including Walk/Fly perspective, for draft or base. Omit view, target and selection." },
           of: { type: "string", enum: ["draft", "base", "object"] },
@@ -184,11 +186,12 @@ export function buildToolSchemas(webEnabled: boolean, planningOnly = false): Ope
           instanceId:{type:"string"},partId:{type:"string"},groupId:{type:"string"},
           worldMetres:{type:"array",items:{type:"number"},minItems:3,maxItems:3},note:{type:"string",maxLength:170}
         }}},
+        photoMatch:{type:"boolean",description:"Remember this inspected perspective as an approximate camera for this photo. Include uncertainty and explain the visual evidence in reason."},
         ref:{type:"string"},mark:{type:"string"},viewId:{type:"string"},title:{type:"string",maxLength:72},
         reason:{type:"string",maxLength:400},uncertainty:{type:"string",maxLength:240},question:{type:"string",maxLength:240}
       }
     }),
-    fn("present_view","Offer a previously inspected accepted scene view in chat. First inspect render_view of base (480×360). Explain what to look for. Up to four views, no automatic camera changes.",{
+    fn("present_view","Offer a previously inspected accepted scene view in chat. First inspect render_view of base. Perspective preserves frame proportions. Explain what to look for. Up to four views, no automatic camera changes.",{
       type:"object",additionalProperties:false,required:["viewId","title","reason"],properties:{
         viewId:{type:"string"},title:{type:"string",maxLength:72},reason:{type:"string",maxLength:400}
       }
@@ -323,7 +326,7 @@ export function buildToolSchemas(webEnabled: boolean, planningOnly = false): Ope
     ),
     fn(
       "read_reference",
-      "List references or provide id for image + paged marks. marksOnly skips the image. Pass mark alone for one mark, or find to search labels, notes and links across images.",
+      "List references or provide id for image, photo observations, camera estimates and paged marks. marksOnly skips the image. Pass mark alone for one mark, or find to search labels, notes and links across images.",
       {
         type: "object",
         additionalProperties: false,
@@ -340,6 +343,12 @@ export function buildToolSchemas(webEnabled: boolean, planningOnly = false): Ope
     fn("compare_reference","Check marks against scene targets and candidate bounds (metres). Optional mark first, offset for more, view:true for a focused scene top image. XY offset = scene bounds centre minus projected mark centre. Name matches are uncertain.",{
       type:"object",additionalProperties:false,required:["ref"],properties:{
         ref:{type:"string"},mark:{type:"string"},offset:{type:"integer",minimum:0},view:{type:"boolean"},
+        lens:{type:"object",additionalProperties:false,required:["viewId","anchors"],
+          description:"Fit vertical FOV at fixed inspected base perspective. Use two separated visible points at [x,y] 0–1000 on photo, corresponding worldMetres and preferably a third independent check:true. Reports occluders and errors.",
+          properties:{viewId:{type:"string"},anchors:{type:"array",minItems:2,maxItems:16,items:{
+            type:"object",additionalProperties:false,required:["at","worldMetres"],properties:{
+              at:{type:"array",minItems:2,maxItems:2,items:{type:"number",minimum:0,maximum:1000}},
+              worldMetres:vector,check:{type:"boolean"}}}}}},
       }
     }),
     fn("suggest_marks","When asked to annotate or resolve an important ambiguity, append 1–12 hypotheses on a viewed image for user review. Image [x,y] 0–1000 per axis from top left. Whole 0 points, point 1, line/arrow/axis-aligned box 2, polygon 3–24. Use four polygon corners for a rotated rectangle. Optional peer is a mark ID on another image. Use only accepted scene targets.", {

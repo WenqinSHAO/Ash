@@ -2,6 +2,8 @@
 
 Agreed direction, 28 December 2026. Revisit after observing real builds. Keep this alongside [reference evidence and replay results](REFERENCE_ANNOTATIONS.md) and [Studio priorities](ROADMAP.md).
 
+See the [updated modelling sequence](MODELLING.md) for automatic reference context, camera estimation and how these controls converge in Compare.
+
 ## Why
 
 The user wants a world that follows their intentions. A reference annotation is a means of diagnosing a mismatch. Requiring a person to annotate the entire map, validate every inference or pick IDs from a list shifts the work back onto them. Studio should let a person point at either representation, say what seems wrong in ordinary language and let Ash investigate. Precise editing stays available.

@@ -179,3 +179,18 @@ export function perspectiveRayDirection(
   const len = Math.hypot(dx, dy, dz) || 1;
   return [dx / len, dy / len, dz / len];
 }
+
+// Diagonal 35 mm equivalence preserves the framing convention across crops
+// and portrait rotation. The renderer always consumes a vertical angle.
+const frameDiagonal = Math.hypot(36,24);
+export function verticalFov(focalMm:number,aspect:number) {
+  if(!Number.isFinite(focalMm) || focalMm<=0 || !Number.isFinite(aspect) || aspect<=0)
+    throw Error("Provide a positive 35 mm equivalent focal length and aspect ratio.");
+  return Math.atan(frameDiagonal/(2*focalMm*Math.hypot(1,aspect)))*360/Math.PI;
+}
+
+export function equivalentLens(fov:number,aspect:number) {
+  if(!Number.isFinite(fov) || !(fov>0 && fov<180) || !Number.isFinite(aspect) || aspect<=0)
+    throw Error("Provide a vertical field of view and positive aspect ratio.");
+  return frameDiagonal/(2*Math.tan(fov*Math.PI/360)*Math.hypot(1,aspect));
+}

@@ -68,6 +68,8 @@ export interface SavedView {
 }
 
 export interface ChatMessage {
+  photoNotes?:import("../agent/photos.ts").PhotoNote[];
+  photoEstimates?:import("../agent/photos.ts").PhotoEstimate[];
   provider?:{backend:string;model:string;effort?:string};
   mapPreview?:{id:string;frame:import("../agent/geography.ts").Frame;snapshot:string};
   alignment?:import("../agent/alignment.ts").AlignmentFeedback;

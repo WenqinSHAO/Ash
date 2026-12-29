@@ -2400,3 +2400,68 @@ test("retry highlights this step's existing notes even if the draft predates che
   assert.match(prompt,/"keys":"tray"/);
   assert.doesNotMatch(prompt,/PRIVATE DRAFT RESTORED|"id":"other0"/);
 });
+
+test("photo observations retain historical anchors and only inspected, qualified perspective estimates",async()=>{
+  const {photoIndex,photoEvidence}=await import("../src/agent/photos.ts");
+  const store=tempStore(),ref=markImage(store);
+  await setupAcceptedCube(store,"chair");
+  const snapshot=store.snapshotId();
+  const client=new ScriptedClient(["Noted."]);
+  await runAgentTurn({store,client,referenceIds:[ref],userText:"This was taken during daytime sitting on chair#1."});
+  assert.match(JSON.stringify(client.seen[0]),/roughEyeGuessM/);
+  const match={ref,photoMatch:true,title:"Doorway",reason:"The floor edge lines up.",uncertainty:"Unknown lens."};
+  const angle=new ScriptedClient([
+    {name:"present_alignment",args:{...match,viewId:"comparison"}},
+    {name:"render_view",args:{of:"base",eye:[.5,2,.8],target:[.5,.5,.05],fov:55}},
+    {name:"present_alignment",args:{...match,viewId:"view-2",uncertainty:undefined}},
+    {name:"present_alignment",args:{...match,viewId:"view-2"}},"An estimate."
+  ]);
+  const result=await runAgentTurn({store,client:angle,userText:"/compare "+ref});
+  assert.deepEqual(result.run.toolCalls.map(t=>!!t.error),[true,false,true,false]);
+  assert.match(JSON.stringify(angle.seen[0]),/sitting on chair#1/);
+  const current=()=>photoEvidence(photoIndex(ProjectStore.open(store.root).loadChat().messages).get(ref),store.snapshotId());
+  assert.equal(current()?.ashEstimate?.needsRecheck,false);
+  assert.deepEqual(current()?.ashEstimate?.camera.eyeMetres,[.5,2,.8]);
+  assert.equal(store.snapshotId(),snapshot);
+  assert.equal(store.loadAnnotations().marks.length,0);
+  const w=store.loadCurrentWorld();
+  w.instances[0].origin[0]+=3000;
+  store.addRevision(w,{reason:"Move chair"});
+  assert.deepEqual(current()?.observation?.anchor?.pointM,[.5,.5,0]);
+  assert.equal(current()?.ashEstimate?.needsRecheck,true);
+  const check=new ScriptedClient([{name:"read_reference",args:{id:ref,marksOnly:true}},"Done."]);
+  const read=await runAgentTurn({store,client:check,userText:"Check the lamp."});
+  assert.doesNotMatch(JSON.stringify(check.seen[0]),/PHOTO OBSERVATIONS/);
+  assert.deepEqual(JSON.parse(read.run.toolCalls[0].resultText!).photo.roughGuess.eye,[.5,.5,1.2]);
+  const fix=new ScriptedClient(["Understood."]);
+  await runAgentTurn({store,client:fix,userText:ref+" was actually taken standing behind chair#1."});
+  assert.doesNotMatch(JSON.stringify(fix.seen[0]),/roughEyeGuessM/);
+  assert.equal(current()?.observation?.posture,"standing");
+  assert.equal(current()?.ashEstimate,undefined);
+  assert.equal(current()?.roughGuess,undefined);
+});
+
+test("Ash fits a portrait lens from a delivered perspective and presents at the photo aspect",async()=>{
+  const store=tempStore();
+  const ref=store.addReference({bytes:encodePng(makeImage(9,16,0xffcccccc)),mime:"image/png",kind:"upload"}).id;
+  await setupAcceptedCube(store,"chair");
+  const render={of:"base",eye:[.5,2,.05],yaw:0,pitch:0,photoRef:ref,focalMm:35};
+  const anchors=[{at:[300,500],worldMetres:[.05,0,.05]},{at:[700,500],worldMetres:[.95,0,.05]},
+    {at:[500,500],worldMetres:[.5,0,.05],check:true}];
+  const result=await runAgentTurn({store,userText:"Compare my chair",referenceIds:[ref],client:new ScriptedClient([
+    {name:"render_view",args:{...render,fov:50}},
+    {name:"render_view",args:render},
+    {name:"compare_reference",args:{ref,lens:{viewId:"view-1",anchors}}},
+    {name:"present_alignment",args:{ref,viewId:"view-1",title:"Test",reason:"The back lines up.",photoMatch:true,uncertainty:"Lens uncertain."}},
+    "Inspect the chair."
+  ])});
+  const calls=result.run.toolCalls;
+  assert.deepEqual(calls.map(c=>!!c.error),[true,false,false,false]);
+  assert.match(calls[0].error!,/focalMm/);
+  const meta=JSON.parse(calls[1].resultText!);
+  assert.deepEqual([meta.width,meta.height,meta.focalMm],[270,480,35]);
+  const fit=JSON.parse(calls[2].resultText!);
+  assert.equal(fit.verticalFov,90);
+  assert.equal(fit.points[2].first.id,"chair#1");
+  assert.equal(result.run.presentation?.views[0].camera.width,270);
+});

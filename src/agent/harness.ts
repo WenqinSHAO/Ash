@@ -1,3 +1,4 @@
+import {capturePhotos,photoEstimates,photoContext,type PhotoNote} from "./photos.ts";
 import {mapRuntime} from "./maps.ts";
 import {geographicTools} from "./tools.ts";
 import { investigation,recallAlignment,reviewFrameBounds } from "./alignment-checks.ts";
@@ -211,7 +212,7 @@ TOOL NOTES
 - See the latest two distinct render images and up to three recent tool reference images. Earlier image metadata stays visible. Re-render or read_reference only if needed.
 - run_script: \`code\` is a JS function body ending with \`return s;\`; use \`name\` for new objects, \`objectId\` to replace an existing one; pass \`density\` when not using the default 20; \`seed\` for deterministic randomness.
 - When asked to show, explain or tour a location, inspect render_view of base first. Use focus or eye with target. Offer only useful inspected viewIds with present_view and a reason. No camera movement until opened. Do not present every render. For a requested or consequential spatial match, choose the best corresponding angle, inspect it and present_alignment with the reference, reasoning and any focused question. Style or mood alone rarely needs this.
-- render_view: returns a PNG image you can see. \`of:"draft"\` (default) or \`"base"\` renders the world; \`of:"object", objectId\` renders an object alone. Use view presets (iso/front/right/top/...) or yaw/elevation. For world renders \`target\` and \`clip\` are in metres; for object renders they are local voxels/layers. Prefer 480×360 for speed; 640×360 for detail.
+- render_view: returns a PNG image you can see. \`of:"draft"\` (default) or \`"base"\` renders the world; \`of:"object", objectId\` renders an object alone. Use view presets (iso/front/right/top/...) or yaw/elevation. For world renders \`target\` and \`clip\` are in metres; for object renders they are local voxels/layers. Prefer 480×360. For photos use eye with photoRef and test focalMm at fixed pose before assuming a geometry error.
 - inspect_object: exact ASCII slice of a layer + stats; useful for debugging thin features or checking colours.
 - annotate_parts: record semantic parts (id, kind, label?, parentId?, local voxel boxes) on an object version; list_parts reads them back.
 - inspect_selection: exact geometry of a user selection group (id/label); optional layer/region ASCII limited to selected voxels.
@@ -305,6 +306,8 @@ export function sceneOverview(baseWorld: World, selections: SelectionGroup[],
 }
 
 function buildContextText(opts: {
+  photoNotes:PhotoNote[];
+  baseSnapshot:string;
   procedureHints?:string;
   linkedWorkspace?:string;
   markHints?:string[];
@@ -457,6 +460,7 @@ function buildContextText(opts: {
   const previous=opts.history[previousIndex-1];
   const carried=previous?.role==="user" ? [...(previous.referenceIds ?? []),...(previous.text.match(/\bmark-\d+\b/g) ?? [])] : [];
   const references = [referenceText(store.listReferences(), attachedReferenceIds, request + "\n" + brief),
+    photoContext(opts.history,[...attachedReferenceIds,...carried],request,opts.baseSnapshot,opts.photoNotes),
     markContext(opts.annotations,baseWorld,opts.focus,attachedReferenceIds,[request,...carried,...(opts.markHints ?? [])].join(" "))].filter(Boolean).join("\n");
   lines.push(references);
   const recent = planStep || revisingProposal || revisingPlan || opts.focus.targeted || selections.length || attachedReferenceIds.length
@@ -786,12 +790,17 @@ async function executeTurn(opts: RunAgentTurnOptions): Promise<RunAgentTurnResul
     groupLabel:target?.groupId && baseWorld.groups?.find(g=>g.id===target.groupId)?.label,
     partLabel:target?.objectId && target.partId && baseWorld.objects[target.objectId].parts?.find(p=>p.id===target.partId)?.label,
   }) : "";
+  const observed=newRequest && !inspecting ?
+    capturePhotos({id:runId,createdAt,role:"user",text:opts.userText,referenceIds:opts.referenceIds,
+      selections:opts.selections,alignment:opts.alignment},baseWorld,baseRevision) : [];
+  const knownRefs=new Set(observed.length?store.listReferences().map(r=>r.id):[]);
+  const photoNotes=observed.filter(n=>knownRefs.has(n.ref));
   const evidenceBook=store.loadAnnotations();
   const activeBook=reviewEvidence(evidenceBook,alignment);
   const { text: contextText, sizes } = draft ? {
     text:inlineText,sizes:{overviewBytes:0,historyBytes:0,briefBytes:0,referenceBytes:Buffer.byteLength(JSON.stringify(draft)),contextBytes:Buffer.byteLength(inlineText)}
   } : buildContextText({
-    proposals: proposalsBefore, history, focus, annotations:activeBook, markHints:[alignment?.mark ?? alignment?.invitation?.mark ?? "",...(alignment?.pairs?.map(p=>p.mark??"")??[]),...(workspace?.markHints ?? [])], procedureHints:planReason || compare ? "" : programs.context(),
+    photoNotes, baseSnapshot, proposals: proposalsBefore, history, focus, annotations:activeBook, markHints:[alignment?.mark ?? alignment?.invitation?.mark ?? "",...(alignment?.pairs?.map(p=>p.mark??"")??[]),...(workspace?.markHints ?? [])], procedureHints:planReason || compare ? "" : programs.context(),
     ...(link ? {linkedWorkspace:"Related to ["+link.plan.subtasks[link.index].id+"] "+link.plan.subtasks[link.index].title+
       ". Only address the user's request. This does not run or advance the step.\n"+workspace!.context()} : {}),
     suggestionHints: hints.length ? "Temporary candidates (verify with query_scene using candidateId)\n" +
@@ -923,6 +932,7 @@ async function executeTurn(opts: RunAgentTurnOptions): Promise<RunAgentTurnResul
     id: newId("m"),
     role: "user",
     text: userMessageText,
+    photoNotes,
     createdAt,
     ...(attachedIds.length ? { referenceIds: attachedIds } : {}),
     ...(!stepPlan && selections.length ? { selections } : {}),
@@ -1385,7 +1395,7 @@ async function executeTurn(opts: RunAgentTurnOptions): Promise<RunAgentTurnResul
   const assistantMessage: ChatMessage = {
     provider:{backend:client.backend,model:client.model,effort:client.effort},
     ...(!error && maps?{mapPreview:maps.preview(mapAudit)}:{}),
-    ...(presentation?{viewRefs:presentation.views.map(v=>v.alignment?.ref??""),viewTitles:presentation.views.map(v=>v.alignment?"Align · "+v.title:v.title)}:{}),
+    ...(presentation?{photoEstimates:photoEstimates(presentation),viewRefs:presentation.views.map(v=>v.alignment?.ref??""),viewTitles:presentation.views.map(v=>v.alignment?"Align · "+v.title:v.title)}:{}),
     ...(workspaceStep ? {workspaceStep} : {}),
     ...(lightPreview && !error ? {lightPreview:true} : {}),
     id: newId("m"),

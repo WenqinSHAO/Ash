@@ -1,3 +1,4 @@
+import {photoIndex,photoEvidence} from "../agent/photos.ts";
 import {importMap} from "../agent/maps.ts";
 import {candidateLandmarks} from "../agent/landmarks.ts";
 import { compareMarks, comparisonImage } from "../agent/comparison.ts";
@@ -35,7 +36,7 @@ import {
   rejectChanges,
 } from "../agent/review.ts";
 import { pickWithSelectionCamera, resolveSelection, validateSelectionCameraMetres, type SelectionCameraMetres, type SelectionGroup } from "../agent/selection.ts";
-import { resolvePerspectiveCamera, type CameraSpec, type Vec3 } from "../core/camera.ts";
+import { resolvePerspectiveCamera, equivalentLens, verticalFov, type CameraSpec, type Vec3 } from "../core/camera.ts";
 import { instanceScale, rotatedDims, type ObjectVersion, type World } from "../core/model.ts";
 import { encodePng, withCameraMetadata } from "../core/png.ts";
 import { reviewGroups, reviewItems } from "../agent/review-items.ts";
@@ -214,6 +215,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
   const webEnabled = webToolsEnabledFromEnv();
   const environmentModule = stripTypeScriptTypes(fs.readFileSync(path.join(HERE, "../core/environment.ts"), "utf8"));
   const fixturesModule = stripTypeScriptTypes(fs.readFileSync(path.join(HERE, "../core/fixtures.ts"), "utf8"));
+  const cameraModule = stripTypeScriptTypes(fs.readFileSync(path.join(HERE, "../core/camera.ts"), "utf8"));
   const walkModule = stripTypeScriptTypes(fs.readFileSync(path.join(HERE, "../core/walk.ts"), "utf8"));
   const geometryModule = stripTypeScriptTypes(fs.readFileSync(path.join(HERE,"../core/reference-geometry.ts"),"utf8"));
   const mapsModule=fs.readFileSync(path.join(HERE,"maps.js"),"utf8");
@@ -305,10 +307,12 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       if(m.source==="suggested") row.suggested++;
       counts.set(m.ref,row);
     }
-    const references = store.listReferences().map((r) => ({ ...r, ...counts.get(r.id), url: `/references/${r.filename}` }));
     const chat = store.loadChat();
-    const proposalStatusById = new Map(proposals.map((p) => [p.id, p.status]));
     const snapshotId=store.snapshotId();
+    const photos=photoIndex(chat.messages);
+    const references = store.listReferences().map((r) => ({ ...r, ...counts.get(r.id),
+      photo:photoEvidence(photos.get(r.id),snapshotId),url: `/references/${r.filename}` }));
+    const proposalStatusById = new Map(proposals.map((p) => [p.id, p.status]));
     const locks=pendingLockMap(proposals);
     const plans = store
       .listPlans()
@@ -466,7 +470,11 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       if (!eyeM) throw new HttpError(400, "perspective render needs eye=x,y,z in metres");
       const yaw = floatParam(url, "yaw") ?? 0;
       const pitch = floatParam(url, "pitch") ?? 0;
-      const fov = floatParam(url, "fov") ?? 70;
+      const mm=floatParam(url,"focalMm");
+      if(mm!==undefined && (mm<=0 || url.searchParams.has("fov")))throw new HttpError(400,"Use a positive focalMm or vertical fov.");
+      const fov=mm!==undefined ? verticalFov(mm,w/h) : floatParam(url,"fov") ?? 70;
+      if(fov<10 || fov>150)throw new HttpError(400,"Choose a lens giving 10–150 degrees vertical field of view.");
+      const focalMm=equivalentLens(fov,w/h);
       const nearM = floatParam(url, "near") ?? 0.03;
       const farM = floatParam(url, "far") ?? 1000;
       if (!(nearM > 0) || !(farM > nearM)) throw new HttpError(400, "near must be > 0 and far must be > near");
@@ -481,7 +489,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
           const cam = resolvePerspectiveCamera(perspective);
           return { png: emptyFrame(0,cam),
             meta:{ ...style, view, proposalId, sceneKey:key, projection:"perspective", eyeMetres:eyeM,
-              yaw:cam.yaw, pitch:cam.pitch, fov:cam.fov, nearMetres:nearM, farMetres:farM,
+              yaw:cam.yaw, pitch:cam.pitch, fov:cam.fov, focalMm, nearMetres:nearM, farMetres:farM,
               width:w, height:h, opaquePixels:0, ms:0, diff } };
         }
         img = await viewportRenderer.render(renderKey, world, {
@@ -507,7 +515,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
           eyeMetres: eyeM,
           yaw: pmeta.yaw,
           pitch: pmeta.pitch,
-          fov: pmeta.fov,
+          fov: pmeta.fov, focalMm,
           nearMetres: nearM,
           farMetres: farM,
           width: img.width,
@@ -1106,9 +1114,9 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
           peers:marks.filter(m=>m.ref!==ref).map(({ref,id,label,peer,source})=>({ref,id,label,peer,source}))});
         return;
       }
-      if (url.pathname === "/walk.js" || url.pathname === "/fixtures.js" || url.pathname === "/environment.js") {
+      if (url.pathname === "/camera.js" || url.pathname === "/walk.js" || url.pathname === "/fixtures.js" || url.pathname === "/environment.js") {
         res.writeHead(200, { "Content-Type": "text/javascript", "Cache-Control": "no-store" });
-        res.end(url.pathname === "/walk.js" ? walkModule : url.pathname === "/fixtures.js" ? fixturesModule : environmentModule);
+        res.end(url.pathname === "/camera.js" ? cameraModule : url.pathname === "/walk.js" ? walkModule : url.pathname === "/fixtures.js" ? fixturesModule : environmentModule);
         return;
       }
       if (url.pathname === "/api/checks") {
@@ -1348,9 +1356,10 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         const {mode, referenceId, opacity} = body;
         const preset = WALK_PRESETS.find(p => p.id === body.presetId);
         if ((mode !== "orbit" && mode !== "walk" && mode !== "fly") ||
-            camera.width*3 !== camera.height*4 || (camera.projection === "perspective"
-          ? (!preset || (mode !== "walk" && mode !== "fly")) : mode !== "orbit")) {
-          throw new HttpError(400, "Use a 4:3 camera matching the current mode.");
+            (camera.projection === "perspective"
+          ? (!preset || camera.width/camera.height<.25 || camera.width/camera.height>4 || (mode !== "walk" && mode !== "fly"))
+          : mode !== "orbit" || camera.width*3 !== camera.height*4)) {
+          throw new HttpError(400, "Use a 4:3 orbit or a perspective camera between 1:4 and 4:1 matching the mode.");
         }
         if (referenceId !== undefined && (typeof referenceId !== "string" || !store.getReference(referenceId) ||
             typeof opacity !== "number" || !(opacity >= 0 && opacity <= 1))) {

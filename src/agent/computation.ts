@@ -1,3 +1,4 @@
+import {fitLens} from "../core/optics.ts";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
@@ -35,7 +36,7 @@ function queries(world:World, models:string[]) {
   });
   const byId = new Map(world.instances.map(i=>[i.id,i]));
   let groups:ReturnType<typeof resolveGroups>|undefined;
-  let contactsLeft = 12;
+  let contactsLeft = 12, lensesLeft = 24;
   function model(id:unknown) {
     if (typeof id!=="string" || !Object.hasOwn(world.objects,id)) throw Error("Unknown model ID.");
     if (!deps.models.includes(id)) deps.models.push(id);
@@ -92,6 +93,13 @@ function queries(world:World, models:string[]) {
           view = {...world,instances:world.instances.filter(i=>included.has(i.objectId))};
         } else deps.all=true;
         return probe(view,point(a),point(b),c);
+      }
+      case "fitLens": {
+        if(--lensesLeft<0) throw Error("Compare up to 24 fixed viewpoints per calculation.");
+        deps.all=true;
+        const camera=a as Args;
+        if(!camera || typeof camera.yaw!=="number")throw Error("Supply {eye,yaw,pitch,fov}.");
+        return fitLens(world,{eye:point(camera.eye),yaw:camera.yaw,pitch:camera.pitch as number,fov:camera.fov as number},b,c);
       }
       case "slice": return voxelSlice(model(a),b,c);
       case "sample": {
