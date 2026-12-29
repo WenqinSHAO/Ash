@@ -1,8 +1,18 @@
 # What should Ash try next?
 
-**Recommendation for discussion · 29 December 2026.** Help a player turn an imperfect observation into a recognisable, editable voxel world. The next milestone is a better first shape and a cheaper second edit on a CPU-only computer. Keep pixel art, artistic departures and play central. The [retrospective](RETROSPECTIVE.md) explains the evidence. This page holds proposals. The [Studio guide](README.md) describes shipped behaviour.
+**Direction agreed · 29 December 2026.** Help a player turn an imperfect observation into a recognisable, editable voxel world. First improve how Ash carries evidence through a build. Keep local geometry work CPU-only. Consider hosted 3D generation later if it improves the final editable result. Keep pixel art, artistic departures and play central. The [retrospective](RETROSPECTIVE.md) explains the evidence. This page holds proposals. The [Studio guide](README.md) describes shipped behaviour.
 
-## 1. Start with one visible decision
+## 1. Make the harness reliable across turns
+
+- **Start with the handoff between plan steps.** The audit found 43 errors in 75 save attempts. Start with offline fixtures for long summaries, invalid rows and measurements made after editing. Separate schema mistakes from attempts to record a draft observation. Keep accepted measurements tied to snapshot and dependencies. Test a separate explicitly provisional note for draft-only observations. Verify a later step can find the intended row, and that stale results after revision or undo cannot silently become facts. Track failed saves, recovered evidence and duplicate surveys.
+- **Reuse only when justified.** Count repeated renders with identical snapshot, draft scope, projection, eye, lens, clip, framing, resolution, lighting and sampling before building a cache. Measure saved work, memory and stale hits. Keep camera poses reusable even when pixels need refreshing.
+- **Make useful computations discoverable.** Compare a compact list of operations and on-demand examples against current API help. Measure query exhaustion and retries. Try the two saved visibility techniques when picking review angles. Require evidence of cross-task reuse before expanding a procedure library.
+- **Make long runs steerable.** Distinguish guidance delivered at a safe tool boundary from stopping and preserving work. Acknowledge receipt. Revalidate locks and snapshot on resume. Test stalled backends, output limits, abandoned drafts and divergent undo. Keep one writer and explicit review.
+- **Keep context selective.** Measure repeats and missed evidence before adding automatic compaction. Track follow-up accuracy, exceptions, unrelated context and peak request size. Let a player see and revise assumptions without exposing internal reasoning.
+
+**First checkpoint.** Reproduce the same multi-step survey with a successful save, a recoverable mistake, a blocked draft save and an intervening scene change. Check which evidence the next step actually receives. Require retrieval of the correct source row when valid and zero silent reuse of stale or provisional measurements. Record model calls, repeated surveys and context bytes before expanding the toolset.
+
+## 2. Start with one visible decision
 
 A player says “It looks like a castle” or draws a bell-shaped curve. Ash should be able to show a cheap alternative before working on brickwork. Use the existing comparison and proposal surfaces.
 
@@ -13,7 +23,7 @@ A player says “It looks like a castle” or draws a bell-shaped curve. Ash sho
 
 For a loose mood reference, skip calibration. For a demanding reconstruction, offer a short editable brief with the desired result, protected parts, uncertainty and visible success check. Different assemblies can be at different stages. A player can always start with a detail. Keep teaching within the task.
 
-## 2. Compare ways to describe the shape before committing to a backend
+## 3. Compare ways to describe the shape before committing to a backend
 
 **Keep Ash scripts and try a small vocabulary of familiar geometric operations.** The player cares about the curve of a dome. The agent should be able to supply a profile and a few dimensions. A CPU routine can sample the requested shape at the object’s existing density, then reuse the current parts, preview, diff and validation paths. Keep the editable parameters with the source so later corrections can change one quantity.
 
@@ -43,7 +53,7 @@ These are published descriptions checked on 29 December, with no downloads or lo
 
 The [repeated house and window functions](RETROSPECTIVE.md#a-second-library-was-hiding-in-the-object-scripts) suggest a separate shortcut for city blocks. Test one parameterised window copied from a trusted local fixture with its dependencies made explicit. Pin the version when building each object. Compare exact voxel output, source bytes and how easily one window can be different. Keep this experiment distinct from reusing read-only scene queries.
 
-## 3. Run a small comparison that can change the decision
+## 4. Run a small comparison that can change the decision
 
 Use frozen project copies or synthetic fixtures. Separate **seeing** from **building** and **revising**.
 
@@ -57,13 +67,13 @@ Start with **a cathedral shoulder or dome**, **an apartment chair**, **a posed f
 
 **Decision rule.** Prefer the simpler path when the difference is small. Promote the helper if it makes the second edit faster in at least two different task families without losing recognisability, named parts or openings. If a known profile builds correctly but Ash picks the wrong one, prioritize reference interpretation. If an external asset wins for one class, allow optional import. Only benchmark a new model when a recurring error survives these controls.
 
-## 4. Fix the harness where the experiment shows waste
+### Later option · a small hosted geometry trial
 
-- **First maintenance task, alongside the comparison.** Replay failed artifact saves. Separate schema mistakes from attempts to record a draft observation. Keep accepted measurements tied to snapshot and dependencies. Test a separate explicitly provisional note for draft-only observations. Verify a later step can find the intended row, and that stale results after revision or undo cannot silently become facts. Track failed saves, recovered evidence and duplicate surveys.
-- **Reuse only when justified.** Count repeated renders with identical snapshot, draft scope, projection, eye, lens, clip, framing, resolution, lighting and sampling before building a cache. Measure saved work, memory and stale hits. Keep camera poses reusable even when pixels need refreshing.
-- **Make useful computations discoverable.** Compare a compact list of operations and on-demand examples against current API help. Measure query exhaustion and retries. Try the two saved visibility techniques when picking review angles. Require evidence of cross-task reuse before expanding a procedure library.
-- **Make long runs steerable.** Distinguish guidance delivered at a safe tool boundary from stopping and preserving work. Acknowledge receipt. Revalidate locks and snapshot on resume. Test stalled backends, output limits, abandoned drafts and divergent undo. Keep one writer and explicit review.
-- **Keep context selective.** Measure repeats and missed evidence before adding automatic compaction. Track follow-up accuracy, exceptions, unrelated context and peak request size. Let a player see and revise assumptions without exposing internal reasoning.
+A local GPU is unnecessary for a hosted comparison. [Hi3D API pricing](https://docs.hi3d.ai/en/api/getting-started/pricing) lists geometry-only generation separately from optional textures. Check the API trial and rates again before buying. The [web plans](https://www.hi3d.ai/pricing) quote different rates and shared credit eligibility is unconfirmed.
+
+Use three non-private, approved image sets with known geometry. Try Flash and Quality once each, without textures. Freeze the same inputs for Ash and hold back a second angle for scoring. Import the results offline at the same voxel density. Include lost openings, wrong depth, CPU conversion time, model cost and effort to make one local correction. Use the result to decide whether a connector is worthwhile.
+
+For any later automation, agree a spend limit and upload scope first. The [API FAQ](https://docs.hi3d.ai/en/api/getting-started/faq) describes asynchronous tasks billed at submission. Save the task ID and resume polling after a timeout so retries cannot silently purchase duplicate jobs.
 
 ## Keep for later
 
