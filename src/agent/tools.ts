@@ -76,6 +76,10 @@ export function buildToolSchemas(webEnabled: boolean, planningOnly = false): Ope
     fn("measure", "Measure a draft instance's axis-aligned bounds and size, or the shortest gap between two instance boxes or points [x,y,z] in metres. A zero gap does not prove a voxel collision.", {
       type: "object", additionalProperties: false, required: ["a"], properties: { a: target, b: target },
     }),
+    fn("profile", "Cut an axis-aligned line through draft voxels in metres. Change one coordinate. Returns ascending runs {lo,hi,length,ids} along that axis. Instance ids empty for air, multiple for overlap. Max 128 runs. For repeated cuts use scene.profile(from,to,modelIds?) in calculate.", {
+      type:"object",additionalProperties:false,required:["from","to"],
+      properties:{from:vector,to:vector,modelIds:{type:"array",minItems:1,maxItems:64,items:{type:"string"}}},
+    }),
     fn("probe", "Cast a ray in the draft to the first opaque voxel. Origin, maxDistance, returned position and distance use metres. Direction is normalized. For ground use [0,0,-1].", {
       type: "object", additionalProperties: false, required: ["origin", "direction", "maxDistance"],
       properties: { origin: vector, direction: vector, maxDistance: { type: "number", exclusiveMinimum: 0 } },
@@ -609,7 +613,7 @@ export function planTools(splittable:boolean) {
 export function procedureTools(plan:boolean) {
   const ref = {type:"string",description:"Exact name@version."};
   return [
-    fn("calculate","Scratch scene.mark('mark-1') reads reference evidence. Synchronous JS body. Return finite JSON (64 KB, 5 KB inline). Use compact:true for intermediates and scene.result(resultId) in later scratch code this turn. Do not copy data back. Draft queries require scene. prefix: scene.probe(origin,dir,maxMetres,modelIds?), scene.measure(a,b?), scene.instances(modelId?), models(), groups(), parts(instanceId), sample(modelId,localXYZ), contacts(instanceId), call(version,params). See procedures({action:'api'}). placements holds instances of models. batch returns edit_scene ops to simulate (512 max), check returns issue strings ([] passes). saveAs stores code with summary and defaults in this "+(plan ? "plan. Use input for artifact rows and id to save keyed results before edits." : "project."),{
+    fn("calculate","Synchronous JS body. Max 1,024 queries, 12 contacts. Return finite JSON (64 KB, 5 KB inline). Use compact:true for intermediates and scene.result(resultId) in later scratch code this turn. Do not copy data back. Draft queries require scene. prefix: scene.probe(origin,dir,maxMetres,modelIds?), scene.profile(from,to,modelIds?) for solid and air runs, scene.measure(a,b?), scene.instances(modelId?), models(), groups(), parts(instanceId), sample(modelId,localXYZ), slice(modelId,axis,index) for local planes of # or . in rows, contacts(instanceId), mark(markId), call(version,params). See procedures({action:'api'}). placements holds instances of models. batch returns edit_scene ops to simulate (512 max), check returns issue strings ([] passes). saveAs stores code with summary and defaults in this "+(plan ? "plan. Use input for artifact rows and id + summary to save keyed rows (5 KB each, 48 KB total) before edits." : "project."),{
       type:"object",additionalProperties:false,properties:{
         code:{type:"string",maxLength:12000},use:ref,params:{type:"object"},uses:{type:"array",items:ref},
         compact:{type:"boolean"},
@@ -619,7 +623,7 @@ export function procedureTools(plan:boolean) {
         ...(plan ? {id:{type:"string"},input:{type:"string"}} : {})
       }
     }),
-    fn("procedures","List saved procedure versions or inspect their code. Promote a proven plan helper to the project. Watch a check to rerun it on relevant proposal submissions with its saved params. Unwatch stops automatic checks.",{
+    fn("procedures","Use action api for scene functions, examples and limits. List saved versions or inspect code. Promote a proven plan helper to the project. Watch a check to rerun it on relevant proposal submissions with its saved params. Unwatch stops automatic checks.",{
       type:"object",additionalProperties:false,properties:{
         action:{type:"string",enum:["api","list","read","promote","watch","unwatch"]},
         id:ref,offset:{type:"integer",minimum:0}

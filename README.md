@@ -185,6 +185,23 @@ inspect hundreds of instances and return just the exceptions. Try asking
 > Propose moving only the floating lamps down to the measured surface.
 > Preserve X, Y and yaw. Report any new collisions.
 
+> Check where the two roofs meet. Show me where daylight can get
+> through, how wide the largest openings are, and which ones I can
+> see from the street. Leave the geometry alone for now.
+
+For a first visible surface use `probe`. For everything along one horizontal
+or vertical line use `profile`. Its endpoints differ on one axis. Results run
+from low to high in world metres. Each interval includes its lower face and
+excludes its upper face. Empty `ids` means air, multiple instance IDs mean
+overlap. A single cut can pass between chair legs or through a doorway.
+Check neighbouring cuts before drawing conclusions about support or intent.
+
+In **calculate**, `scene.profile(from,to,modelIds?)` gives the same runs.
+For a section of a single model, `scene.slice(modelId,"z",4)` reads its fifth
+local layer. The two remaining axes follow x, y, z order. In this example
+`rows[y][x]` is `#` for solid or `.` for empty. Placement and rotation have
+no effect on a local slice. Ask for `procedures({action:"api"})` for examples.
+
 Scratch calculations expire with the turn. Named versions are saved in
 the current plan, or in the project for an ordinary scene request. Ask Ash
 to promote a useful plan procedure to the project. Open **History → Saved
@@ -570,6 +587,11 @@ the same questions. Compare correctness first, then tool calls and UTF-8
 bytes of tool results. The counts exclude tool schemas, model prompts, tokens
 and inference costs. These fixtures measure tool behaviour on a controlled
 workload. Human acceptance and agent reasoning require separate trials.
+
+Run `node tests/profile-bench.mjs` to compare gap detection with a 20 mm
+probe sweep and two rays starting inside a known opening. It runs a synthetic
+case and reads the fixed project snapshots when available. See
+[the modelling roadmap](MODELLING.md) for the recorded results.
 
 ### Checking a draft
 

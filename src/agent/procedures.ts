@@ -81,6 +81,8 @@ export function procedureRuntime(session:TurnSession,planId?:string,workspace?:R
       instances:"scene.instances() or (modelId) or ({group:id}) returns [{id,objectId,yaw,min,max,center}] in metres. Z up. For a vertical move use anchor:'origin' and [min[0],min[1],newZ].",
       inspect:"scene.models() lists id, dimensions in voxels and density. scene.groups() returns group records with bounds and count. scene.parts(instanceId) returns local boxes and world bounds.",
       geometry:"scene.measure(idOrPoint,other?) returns min,max,size or distance,gap,overlap. scene.contacts(id) gives supports,touches,complete (12 maximum). scene.sample(modelId,[x,y,z]) returns hex or null for a local voxel.",
+      slice:"scene.slice(modelId,axis,index) returns {u,v,density,rows}. A local voxel plane, independent of yaw. Remaining axes in xyz order increase from zero. rows[v][u] is '#' (solid) or '.' (empty). Example: return scene.slice('tower','z',4).rows.map(row=>row.split('#').length-1);",
+      profile:"scene.profile(from,to,optionalModelIds) returns {axis,units,runs} for one axis in metres, up to 128 ascending [lo,hi) runs with length and instance ids. Empty ids = air, multiple = overlap. Example: return scene.profile([1,2,0],[1,2,3]).runs.filter(r=>!r.ids.length);",
       probe:"scene.probe(origin,direction,maxMetres,optionalModelIds) returns {hit,instanceId,objectId,position,normal,distance,localVoxel} or {hit:false}. Filter ground models to avoid self hits.",
       reuse:"Pass uses:['height@1'] and call scene.call('height@1',{x,y}) for a saved value helper without preset models. Helpers read explicit params and scene. Save with saveAs and summary. Invoke with use:'name@1'."
     };

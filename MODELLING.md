@@ -22,3 +22,21 @@ At r86, step 5c saved the survey `slfit86`. Its last two calls built and placed 
 - For each tool compare an equivalent scripted baseline on synthetic shapes and on different projects. Track missed gaps, false positives, calls, bytes, provider wait, engine time and retries. Keep manual inspection available and compare visible outcomes at fixed viewpoints.
 - For measured drawings start with the north elevation, tower faces and column cuts, an apartment doorway and a street frontage. Compare measurement accuracy, conflicting observations exposed and whether a user can point at a discrepancy and resolve it. Track wrong assumptions, corrections, reversals and time to the first useful preview. Include creative prompts where free invention is the right outcome.
 - Record backend, snapshot, camera, inputs and cache conditions. Separate observed results from expectations. Never substitute raw tool counts or cross-provider token totals for quality.
+
+## First implementation and evidence
+
+**Recovery.** Studio now checkpoints private plan geometry separately from accepted revisions and only offers recovery for the same attempt, snapshot and unlocked edits. A restart fixture interrupted after creating and placing a roof repair, then resumed to one pending review. Zero edit calls were replayed. A different snapshot at the same revision and a conflicting proposal both blocked recovery. A pre-checkpoint failure such as the original 5c can still use its notes when retried. The lost geometry cannot be recovered from those notes alone.
+
+**Sections.** Run `node tests/profile-bench.mjs` with the local snapshots below. The sweep samples every 20 mm and refines each discovered opening with two rays. Seeded rays get the extra information of a point inside the gap. A profile starts with just the line. Each strategy runs in one sandbox calculation. Times are medians of five fresh calculations with the world already loaded, including process startup. All values are local measurements without model calls.
+
+| Vertical cut | Sweep queries / ms | Seeded queries / ms | Profile queries / ms | Interior opening |
+| --- | ---: | ---: | ---: | --- |
+| Synthetic plates | 10 / 56 | 2 / 51 | 1 / 50 | 4 mm missed by sweep |
+| Saint-Louis r86, east choir roof | 42 / 103 | 2 / 89 | 1 / 90 | 132 mm |
+| Apartment r59, office chair centre | 104 / 100 | 2 / 93 | 1 / 87 | 50 mm |
+
+The Saint-Louis snapshot was `snapshot-my8fg4ez-a66d`, the apartment `snapshot-my5m46yp-4b25`. The latter cut sees open space under the chair centre. Other cuts are needed to check the feet. A single opening does not establish a defect. The same applies to inferred roof details.
+
+A second replay checked local choir layers 14, 39, 55 and 66 over 56 × 34 cells per layer. The original loop would need 7,616 samples against a 1,024-query allowance. Four local slices matched all 7,616 stored cells. The resulting 8,033-byte mask exceeds the inline result allowance. Reduce it to counts, spans or exceptions in the calculation, or reuse its result handle.
+
+The benefit measured here is coverage within one calculation. Whether Ash chooses these tools, saves provider time or makes better modelling decisions still needs live trials. Compare repeat survey calls and time to the first reviewable shape. Next investigate repeated camera rays and visibility, then connect measured cuts to drawings the player can discuss.

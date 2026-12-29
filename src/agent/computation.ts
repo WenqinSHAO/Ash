@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import type { World } from "../core/model.ts";
 import type { Vec3 } from "../core/camera.ts";
-import { instanceBoundsMetres, measure, probe } from "../core/spatial.ts";
+import { instanceBoundsMetres, measure, probe, profile, voxelSlice } from "../core/spatial.ts";
 import { boxesWorldBoundsMetres } from "../core/semantic.ts";
 import { resolveGroups } from "../core/groups.ts";
 import { placementContacts } from "../core/contacts.ts";
@@ -77,6 +77,12 @@ function queries(world:World, models:string[]) {
         return (o.parts ?? []).map(p=>({...p,bounds:boxesWorldBoundsMetres(o,p.boxes,[i],world)}));
       }
       case "measure": return measure(world,target(a),b===undefined ? undefined : target(b));
+      case "profile": {
+        const result=profile(world,point(a),point(b),c);
+        if (Array.isArray(c)) c.forEach(model);
+        else deps.all=true;
+        return result;
+      }
       case "probe": {
         if (typeof c!=="number") throw Error("Specify a ray length in metres.");
         let view=world;
@@ -87,6 +93,7 @@ function queries(world:World, models:string[]) {
         } else deps.all=true;
         return probe(view,point(a),point(b),c);
       }
+      case "slice": return voxelSlice(model(a),b,c);
       case "sample": {
         const o=model(a), xyz=point(b);
         if (!xyz.every((v,k)=>Number.isInteger(v) && v>=0 && v<[o.w,o.d,o.h][k])) throw Error("Outside the local voxel grid.");
@@ -94,7 +101,7 @@ function queries(world:World, models:string[]) {
         return color ? toHex(color) : null;
       }
       case "contacts": {
-        if (--contactsLeft<0) throw Error("At most 12 contact queries.");
+        if (--contactsLeft<0) throw Error("At most 12 contact queries. Select up to 12 placement IDs before mapping scene.contacts, then continue with the next batch.");
         deps.all=true;
         const {supports,touches,complete}=placementContacts(world,instance(a).id);
         return {supports,touches,complete};
@@ -158,7 +165,8 @@ export function compute(world:World, task:Calculation):Promise<Computed> {
         buffer="";
         if (typeof message?.error==="string") return finish(message.error || "Calculation failed.");
         if (Object.hasOwn(message,"value")) return finish(undefined,message.value);
-        if (!Array.isArray(message.query) || ++count>1024) return finish("Invalid query or 1,024 query limit exceeded.");
+        if (!Array.isArray(message.query)) return finish("Invalid scene query.");
+        if (++count>1024) return finish("1,024 scene query limit exceeded. Use scene.slice(modelId,axis,index) for local planes, scene.profile for axis-aligned scans or inspect a smaller area.");
         let value:unknown;
         if(message.query[0]==="map") {
           if(!task.map)throw Error("Map data is available only in scratch calculations with geographic tools.");

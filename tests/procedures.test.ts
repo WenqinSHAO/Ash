@@ -231,3 +231,35 @@ test("validation distinguishes no work from isolated targets and compares neighb
   for (const args of [{scope:"targets",models:["bad"]},{scope:"targets"},{sinceRevision:55},{instanceIds:["lamp1"]}])
     assert.ok((await session.execute("validate_scene",args)).error);
 });
+
+test("profiles match the draft tool inside calculations and track filtered dependencies",async()=>{
+  const store=fixture(),session=turn(store),w=store.loadCurrentWorld();
+  const from=[.45,.45,0],to=[.45,.45,1];
+  const direct=await session.execute("profile",{from,to});
+  assert.ok(!direct.error);
+  const all=await compute(w,{code:"return scene.profile(params.from,params.to);",models:[],params:{from,to}});
+  assert.equal(all.queries,1);
+  assert.equal(all.dependencies.all,true);
+  assert.deepEqual(all.value,JSON.parse(direct.text));
+  const result=await compute(w,{models:[],code:`
+    return scene.profile([.45,.45,0],[.45,.45,1],["floor"]).runs.filter(r=>!r.ids.length);
+  `});
+  assert.deepEqual(result.value,[{lo:.1,hi:1,length:.9,ids:[]}]);
+  assert.deepEqual(result.dependencies,{models:["floor"]});
+});
+
+test("one local slice per plane respects xyz indexing and model dependencies",async()=>{
+  const w=fixture().loadCurrentWorld();
+  const run=(code:string)=>compute(w,{code,models:[]});
+  const result=await run(`return ['x','y','z'].map(a=>scene.slice('lamp',a,0));`);
+  assert.equal(result.queries,3);
+  assert.deepEqual(result.dependencies,{models:["lamp"]});
+  assert.deepEqual(result.value,[
+    {u:"y",v:"z",density:10,rows:["#","#"]},
+    {u:"x",v:"z",density:10,rows:["##","#."]},
+    {u:"x",v:"y",density:10,rows:["##"]}
+  ]);
+  assert.deepEqual((await run("return scene.slice('lamp','z',1).rows")).value,["#."]);
+  await assert.rejects(run("return scene.slice('lamp','y',1)"),/0 to 0/);
+  await assert.rejects(run("return scene.slice('lamp',2,0)"),/fixed local axis/);
+});

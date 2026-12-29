@@ -8,7 +8,7 @@ import type { Lighting } from "../core/lighting.ts";
 // here, against a frozen base world; only submit_proposal turns the draft diff
 // into reviewable changes. Nothing in this file touches committed state.
 
-import { instanceBoundsMetres, measure, probe } from "../core/spatial.ts";
+import { instanceBoundsMetres, measure, probe, profile } from "../core/spatial.ts";
 import { compactSuggestion, describeSuggestion, nestRegions, suggestGroups, type Suggestion } from "./suggestions.ts";
 import { groupSummaries, resolveGroups, updateGroups, type SceneGroup } from "../core/groups.ts";
 import { validateScene, type CheckOptions } from "../core/validation.ts";
@@ -1670,8 +1670,13 @@ export class TurnSession {
           return err(e instanceof Error ? e.message : String(e));
         }
       case "measure":
+      case "profile":
       case "probe": {
         try {
+          if (name === "profile") {
+            return ok(JSON.stringify(profile(this.currentWorld(), parseNumberTriple(args.from,"from"),
+              parseNumberTriple(args.to,"to"), args.modelIds)));
+          }
           if (name === "measure") {
             const target = (v: unknown) => typeof v === "string" ? v : parseNumberTriple(v, "point");
             return ok(JSON.stringify(measure(this.currentWorld(), target(args.a), args.b === undefined ? undefined : target(args.b))));

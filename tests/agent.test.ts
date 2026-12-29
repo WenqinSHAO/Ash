@@ -952,7 +952,7 @@ test("M1 object-edit tab: sandboxed candidate, propose_object_edit, tool guards 
   assert.equal(res.run.toolCalls.every((t) => !t.error), true, JSON.stringify(res.run.toolCalls));
   assert.equal(res.run.request.objectEditId, cubeId);
   // object-only tool set and prompt
-  for (const forbidden of ["edit_scene", "submit_proposal", "plan_tasks", "remember_instruction", "inspect_selection", "measure", "probe"]) {
+  for (const forbidden of ["edit_scene", "submit_proposal", "plan_tasks", "remember_instruction", "inspect_selection", "measure", "probe", "profile"]) {
     assert.ok(!client.toolNamesSeen[0].includes(forbidden), `object-edit tools exclude ${forbidden}`);
   }
   for (const allowed of ["run_script", "annotate_parts", "inspect_object", "render_view", "propose_object_edit"]) {
@@ -1133,10 +1133,11 @@ test("agent can measure and probe its pending draft through edits without touchi
     { name: "measure", args: { a: "p" } },
     { name: "probe", args: { ...ray, direction: [0,0,0] } },
     { name: "measure", args: { a: [5,0] } },
+    { name: "profile", args: {from:[5,0,2],to:[5,0,0]} },
     "Done",
   ]);
   const result = await runAgentTurn({ store, client, userText: "Check the clearance" });
-  for (const name of ["measure", "probe"]) assert.ok(client.toolNamesSeen[0].includes(name));
+  for (const name of ["measure", "probe", "profile"]) assert.ok(client.toolNamesSeen[0].includes(name));
   const calls = result.run.toolCalls;
   assert.equal(JSON.parse(calls[2].resultText!).distance, 3);
   assert.equal(JSON.parse(calls[3].resultText!).instanceId, "p");
@@ -1144,6 +1145,9 @@ test("agent can measure and probe its pending draft through edits without touchi
   assert.deepEqual(JSON.parse(calls[6].resultText!).min, [5,0,0]);
   assert.match(calls[7].error!, /nonzero/);
   assert.match(calls[8].error!, /numbers/);
+  assert.deepEqual(JSON.parse(calls[9].resultText!).runs,[
+    {lo:0,hi:1,length:1,ids:["p"]},{lo:1,hi:2,length:1,ids:[]}
+  ]);
   assert.equal(store.loadCurrentWorld().instances.length, 0);
   assert.equal(store.listProposals().length, 0);
 });

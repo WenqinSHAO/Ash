@@ -46,12 +46,12 @@ try {
     const finite = (key,v)=>{
       if (typeof v==="number" && !Number.isFinite(v)) throw Error("Non-finite number");
       if (v===undefined) throw Error(key==="" ? "Missing return value. End the function with return <JSON>." :
-        "Undefined field "+key+". Use null for missing data. Instances have id,objectId,yaw,min,max,center. Models have id,dimensions,density.");
+        "Undefined field "+key+". Use null for missing data. Check hit before reading probe fields. Instances have id,objectId,yaw,min,max,center. Models have id,dimensions,density.");
       if (typeof v==="function" || typeof v==="symbol" || v instanceof Promise) throw Error("Return synchronous JSON values.");
       return v;
     };
     const scene = Object.create(null);
-    for(const name of ["instances","models","groups","parts","measure","probe","sample","contacts","result","mark","map"]) {
+    for(const name of ["instances","models","groups","parts","measure","probe","profile","slice","sample","contacts","result","mark","map"]) {
       scene[name] = (...args)=>{
         const answer = parse(query(stringify([name,...args],finite)));
         if (answer.error) throw Error(answer.error);
@@ -73,6 +73,6 @@ try {
   send('{"value":'+result+'}');
 } catch (error) {
   const message=String(error?.message ?? error).slice(0,350);
-  const bare=/^(probe|measure|instances|models|groups|parts|sample|contacts|result) is not defined$/.exec(message);
+  const bare=/^(probe|profile|slice|measure|instances|models|groups|parts|sample|contacts|result) is not defined$/.exec(message);
   send(JSON.stringify({error:bare ? "Use scene."+bare[1]+"(...). See procedures({action:'api'})." : message}));
 }

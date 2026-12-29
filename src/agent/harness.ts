@@ -202,7 +202,8 @@ ${opts.planStep ? "1. Check the current step, its dependencies and the accepted 
 6. Finish with a short final message.
 
 TOOL NOTES
-- Use measure for instance sizes or bounding-box gaps and probe to find the first occupied surface along a ray. Boxes may contain empty space. Both read the current draft in metres.
+- Use measure for instance sizes or bounding-box gaps and probe to find the first occupied surface along a ray. Boxes may contain empty space. Use profile for all solids, overlaps and gaps on an axis-aligned line. All three read the draft in metres. In calculate use scene.slice(modelId,'z',index) for a local floor plan or loop scene.profile across placements for world sections.
+- For a close visual match, consider comparing the major shapes and counts from a useful view before hidden seams or surface detail. Explain the consequential choice in ordinary language. Separate measured scene dimensions from guesses about the reference. Follow the user's chosen focus and creative freedom.
 - Use query_scene with groupId for named regions and collections, listGroups:true for their definitions. Use organize_scene for requested or reusable groups. Keep intentional empty areas clear. Group labels and purposes are scene data.
 - For a scene with meaningful subareas or assemblies, query_scene({suggestGroups:true}) finds temporary candidates from the request and draft. Use candidateId to inspect members directly. When a group will help future edits, use organize_scene with promote:[{candidateId,id,label,purpose}] and explain its use. Refresh stale candidates after edits. Regions freeze at their current bounds. A selection or a pattern alone does not establish intent. Avoid speculative grouping and never create proposals for questions.
 - query_scene: look up exact placements by model or bounding box in metres. Only selected placements are expanded in large scenes.
@@ -885,7 +886,7 @@ async function executeTurn(opts: RunAgentTurnOptions): Promise<RunAgentTurnResul
   let tools = buildToolSchemas(webEnabled).concat(procedureTools(!!workspace));
   if(client.nativeTools)tools=tools.filter(t=>t.function.name!=="add_reference");
   if(maps)tools.push(...geographicTools(webEnabled && !inspecting));
-  const auditTools=new Set(["read_reference","reference_geometry","compare_reference","query_scene","list_parts","measure","probe","inspect_object","render_view","inspect_selection","validate_scene"]);
+  const auditTools=new Set(["read_reference","reference_geometry","compare_reference","query_scene","list_parts","measure","probe","profile","inspect_object","render_view","inspect_selection","validate_scene"]);
   if(maps && inspecting)for(const name of ["query_map","align_map","compare_map","calculate"])auditTools.add(name);
   if(mapAudit)auditTools.add("present_view");
   if(compare){auditTools.add("present_view");auditTools.add("present_alignment");}
@@ -1015,6 +1016,7 @@ async function executeTurn(opts: RunAgentTurnOptions): Promise<RunAgentTurnResul
     "query_scene",
     "measure",
     "probe",
+    "profile",
     "render_view",
   ]);
 
