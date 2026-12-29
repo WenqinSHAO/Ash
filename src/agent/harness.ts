@@ -1,4 +1,4 @@
-import {capturePhotos,photoEstimates,photoContext,type PhotoNote} from "./photos.ts";
+import {capturePhotos,namePhotoPlaces,photoEstimates,photoContext,type PhotoNote} from "./photos.ts";
 import {mapRuntime} from "./maps.ts";
 import {geographicTools} from "./tools.ts";
 import { investigation,recallAlignment,reviewFrameBounds } from "./alignment-checks.ts";
@@ -795,7 +795,7 @@ async function executeTurn(opts: RunAgentTurnOptions): Promise<RunAgentTurnResul
     capturePhotos({id:runId,createdAt,role:"user",text:opts.userText,referenceIds:opts.referenceIds,
       selections:opts.selections,alignment:opts.alignment},baseWorld,baseRevision) : [];
   const knownRefs=new Set(observed.length?store.listReferences().map(r=>r.id):[]);
-  const photoNotes=observed.filter(n=>knownRefs.has(n.ref));
+  const photoNotes=namePhotoPlaces(history,observed.filter(n=>knownRefs.has(n.ref)));
   const evidenceBook=store.loadAnnotations();
   const activeBook=reviewEvidence(evidenceBook,alignment);
   const { text: contextText, sizes } = draft ? {

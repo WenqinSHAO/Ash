@@ -32,6 +32,8 @@ if(!fs.existsSync(root+"/chat.json")) {
   const context=photoContext(messages,[21,22,23,24,25].map(id),"","-");
   assert.doesNotMatch(context,/office-chair/);
   assert.match(context,/kitchen door towards the kitchen window/);
+  assert.equal(items.get("ref-0017").note.anchor.spot,"spot-0017");
+  assert.match(photoContext(messages,[],"Check spot-0017","-"),/ref-0017/);
   const unrelated=photoContext(messages,[],"Add a lamp.","-");
   assert.equal(unrelated,"");
   console.log({through:messages[end].id,photos:items.size,anchors:expected.size,portrait,landscape:23-portrait,

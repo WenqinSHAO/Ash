@@ -23,6 +23,12 @@ The thumbnail keeps the original angle if you move. Undo removes the last stroke
 Ash receives the marked frame and the 2D coordinates. The drawing stays with
 the message and leaves the reference library and geometry unchanged.
 
+When a photo is described as taken from a selected pin, its place gets
+a name such as `spot-0017` in References. Mention the name in later chats or
+say “Taken from spot-0017” when adding another photo. Each photo can have its
+own adjusted camera. Expand the photo context to see the horizontal distance
+between the camera and the original pin.
+
 Reference geometry can rotate boxes on PNG, JPEG, GIF and WebP images. Flat
 colour fitting uses the built-in RGB(A) PNG reader. Static JPEG and WebP
 colour fitting optionally uses a local Python 3 with Pillow available to

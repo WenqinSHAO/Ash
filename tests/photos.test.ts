@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {capturePhotos,photoIndex,photoContext} from "../src/agent/photos.ts";
+import {capturePhotos,namePhotoPlaces,photoIndex,photoContext,photoEvidence} from "../src/agent/photos.ts";
 import {photoSize} from "../src/agent/photo-size.ts";
 import type {ChatMessage} from "../src/store/project.ts";
 import {createWorld,addObject,placeInstance} from "../src/core/model.ts";
@@ -20,6 +20,24 @@ test("photo hints follow explicit names, preserve picked coordinates and omit un
   const book=photoIndex([m,{...note("Actually standing.",["ref-0001"]),role:"assistant"},
     {...note("Taken from the other side"),planSubtaskId:"a"},note("Maybe taken elsewhere?")]);
   assert.equal(book.size,3);
+  assert.equal(book.get("ref-0001")?.note?.anchor?.spot,"spot-0001");
+  const pair={...m,text:"ref-0004 from pin 3. ref-0005 from pin 3.",id:"second"};
+  const named=namePhotoPlaces([m],capturePhotos(pair));
+  assert.deepEqual(named.map(n=>n.anchor?.spot),["spot-0004","spot-0004"]);
+  assert.equal(capturePhotos(pair)[0].anchor?.spot,undefined);
+  const old=[m,{...pair,photoNotes:named}];
+  const reuse=namePhotoPlaces(old,capturePhotos(note("Taken from spot-0004",["ref-0006"])));
+  assert.equal(reuse[0].anchor?.spot,"spot-0004");
+  assert.equal(namePhotoPlaces(old,capturePhotos(note("Taken towards spot-0004")))[0].anchor,undefined);
+  assert.equal(namePhotoPlaces(old,capturePhotos(m))[0].anchor?.spot,"spot-0001-2");
+  const ctxSpot=photoContext(old,[],"Check spot-0004","s");
+  assert.match(ctxSpot,/ref-0004/);
+  assert.match(ctxSpot,/ref-0005/);
+  assert.doesNotMatch(ctxSpot,/ref-0001/);
+  const estimate=photoEvidence({note:reuse[0],estimate:{ref:"ref-0006",reason:"edges",uncertainty:"depth",snapshot:"s",
+    index:0,runId:"r",revision:7,camera:{projection:"perspective",eyeMetres:[3.3,2.4,1.6],yaw:0,pitch:0,fov:60,width:400,height:300}}},"s");
+  assert.equal(estimate?.ashEstimate?.offsetXYM,.5);
+  assert.deepEqual(estimate?.observation?.anchor?.pointM,[3,2,.075]);
   assert.deepEqual(book.get("ref-0001")?.note?.anchor?.pointM,[3,2,.075]);
   assert.equal(book.get("ref-0001")?.note?.framing,"wide angle");
   assert.equal(book.get("ref-0002")?.note?.anchor?.revision,7);

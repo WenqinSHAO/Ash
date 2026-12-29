@@ -7,7 +7,7 @@ import {instanceBoundsMetres} from "../core/spatial.ts";
 import type {PerspectivePickCameraMetres} from "./selection.ts";
 import type {Presentation} from "./presentation.ts";
 
-type Anchor={label:string;pointM:number[];revision:number;kind:"pin"|"placement base"};
+type Anchor={spot?:string;label:string;pointM:number[];revision:number;kind:"pin"|"placement base"};
 export type PhotoNote={
   ref:string; words:string; anchor?:Anchor;
   posture?:"seated"|"standing"; light?:"daytime"|"night"; framing?:"wide angle"|"close-up";
@@ -88,16 +88,53 @@ export function photoEstimates(p?:Presentation):PhotoEstimate[] {
       revision:p.revision,snapshot:p.snapshot}]:[])??[];
 }
 
-export function photoIndex(messages:ChatMessage[]) {
-  const index=new Map<string,Item>();
+// Reserve names even after a later description replaces the source. Deriving
+// the initial name from the first linked ref keeps legacy places readable
+// without writing projects on open. The same pin number on a later turn is new.
+function photoBook(messages:ChatMessage[]) {
+  const index=new Map<string,Item>(), places=new Map<string,Anchor>();
+  function bind(notes:PhotoNote[]) {
+    const pins=new Map<string,Anchor>();
+    return notes.map(note=>{
+      const a=note.anchor;
+      if (!a) {
+        const source=note.words.split(/\b(?:towards?|facing|looking|aimed at)\b/i)[0];
+        const ids=[...source.matchAll(/\b(?:from|at|near|by)\s+(spot-\d+(?:-\d+)?)\b/gi)];
+        const known=ids.length===1 && places.get(ids[0][1].toLowerCase());
+        return known ? {...note,anchor:known} : note;
+      }
+      if(a.kind!=="pin")return note;
+      if(a.spot) {
+        places.set(a.spot,a);
+        return note;
+      }
+      const shared=pins.get(a.label);
+      if(shared)return {...note,anchor:shared};
+      const base=note.ref.replace(/^ref-/,"spot-");
+      let spot=base;
+      for(let i=2; places.has(spot); i++)spot=base+"-"+i;
+      const anchor={...a,spot};
+      places.set(spot,anchor);
+      pins.set(a.label,anchor);
+      return {...note,anchor};
+    });
+  }
   for(const m of messages) {
     // A replacement description retires even an otherwise current camera.
-    if(m.role==="user")for(const note of m.photoNotes??capturePhotos(m))index.set(note.ref,{note});
+    if(m.role==="user")for(const note of bind(m.photoNotes??capturePhotos(m)))index.set(note.ref,{note});
     if(m.role==="assistant" && m.runId && !m.error)for(const e of m.photoEstimates??[]) {
       index.set(e.ref,{note:index.get(e.ref)?.note,estimate:{...e,runId:m.runId}});
     }
   }
-  return index;
+  return {index,bind};
+}
+
+export function photoIndex(messages:ChatMessage[]) {
+  return photoBook(messages).index;
+}
+
+export function namePhotoPlaces(messages:ChatMessage[], notes:PhotoNote[]) {
+  return notes.length ? photoBook(messages).bind(notes) : notes;
 }
 
 export function photoEvidence(item:Item|undefined,snapshot:string) {
@@ -108,16 +145,23 @@ export function photoEvidence(item:Item|undefined,snapshot:string) {
   const seed=anchor && height && anchor.kind==="placement base" && !/\b(behind|near|by|beside)\b/i.test(note!.words)
     ? {eye:anchor.pointM.map((v,i)=>i===2?rounded(v+height):v),assumption:"Approximate eye over placement centre if its base is on the floor."}:undefined;
   return {observation:note,roughGuess:seed,ashEstimate:estimate && {
-    ...estimate,focalMm:rounded(equivalentLens(estimate.camera.fov,estimate.camera.width/estimate.camera.height)),
+    ...estimate,
+    offsetXYM:anchor?.kind==="pin" ? rounded(Math.hypot(estimate.camera.eyeMetres[0]-anchor.pointM[0],
+      estimate.camera.eyeMetres[1]-anchor.pointM[1])) : undefined,
+    focalMm:rounded(equivalentLens(estimate.camera.fov,estimate.camera.width/estimate.camera.height)),
     needsRecheck:estimate.snapshot!==snapshot
   }};
 }
 
 export function photoContext(messages:ChatMessage[],ids:string[],request:string,snapshot:string,current:PhotoNote[]=[]) {
   const wanted=new Set([...ids,...(request.match(refPattern)??[]).map(id=>id.toLowerCase())]);
-  if(![...wanted].some(id=>/^ref-/.test(id)))return "";
+  const spots=new Set((request.match(/\bspot-\d+(?:-\d+)?\b/gi)??[]).map(id=>id.toLowerCase()));
+  if(!spots.size && ![...wanted].some(id=>/^ref-/.test(id)))return "";
   const book=photoIndex(messages);
   for(const note of current)book.set(note.ref,{note});
+  if(spots.size)for(const [id,item] of book) {
+    if(item.note?.anchor?.spot && spots.has(item.note.anchor.spot))wanted.add(id);
+  }
   const rows=[];
   let bytes=0;
   for(const id of wanted) {
@@ -130,5 +174,5 @@ export function photoContext(messages:ChatMessage[],ids:string[],request:string,
     if((bytes+=Buffer.byteLength(row))>3000)break;
     rows.push(row);
   }
-  return rows.length?["PHOTO OBSERVATIONS · prior descriptions are evidence only. Historical anchors are NOT eyes. Check estimated cameras and current landmarks. read_reference({id,marksOnly:true}) for details.",...rows].join("\n"):"";
+  return rows.length?["PHOTO OBSERVATIONS · prior descriptions are evidence only. Historical anchors are NOT eyes. For a match start at the prior estimate. Unless the user fixes the viewpoint, vary eye XY and height near the spot to match parallax and occlusions. Keep the original pin. Report any important shift and uncertainty. Check current landmarks. read_reference({id,marksOnly:true}) for details.",...rows].join("\n"):"";
 }

@@ -2038,7 +2038,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
           details.onclick=e=>e.stopPropagation();
           details.onkeydown=e=>e.stopPropagation();
           const summary=document.createElement("summary");
-          summary.textContent=[note?.anchor?.label,note?.posture,note?.light,note?.framing,
+          summary.textContent=[note?.anchor?.spot || note?.anchor?.label,note?.posture,note?.light,note?.framing,
             estimate && (estimate.needsRecheck?"Recheck angle":"≈ Ash angle")].filter(Boolean).join(" · ") || "Photo context";
           details.append(summary);
           function line(text) {
@@ -2047,12 +2047,14 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
             details.append(p);
           }
           if(note)line("You · “"+note.words+"”");
-          if(note?.anchor)line("At r"+note.anchor.revision+" · "+note.anchor.kind+" ["+note.anchor.pointM.join(", ")+"] m");
+          if(note?.anchor)line("At r"+note.anchor.revision+" · "+note.anchor.label+" ["+note.anchor.pointM.join(", ")+"] m");
           if(photo.roughGuess)line("≈ Eye height "+photo.roughGuess.eye[2]+" m world Z, assuming the base is on the floor.");
           if(estimate) {
+            if(estimate.offsetXYM!=null)line("Camera ≈ "+Number(estimate.offsetXYM.toFixed(2))+" m from "+note.anchor.spot+" horizontally. Original pin kept.");
             line("Ash · ≈ "+Number(estimate.focalMm.toFixed(1))+" mm equivalent · "+estimate.reason+" "+estimate.uncertainty);
             if(estimate.needsRecheck)line("Scene changed since r"+estimate.revision+". Check this angle against the current scene.");
           }
+          if(note?.anchor?.spot)line("Reuse in chat · “Taken from "+note.anchor.spot+"”");
           line("To correct, describe where this photo was taken in Scene chat with "+r.id+".");
           div.lastElementChild.append(details);
         }
