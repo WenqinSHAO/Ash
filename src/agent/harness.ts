@@ -461,7 +461,7 @@ function buildContextText(opts: {
   const previous=opts.history[previousIndex-1];
   const carried=previous?.role==="user" ? [...(previous.referenceIds ?? []),...(previous.text.match(/\bmark-\d+\b/g) ?? [])] : [];
   const references = [referenceText(store.listReferences(), attachedReferenceIds, request + "\n" + brief),
-    photoContext(opts.history,[...attachedReferenceIds,...carried],request,opts.baseSnapshot,opts.photoNotes),
+    photoContext(opts.history,[...attachedReferenceIds,...carried],request,opts.baseSnapshot,opts.photoNotes,()=>store.listViews()),
     markContext(opts.annotations,baseWorld,opts.focus,attachedReferenceIds,[request,...carried,...(opts.markHints ?? [])].join(" "))].filter(Boolean).join("\n");
   lines.push(references);
   const recent = planStep || revisingProposal || revisingPlan || opts.focus.targeted || selections.length || attachedReferenceIds.length

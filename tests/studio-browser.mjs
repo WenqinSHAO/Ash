@@ -321,6 +321,53 @@ try {
   await click("#tourClose");
   await until("tour.hidden && !vpStats.innerText.includes('fly')");
   assert.deepEqual(await run("vpStats.innerText.split(' · ').slice(2,5)"),beforeTour);
+  // Navigate the same 4 x 4 m room by map. Zooming preserves the
+  // world point under the cursor. Only settled crops need another render.
+  const mapClick=async (u,v)=>{
+    const point=await run("(()=>{const b=mapField.getBoundingClientRect();return {x:b.x+b.width*"+u+",y:b.y+b.height*"+v+"}})()");
+    for(const type of ["mousePressed","mouseReleased"])await send("Input.dispatchMouseEvent",{type,...point,button:"left",clickCount:1});
+  };
+  const topFrames=()=>run("performance.getEntriesByType('resource').filter(e=>e.name.includes('render?') && e.name.includes('w=768') && e.name.includes('elevation=90')).length");
+  await click("#mapToggle");
+  await until("!minimap.hidden && !mapGround.hidden && !!mapPins.querySelector('[data-status=Estimated]')");
+  const mapCount=await topFrames();
+  assert.ok(mapCount>0);
+  await click(".map-pin");
+  await until("!alignment.hidden && vpStats.innerText.includes('eye (0, 1.8, 2)') && !pinCamera.hidden");
+  assert(await run("minimap.hidden"),"photo comparison should initially leave the scene unobstructed");
+  await click("#mapToggle");
+  await click("#mapSize");
+  const pinCentreOnMap=()=>run("(()=>{const b=mapPins.firstChild.getBoundingClientRect();return {x:b.x+b.width/2,y:b.y+b.height/2}})()");
+  const fixed=await pinCentreOnMap();
+  for(let i=0;i<4;i++)await send("Input.dispatchMouseEvent",{type:"mouseWheel",...fixed,deltaX:0,deltaY:-100});
+  await until("performance.getEntriesByType('resource').some(e=>e.name.includes('w=640') && e.name.includes('elevation=90'))");
+  const afterZoom=await pinCentreOnMap();
+  assert.ok(Math.hypot(fixed.x-afterZoom.x,fixed.y-afterZoom.y)<4);
+  const localScale=await run("mapScale.innerText");
+  await click("#mapPlus");
+  assert.notEqual(await run("mapScale.innerText"),localScale);
+  await click("#mapMinus");
+  assert.equal(await run("mapScale.innerText"),localScale);
+  await click("#mapFit");
+  await mapClick(.60,.50);
+  await until("vpStats.innerText.includes('eye (1, 1, 2)')");
+  assert.equal(await topFrames(),mapCount);
+  await click('#cameraModes [data-mode="walk"]');
+  await until("vpStats.innerText.includes('walk') && vpStats.innerText.includes('eye (1, 1, 1.65)')");
+  await mapClick(.5,.5);
+  await until("vpStats.innerText.includes('eye (0.5, 1, 1.65)')");
+  if(process.env.ASH_VIEW_TEST_SHOTS) {
+    const shot=await send("Page.captureScreenshot",{format:"png"});
+    fs.writeFileSync(path.join(process.env.ASH_VIEW_TEST_SHOTS,"map.png"),Buffer.from(shot.data,"base64"));
+  }
+  await mapClick(.025,.5);
+  await until("toast.innerText.includes('No clear floor')");
+  assert(await run("vpStats.innerText.includes('eye (0.5, 1, 1.65)')"));
+  await click("#mapSize");
+  await click("#tourClose");
+  await until("tour.hidden && !vpStats.innerText.includes('walk')");
+  await click("#mapHide");
+  assert(await run("minimap.hidden"));
   await click(".align-ref");
   await until("!alignment.hidden && alignment.querySelector('img').naturalWidth>0");
   await click("#newPair");
@@ -986,8 +1033,17 @@ try {
   await camera("walk");
   await until("vpStats.innerText.includes('walk') || vpStats.innerText.includes('fly')");
   await click("#hideMap button");
+  await until("!minimap.hidden && !mapGround.hidden && !!mapPins.querySelector('.map-pin')");
+  await click(".map-pin");
+  await until("!alignment.hidden && !pinCamera.hidden && vpStats.innerText.includes('fly')");
+  await click("#mapToggle");
+  await click("#pinCamera");
+  await until("!!mapPins.querySelector('[data-status=Pinned]')");
+  const confirmed=app.store.listViews().find(v=>v.photoLocation);
+  assert.equal(confirmed.referenceId,"ref-0001");
+  assert.deepEqual(confirmed.camera.eyeMetres,[0,1.8,2]);
   assert.deepEqual(errors,[]);
-  console.log("Studio passed · command completion, mentions, scene and scoped After sketches, lens and aspect controls, reference camera, resume private draft, OSM import, feature pick, read-only map overlay, reference geometry, scene picker, pin links, inline correction, comparison, search, reuse, citations, suggestions, move, copy, delete, drag, snap, contacts, collisions, undo, redo, brief, plan, Walk/Fly, time of day, opaque and transparent sky exports, lighting, lamp, fixture batch, agent lighting preview, stable stats, smoothing, bookmarks, overlay, PNG, scoped comment, picks, separate outlines, item comparison, accept, reject, step progression");
+  console.log("Studio passed · minimap, Fly and Walk travel, photo location confirmation, command completion, mentions, scene and scoped After sketches, lens and aspect controls, reference camera, resume private draft, OSM import, feature pick, read-only map overlay, reference geometry, scene picker, pin links, inline correction, comparison, search, reuse, citations, suggestions, move, copy, delete, drag, snap, contacts, collisions, undo, redo, brief, plan, Walk/Fly, time of day, opaque and transparent sky exports, lighting, lamp, fixture batch, agent lighting preview, stable stats, smoothing, bookmarks, overlay, PNG, scoped comment, picks, separate outlines, item comparison, accept, reject, step progression");
 } finally {
   ws?.close();
   chrome.kill();

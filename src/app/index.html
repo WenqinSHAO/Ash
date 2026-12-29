@@ -569,6 +569,54 @@
   #savedViews > div { display:flex; gap:4px; margin-bottom:5px; }
   #savedViews .open-view { flex:1; text-align:left; color:var(--text); overflow-wrap:anywhere; }
   #savedViews small { display:block; font:10px var(--mono); color:var(--muted); margin-top:3px; }
+  .viewport-body {position:relative}
+  #minimap {
+    position:absolute; right:10px; bottom:10px; z-index:4;
+    width:min(190px,42cqw,max(135px,37cqh)); max-height:96%; overflow:auto;
+    padding:5px; background:#24241ff5; border:1px solid #776e5c;
+    box-shadow:0 3px 0 #141411,0 6px 16px #0005;
+  }
+  #minimap .bar {display:flex;align-items:center;gap:3px}
+  #minimap button {padding:2px 5px; font-size:11px; line-height:15px; min-width:20px}
+  #minimap #mapHide {margin-left:auto}
+  #mapField {
+    position:relative; aspect-ratio:1; overflow:hidden; background:#191c1c;
+    cursor:crosshair; touch-action:none; margin:4px 0; isolation:isolate;
+  }
+  #mapGround {position:absolute; inset:0; width:100%; height:100%; image-rendering:pixelated; filter:saturate(.6) brightness(.8)}
+  #mapField::before {content:"";position:absolute;inset:0;background:linear-gradient(90deg,#ffffff0d 1px,transparent 1px),linear-gradient(#ffffff0d 1px,transparent 1px);background-size:25% 25%}
+  #mapEye {
+    pointer-events:none; position:absolute; width:19px; height:23px; z-index:2;
+    filter:drop-shadow(0 1px 2px #111);
+  }
+  #mapEye.outside {opacity:.55}
+  #mapField .map-pin {
+    position:absolute; transform:translate(-50%,-50%); padding:0;
+    width:19px; min-width:19px; height:19px; line-height:14px; color:#272019;
+    background:#f9c16e; box-shadow:0 0 0 1px #27231d,0 2px 3px #0009;
+    border:2px solid #ffdf9a; border-radius:50%; font:bold 11px var(--mono);
+  }
+  #mapField .map-pin[data-status=Source] {background:#44382c; color:#ffdf9a}
+  #mapField .map-pin[data-status=Previous] {background:#7d6044; color:white; border-style:dashed}
+  #mapField .map-pin[data-status=Pinned] {background:#9cd9ae;border-color:#dcffe8}
+  #mapField .map-pin:empty:after {content:"";display:block;width:7px;height:7px;background:currentColor;margin:auto}
+  #mapField .map-pin[style*="--turn"]:after {clip-path:polygon(50% 0,100% 100%,50% 78%,0 100%);transform:rotate(var(--turn))}
+  #mapField .map-pin:hover,#mapField .map-pin:focus {outline:2px solid white;z-index:3}
+  #mapScale,#mapNorth,#mapMessage {position:absolute;pointer-events:none;color:#eee;font:10px var(--mono);background:#201f1cbb}
+  #mapScale {bottom:3px;left:4px;width:25%;border-bottom:2px solid #fff;white-space:nowrap}
+  #mapNorth {top:2px;right:2px;padding:1px 3px}
+  #mapMessage {top:40%;left:0;right:0;text-align:center}
+  #mapHint {color:#bfc0b6;font-size:10px;margin-left:auto}
+  #mapChoices {position:absolute;inset:4px;overflow:auto;background:var(--panel);z-index:5}
+  #mapChoices button {display:flex;gap:5px;align-items:center;width:100%;margin-bottom:3px}
+  #mapChoices img {width:26px;height:26px;object-fit:cover}
+  #mapLegend {display:none;color:var(--muted);font:10px var(--mono);padding-top:5px}
+  #minimap.large #mapLegend {display:block}
+  #minimap.large {width:min(440px,93cqw,calc(96cqh - 85px))}
+  @container (max-width:390px) {
+    #minimap:not(.large) {width:106px}
+    #minimap:not(.large) #mapFit,#minimap:not(.large) #mapSlice,#minimap:not(.large) .bar:has(#mapPlus) {display:none}
+  }
   #viewPhoto { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; pointer-events:none; }
   #hidePhoto { position:absolute; top:6px; right:6px; color:var(--amber); background:#171717dc; font:11px var(--mono); }
   .walk-bar { background:var(--panel); gap:5px; padding:5px 10px; }
@@ -743,6 +791,7 @@
         <div class="row"><span id="tourCount"></span><strong id="tourTitle"></strong>
           <button id="tourPrev" aria-label="Previous view">‹</button><button id="tourNext" aria-label="Next view">›</button>
           <button class="primary" id="correctPairs" hidden>Correct pairs</button><button id="newPair" hidden>＋ New pair</button><button id="tourFocus" hidden>Focus pair</button><button id="tourHome">Reframe</button><button id="tourOverlay" hidden>Plan overlay</button><button id="tourHighlight">Hide focus</button>
+          <button id="pinCamera" hidden title="Use this perspective camera as the photo’s map location">Pin camera</button>
           <button id="tourClose" class="primary">Return to my view</button></div>
         <div id="tourLinks" hidden></div>
         <div id="tourDetail" hidden aria-live="polite"></div>
@@ -750,6 +799,7 @@
       </section>
       <div class="viewport-toolbar">
         <div class="seg" id="cameraModes"></div>
+        <button id="mapToggle" aria-controls="minimap" aria-expanded="false" title="Navigation map · photo locations and camera placement">Map</button>
         <button type="button" id="lightButton" aria-controls="lightTools" title="Lighting, atmosphere and edge smoothing">☀ Light</button>
         <button type="button" id="capturePng" title="Download the settled view · 1024 px long edge · no overlays">↓ PNG</button>
         <div class="seg" id="viewModes"></div>
@@ -793,6 +843,31 @@
         <div class="review-row" id="checkResults" aria-live="polite" hidden></div>
       </div>
       <div class="viewport-body">
+        <section id="minimap" hidden aria-label="Accepted scene navigation map">
+          <div class="bar">
+            <button id="mapSize">Expand</button>
+            <button id="mapFit" title="Fit the whole scene">Fit</button>
+            <button id="mapSlice" title="Hide roofs above current eye height">Cut</button>
+            <button id="mapHide" aria-label="Hide map">×</button>
+          </div>
+          <div id="mapField" title="Click to move · drag to pan · scroll to zoom · dots open photos">
+            <canvas id="mapGround" width="768" height="768" hidden></canvas>
+            <span id="mapNorth">↑ N</span><span id="mapScale"></span>
+            <div id="mapPins"></div>
+            <svg id="mapEye" viewBox="0 0 20 24" aria-label="Your camera">
+              <path d="M10 2 L18 21 L10 17 L2 21 Z" fill="#6ef2fa" stroke="#10252e" stroke-width="2"/>
+            </svg>
+            <span id="mapMessage" role="status"></span>
+          </div>
+          <div class="bar">
+            <button id="mapMinus" aria-label="Zoom out">−</button>
+            <button id="mapPlus" aria-label="Zoom in">+</button>
+            <button id="mapLocate" title="Centre on camera" aria-label="Centre on camera">◎</button>
+            <span id="mapHint"></span>
+          </div>
+          <div id="mapLegend"></div>
+          <div id="mapChoices" hidden></div>
+        </section>
         <div class="canvas-wrap">
           <canvas id="vpCanvas" width="800" height="600"></canvas>
           <img id="viewPhoto" hidden alt="" />
@@ -886,6 +961,7 @@
 <div id="lightbox"><img id="lightboxImg" alt="" /></div>
 
 <script type="module">
+import { createMinimap } from "/minimap.js";
 import { setupMentions, markMentions } from "/mentions.js";
 import { createMaps } from "/maps.js";
 import { createAlignment,matchCard } from "/alignment.js";
@@ -2066,12 +2142,13 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
           div.lastElementChild.append(details);
         }
         div.lastElementChild.append(count,align);
-        if(photo?.ashEstimate) {
+        const pinned=d.views.find(v=>v.photoLocation && v.referenceId===r.id);
+        if(pinned || photo?.ashEstimate) {
           const match=document.createElement("button");
           match.className="align-ref photo-angle";
-          match.textContent=photo.ashEstimate.needsRecheck?"Try old angle":"View from here";
+          match.textContent=pinned?"Pinned view":photo.ashEstimate.needsRecheck?"Try old angle":"View from here";
           match.onkeydown=e=>e.stopPropagation();
-          match.onclick=e=>{e.stopPropagation();openTour(undefined,0,r,undefined,photo.ashEstimate)};
+          match.onclick=e=>{e.stopPropagation();openTour(undefined,0,r,undefined,pinned || photo.ashEstimate)};
           div.lastElementChild.append(match);
         }
         div.addEventListener("click", () => inspectReference(r));
@@ -2913,6 +2990,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     }
     refs.value = pairedRef;
     showReference();
+    $("pinCamera").disabled=viewBusy || !!d.activeRun;
     if (state.tab !== "views") return;
     $("saveView").disabled = viewBusy || !!d.activeRun;
     const list = $("savedViews");
@@ -2951,8 +3029,10 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
         body:JSON.stringify({...change,projectId:project.id,snapshotId:revision.snapshotId})});
       if (state.data.project.id !== project.id) return;
       state.data.views = result.views;
+      minimap.refresh();
+      if(state.tab==="references")renderSidebar();
       if (change.action === "save") {
-        $("viewName").value = "";
+        if (!change.photoLocation) $("viewName").value = "";
         toast("Saved view · "+change.name);
       }
     } catch (e) { toast(e.message,true); }
@@ -2997,6 +3077,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     const view=tour.views[index];
     $("tour").hidden=false;
     $("tourTitle").textContent=view.title;
+    $("pinCamera").hidden=state.cameraMode!=="walk" || !view.alignment?.ref;
     const registration=view.alignment && view.registration?.ref===view.alignment.ref ? view.registration : null;
     $("tourOverlay").hidden=!registration;
     $("tourOverlay").textContent="Plan overlay";
@@ -3005,6 +3086,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     $("tourNotes").open=!linked || $("tourReason").textContent.length<260;
     $("tourNotes").querySelector("summary").hidden=!linked;
     alignment.show(view,tour);
+    minimap.refresh();
     $("tourCount").textContent=(tour.runId?"ASH · ":"REF · ")+(index+1)+"/"+tour.views.length;
     $("tourNext").hidden=$("tourPrev").hidden=tour.views.length<2;
     $("tourNext").disabled=index===tour.views.length-1;
@@ -3060,8 +3142,10 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       if(ref)Object.assign(data.views[0],current,{referenceId:undefined});
       // Reuse only the camera. Old scene links, lighting and marks cannot
       // assert a match on the new snapshot.
-      if(estimate)Object.assign(data.views[0],{camera:estimate.camera,clip:undefined,reviewClip:undefined,
-        title:ref.id+(estimate.needsRecheck?" · Previous angle · r"+estimate.revision:" · Approximate angle"),
+      if(estimate?.photoLocation)Object.assign(data.views[0],{camera:estimate.camera,clip:undefined,reviewClip:undefined,
+        title:ref.id+" · Pinned camera",reason:"Your saved photo position from revision "+estimate.revision+"."});
+      else if(estimate)Object.assign(data.views[0],{camera:estimate.camera,clip:undefined,reviewClip:undefined,
+        title:ref.id+(estimate.sourceOnly?" · Source pin":estimate.needsRecheck?" · Previous angle · r"+estimate.revision:" · Approximate angle"),
         reason:(estimate.needsRecheck?"Scene changed. Check this estimate again. ":"")+estimate.reason+" "+estimate.uncertainty});
       tour={...data,runId,prior:tour?.prior??current};
       showTourView(index,!!ref && !estimate);
@@ -3073,6 +3157,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     tour=null;
     $("tour").hidden=true;
     alignment.show(null,null);
+    minimap.refresh();
     if(!prior || !restore)return;
     state.walkFov=prior.fov;
     state.walkAspect=prior.aspect;
@@ -3198,6 +3283,71 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     return { local: true, cellMetres: data.cellMetres, min: data.min, dims: data.dims, bits };
   }
 
+  // Map moves are explicit camera moves. Retain the lens, heading and review
+  // scope, and never replace a failed Walk destination with a nearby room.
+  async function travelOnMap(x,y) {
+    if (placementEdit || markPick || pen || vp.dragging) return toast("Finish the current edit first.");
+    const p=state.walkPose;
+    if(state.cameraMode!=="walk" || !p) {
+      // First entry from Orbit has no flight altitude. Estimate ground locally
+      // since a terrain model's bounding box often starts below the street.
+      const id=++walkRequest, context=viewportContextKey();
+      let eyeZ=p ? p.footZ+p.eyeHeightM : 1.65;
+      if(!p) {
+        const preset=WALK_PRESETS.find(item=>item.id===state.walkPresetId) || WALK_PRESETS[0];
+        try {
+          const grid=await loadWalkGrid(x,y,0);
+          const start=navFindWalkStart(grid,{x,y},preset);
+          if(start)eyeZ=start.eyeZ;
+        } catch { /* Fly also works outside the collision grid. */ }
+        if(id!==walkRequest || context!==viewportContextKey())return;
+      }
+      const camera={eyeMetres:[x,y,eyeZ],yaw:p?.yaw??vp.nav?.yaw??0,pitch:p?.pitch??0,
+        fov:state.walkFov,width:state.walkAspect,height:1};
+      return enterWalkMode(true,false,{camera});
+    }
+    const id=++walkRequest;
+    let footZ=p.footZ;
+    if(state.walkCollide) {
+      const start=[p.x,p.y,p.footZ];
+      try {
+        const grid=await loadWalkGrid(x,y,footZ);
+        if(id!==walkRequest || p!==state.walkPose || p.x!==start[0] || p.y!==start[1] || p.footZ!==start[2])return;
+        const floor=navFloorHeight(grid,x,y,footZ+WALK_STEP_HEIGHT_M);
+        if(floor===null || navBodyCollides(grid,x,y,floor,p,0)) {
+          return toast("No clear floor there at this level. Choose another point or use Fly.",true);
+        }
+        state.walkGrid=grid;
+        footZ=floor;
+      } catch(e) { if(id===walkRequest)toast(e.message,true);return; }
+    }
+    state.walkKeys.clear();
+    state.walkPose={...p,x,y,footZ};
+    vp.meta=null;
+    requestViewport(false);
+  }
+
+  function visitMapPhoto({ref,match,anchor}) {
+    if(!match) {
+      const p=state.walkPose;
+      const [x,y,z]=anchor.pointM;
+      match={sourceOnly:true,reason:"Source location only. Height and direction are guesses. Adjust in Fly, then pin the camera.",
+        uncertainty:"",camera:{projection:"perspective",eyeMetres:[x,y,z+1.65],
+          yaw:p?.yaw??vp.nav?.yaw??0,pitch:0,fov:state.walkFov,width:480,height:360}};
+    }
+    return openTour(undefined,0,ref,undefined,match);
+  }
+
+  const minimap=createMinimap({state,vp,reviewFrame,travel:travelOnMap,visit:visitMapPhoto,toast});
+  $("pinCamera").onclick=()=>{
+    const ref=tour?.views[tour.index]?.alignment?.ref;
+    if(!ref || vp.mode!=="accepted" || state.cameraMode!=="walk")return;
+    const camera=settledCamera();
+    if(!camera)return;
+    void changeView({action:"save",name:ref+" · Photo position",mode:"fly",camera,
+      presetId:state.walkPresetId,referenceId:ref,opacity:.45,photoLocation:true});
+  };
+
   async function refreshWalkGrid(p, grid) {
     if (refreshingGrid) return;
     const pos = [p.x, p.y, p.footZ + 2];
@@ -3238,12 +3388,14 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   function renderCameraModeChrome() {
     if (state.data) renderViews();
     const walk = state.cameraMode === "walk";
+    minimap.refresh();
     document.body.classList.toggle("walk-mode", walk);
     const bar = $("walkBar");
     if (bar) bar.hidden = !walk;
     for (const b of $("cameraModes").querySelectorAll("button")) {
       b.classList.toggle("active", b.dataset.mode === (walk && !state.walkCollide ? "fly" : state.cameraMode));
     }
+    $("pinCamera").hidden=!walk || !tour?.views[tour.index]?.alignment?.ref || vp.mode!=="accepted";
     if (walk) {
       bar.querySelector(".walk-label").textContent = state.walkCollide ? "Walk" : "Fly";
       const toggle = $("walkModeToggle");
@@ -3716,6 +3868,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   }
 
   function requestViewport(fast) {
+    minimap.move();
     // A matched overlay is valid only at the inspected camera pose.
     const plan=tour?.views[tour.index];
     if(plan?.registration && pairedRef===plan.registration.ref && !$("tourOverlay").hidden) {

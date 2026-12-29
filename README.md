@@ -21,6 +21,22 @@ search current selections, references and photo locations. Pick with the
 arrow keys and Enter, or click. Escape dismisses the suggestions. A mention
 inserts the name without attaching another image.
 
+**Map** sits beside Orbit, Fly and Walk. It opens automatically in Fly and
+Walk. Scroll over a point or use + and − to zoom. Drag to pan, use Fit to see
+the whole scene, or ◎ to centre on your camera. Expand gives more room and
+Cut hides roofs above the current eye height. The cyan arrow shows your heading.
+
+Click open ground to move. Fly keeps its altitude. Walk checks the accepted
+floor and headroom at the selected point. From Orbit a map click enters Fly.
+The map shows accepted geometry even during proposal review.
+
+Photo markers open the reference alongside the scene. A number groups nearby
+photos. A square marks an approximate source, a gold arrow an estimated
+camera, and green a camera you pinned. After adjusting a comparison in Fly,
+choose **Pin camera** to save that photo’s viewpoint. Delete its entry in
+Views to revert to Ash’s estimate or the original source. During comparison
+the map tucks away until you press Map again.
+
 **Sketch a correction** in the viewport next to Area. Draw up to four strokes
 over the scene or a proposal’s After view, then describe what they mean in chat.
 For example, “Follow this curve on both sides. Keep the base almost vertical.”

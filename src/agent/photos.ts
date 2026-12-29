@@ -1,6 +1,6 @@
 // Reference observations travel with the source message. Old projects can
 // recover them in memory from picks resolved at send time, without migration.
-import type {ChatMessage} from "../store/project.ts";
+import type {ChatMessage,SavedView} from "../store/project.ts";
 import type {World} from "../core/model.ts";
 import {equivalentLens} from "../core/camera.ts";
 import {instanceBoundsMetres} from "../core/spatial.ts";
@@ -137,14 +137,16 @@ export function namePhotoPlaces(messages:ChatMessage[], notes:PhotoNote[]) {
   return notes.length ? photoBook(messages).bind(notes) : notes;
 }
 
-export function photoEvidence(item:Item|undefined,snapshot:string) {
-  if(!item)return;
-  const {note,estimate}=item;
+export function photoEvidence(item:Item|undefined,snapshot:string,location?:SavedView) {
+  const pinnedCamera=location?.photoLocation && location.camera.projection==="perspective" ?
+    {camera:location.camera,revision:location.revision} : undefined;
+  if(!item && !pinnedCamera)return;
+  const {note,estimate}=item??{};
   const anchor=note?.anchor;
   const height=note?.posture==="seated"?1.2:note?.posture==="standing"?1.6:undefined;
   const seed=anchor && height && anchor.kind==="placement base" && !/\b(behind|near|by|beside)\b/i.test(note!.words)
     ? {eye:anchor.pointM.map((v,i)=>i===2?rounded(v+height):v),assumption:"Approximate eye over placement centre if its base is on the floor."}:undefined;
-  return {observation:note,roughGuess:seed,ashEstimate:estimate && {
+  return {observation:note,roughGuess:seed,pinnedCamera,ashEstimate:estimate && {
     ...estimate,
     offsetXYM:anchor?.kind==="pin" ? rounded(Math.hypot(estimate.camera.eyeMetres[0]-anchor.pointM[0],
       estimate.camera.eyeMetres[1]-anchor.pointM[1])) : undefined,
@@ -153,7 +155,7 @@ export function photoEvidence(item:Item|undefined,snapshot:string) {
   }};
 }
 
-export function photoContext(messages:ChatMessage[],ids:string[],request:string,snapshot:string,current:PhotoNote[]=[]) {
+export function photoContext(messages:ChatMessage[],ids:string[],request:string,snapshot:string,current:PhotoNote[]=[],views:()=>SavedView[]=()=>[]) {
   const wanted=new Set([...ids,...(request.match(refPattern)??[]).map(id=>id.toLowerCase())]);
   const spots=new Set((request.match(/\bspot-\d+(?:-\d+)?\b/gi)??[]).map(id=>id.toLowerCase()));
   if(!spots.size && ![...wanted].some(id=>/^ref-/.test(id)))return "";
@@ -162,17 +164,18 @@ export function photoContext(messages:ChatMessage[],ids:string[],request:string,
   if(spots.size)for(const [id,item] of book) {
     if(item.note?.anchor?.spot && spots.has(item.note.anchor.spot))wanted.add(id);
   }
+  const pinned=new Map(views().filter(v=>v.photoLocation).map(v=>[v.referenceId,v]));
   const rows=[];
   let bytes=0;
   for(const id of wanted) {
-    const item=photoEvidence(book.get(id),snapshot);
+    const item=photoEvidence(book.get(id),snapshot,pinned.get(id));
     if(!item)continue;
-    const e=item.ashEstimate;
+    const e=item.pinnedCamera ? undefined : item.ashEstimate;
     const row=JSON.stringify({ref:id,...item.observation,roughEyeGuessM:item.roughGuess?.eye,
-      ashEstimate:e && {eye:e.camera.eyeMetres,yaw:e.camera.yaw,pitch:e.camera.pitch,fov:e.camera.fov,
+      pinnedCamera:item.pinnedCamera,ashEstimate:e && {eye:e.camera.eyeMetres,yaw:e.camera.yaw,pitch:e.camera.pitch,fov:e.camera.fov,
         focalMm:e.focalMm,frame:[e.camera.width,e.camera.height],revision:e.revision,needsRecheck:e.needsRecheck}});
     if((bytes+=Buffer.byteLength(row))>3000)break;
     rows.push(row);
   }
-  return rows.length?["PHOTO OBSERVATIONS · prior descriptions are evidence only. Historical anchors are NOT eyes. For a match start at the prior estimate. Unless the user fixes the viewpoint, vary eye XY and height near the spot to match parallax and occlusions. Keep the original pin. Report any important shift and uncertainty. Check current landmarks. read_reference({id,marksOnly:true}) for details.",...rows].join("\n"):"";
+  return rows.length?["PHOTO OBSERVATIONS · prior descriptions are evidence only. Historical anchors are NOT eyes. Use the player’s pinnedCamera when present. Otherwise start at the prior estimate. Unless the user fixes the viewpoint or pins a camera, vary eye XY and height near the spot to match parallax and occlusions. Keep the original pin. Report any important shift and uncertainty. Check current landmarks. read_reference({id,marksOnly:true}) for details.",...rows].join("\n"):"";
 }

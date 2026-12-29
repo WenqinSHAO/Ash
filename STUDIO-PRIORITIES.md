@@ -6,7 +6,7 @@ Ash helps someone turn a glimpse, sketch or idea into a place with character. A 
 
 The first pass covers scene and proposal sketches, remaining query counts, photo decoding, web photo reuse, named photo pins, camera offsets and composer suggestions. Replaying all four rejected colour fits now yields four enclosing boxes. Three have less than 22% fill, which makes the visual check important. The apartment replay recovers 23 observations and 14 anchors without rewriting history. These are checks on the tools. Measure actual editing outcomes in the next sessions.
 
-Next up is the photo map. After that, assess cross-turn camera reuse and mid-turn guidance. Treat a confirmed camera as a player decision, separate from an inferred pose. Keep stored reference IDs and original source pins intact.
+The map now shows photo sources, estimates and explicitly pinned cameras. It reuses the accepted overview while navigating and refines a local crop after zoom settles. In a Saint-Louis r90 browser replay, ten wheel steps around the cathedral required one additional crop and separated a three-photo cluster. Next assess cross-turn render reuse and mid-turn guidance. Treat a confirmed camera as a player decision, separate from an inferred pose. Keep stored reference IDs and original source pins intact.
 
 ## Priorities and rationale
 

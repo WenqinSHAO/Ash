@@ -101,6 +101,14 @@ test("a point can project perfectly while obstructed",()=>{
   assert.deepEqual(result.points[2].first,{id:"wall#1",beforePointM:1});
 });
 
+test("player-pinned cameras are only recalled for a referenced photo, ahead of Ash guesses",()=>{
+  const saved=()=>[{id:"view",name:"Door",mode:"fly" as const,photoLocation:true,referenceId:"ref-0003",revision:9,
+    camera:{projection:"perspective" as const,eyeMetres:[3,5,1.6] as [number,number,number],yaw:75,pitch:-1,fov:65,width:400,height:300}}];
+  assert.equal(photoContext([],[],"Add a lamp","s",[],()=>{throw Error("unrelated")}),"");
+  assert.equal(photoContext([],["ref-0002"],"","s",[],saved),"");
+  assert.match(photoContext([],["ref-0003"],"","s",[],saved),/"pinnedCamera".*"yaw":75/);
+});
+
 test("WebP framing reads extended, lossy and lossless sizes without a decoder",()=>{
   for (const kind of ["VP8X","VP8 ","VP8L"]) {
     const b=Buffer.alloc(30);

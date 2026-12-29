@@ -1472,6 +1472,15 @@ test("project viewpoints persist separately from scene history and reject invali
     assert.equal((await save({action:"remove",id:views[0].id})).status,200);
     assert.equal((await save({action:"remove",id:views[0].id})).status,404);
     assert.deepEqual((await state()).views,[views[1]]);
+    assert.equal((await save({photoLocation:true})).status,400);
+    assert.equal((await save({...linked,mode:"orbit",camera:orbit,photoLocation:true})).status,400);
+    assert.equal((await save({...linked,photoLocation:true})).status,200);
+    assert.equal((await save({...linked,photoLocation:true,camera:{...camera,yaw:25}})).status,200);
+    const pins=(await state()).views;
+    assert.equal(pins.length,2);
+    assert.equal(pins[1].photoLocation,true);
+    assert.equal(pins[1].camera.yaw,25);
+    assert.deepEqual(pins[0],views[1]);
   } finally { await app.close(); }
 });
 

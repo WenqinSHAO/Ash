@@ -219,6 +219,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
   const cameraModule = stripTypeScriptTypes(fs.readFileSync(path.join(HERE, "../core/camera.ts"), "utf8"));
   const walkModule = stripTypeScriptTypes(fs.readFileSync(path.join(HERE, "../core/walk.ts"), "utf8"));
   const geometryModule = stripTypeScriptTypes(fs.readFileSync(path.join(HERE,"../core/reference-geometry.ts"),"utf8"));
+  const minimapModule=fs.readFileSync(path.join(HERE,"minimap.js"),"utf8");
   const mentionsModule=fs.readFileSync(path.join(HERE,"mentions.js"),"utf8");
   const mapsModule=fs.readFileSync(path.join(HERE,"maps.js"),"utf8");
   const pairModule=fs.readFileSync(path.join(HERE,"pair-review.js"),"utf8");
@@ -1080,6 +1081,10 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         sendJson(res,200,{revision:store.info().currentRevision,calibration:report.calibration,rows:report.rows,frame});
         return;
       }
+      if(url.pathname==="/minimap.js") {
+        res.writeHead(200,{"Content-Type":"text/javascript","Cache-Control":"no-store"});
+        res.end(minimapModule);return;
+      }
       if(url.pathname==="/mentions.js") {
         res.writeHead(200,{"Content-Type":"text/javascript","Cache-Control":"no-store"});
         res.end(mentionsModule);return;
@@ -1382,7 +1387,14 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         }
         const {lighting,quality} = presentation(body.lighting,body.quality);
         if (quality === "full") throw new HttpError(400, "Full sampling is for export only");
+        if (body.photoLocation===true) {
+          if (!referenceId || camera.projection!=="perspective") throw new HttpError(400,"Pin a perspective view with a photo.");
+          // Only an explicit pin replaces the map position. Preserve other bookmarks.
+          const index=views.findIndex(v=>v.photoLocation && v.referenceId===referenceId);
+          if(index>=0)views.splice(index,1);
+        }
         views.push({ id:newId("view"), name, camera, mode,
+          ...(body.photoLocation===true ? {photoLocation:true} : {}),
           lighting,quality,
           ...(mode !== "orbit" && preset ? {presetId:preset.id} : {}),
           ...(typeof referenceId === "string" && typeof opacity === "number" ? {referenceId,opacity} : {}),

@@ -63,6 +63,7 @@ export interface SavedView {
   mode: "orbit" | "walk" | "fly";
   presetId?: string;
   referenceId?: string;
+  photoLocation?: boolean;
   opacity?: number;
   revision: number;
 }

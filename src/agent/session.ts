@@ -936,7 +936,8 @@ export class TurnSession {
     const page=markPage(book,world,id,Number(args.offset ?? 0));
     const image=args.marksOnly===true ? undefined : this.store.referenceDataUrl(meta);
     if(image) this.seenReferences.add(id);
-    const photo=photoEvidence(photoIndex(this.store.loadChat().messages).get(id),this.store.snapshotId());
+    const photo=photoEvidence(photoIndex(this.store.loadChat().messages).get(id),this.store.snapshotId(),
+      this.store.listViews().find(v=>v.photoLocation && v.referenceId===id));
     return ok(JSON.stringify({...info,photo,...(page.total ? page : {})}),image);
   }
 
