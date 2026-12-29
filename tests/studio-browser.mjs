@@ -41,6 +41,9 @@ const turns = [
       code:'return placements.length===2 && scene.measure("red","blue").distance<2 ? ["Lamps too close"] : [];'}],
     ["procedures",{action:"watch",id:"pair-spacing@1"}],
     ["edit_scene", { ops:models.map((objectId,i) => ({ op:"place", id:objectId, objectId, at:[i,0,0] })) }],
+    ["interrupt",{}],
+  ],
+  [
     ["submit_proposal", { summary:"Two lights at opposite ends." }],
   ],
 ];
@@ -52,6 +55,7 @@ const app = await startAppServer({ projectDir:path.join(tmp,"studio"), backend:"
       const next = calls.shift();
       if (!next) return {content:answer,toolCalls:[],finish:"stop"};
       const [name,args] = next;
+      if(name==="interrupt")throw Error("Simulated interruption after placement.");
       return {content:"",finish:"tool_calls",toolCalls:[{id:"t"+calls.length,type:"function",
         function:{name,arguments:JSON.stringify(args)}}]};
     }};
@@ -405,6 +409,11 @@ try {
   await until("planActions.querySelector('button.primary:enabled') !== null");
   await click("#plansPanel summary");
   assert.ok(await run("!plansPanel.querySelector('button') && messages.clientHeight > 120 && plansPanel.getBoundingClientRect().bottom <= messages.getBoundingClientRect().top"));
+  await click("#planActions .primary");
+  await until("planActions.querySelector('button.primary:enabled')?.textContent.includes('Resume step')");
+  assert(await run("planActions.innerText.includes('Start fresh') && planActions.innerText.includes('4 edits')"));
+  assert.equal(app.store.listProposals().length,0);
+  assert.equal(app.store.loadCurrentWorld().instances.length,1);
   await click("#planActions .primary");
   await until("vpStats.innerText.includes('proposal preview') && reviewScope.options.length === 3");
   await until("messages.textContent.includes('Lamps too close') && messages.textContent.includes('1 needs attention')");
@@ -894,7 +903,7 @@ try {
   await until("vpStats.innerText.includes('walk') || vpStats.innerText.includes('fly')");
   await click("#hideMap button");
   assert.deepEqual(errors,[]);
-  console.log("Studio passed · OSM import, feature pick, read-only map overlay, reference geometry, scene picker, pin links, inline correction, comparison, search, reuse, citations, suggestions, move, copy, delete, drag, snap, contacts, collisions, undo, redo, brief, plan, Walk/Fly, time of day, opaque and transparent sky exports, lighting, lamp, fixture batch, agent lighting preview, stable stats, smoothing, bookmarks, overlay, PNG, scoped comment, picks, separate outlines, item comparison, accept, reject, step progression");
+  console.log("Studio passed · resume private draft, OSM import, feature pick, read-only map overlay, reference geometry, scene picker, pin links, inline correction, comparison, search, reuse, citations, suggestions, move, copy, delete, drag, snap, contacts, collisions, undo, redo, brief, plan, Walk/Fly, time of day, opaque and transparent sky exports, lighting, lamp, fixture batch, agent lighting preview, stable stats, smoothing, bookmarks, overlay, PNG, scoped comment, picks, separate outlines, item comparison, accept, reject, step progression");
 } finally {
   ws?.close();
   chrome.kill();

@@ -216,7 +216,7 @@ export function applyChangeToWorld(
  */
 export function buildPreviewWorld(
   accepted: World,
-  proposal: ProposalRecord,
+  proposal: Pick<ProposalRecord,"changes">,
   loadObject: ObjectLoader,
   strict = false,
 ): World {

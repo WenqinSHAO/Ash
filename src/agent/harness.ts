@@ -48,6 +48,7 @@ import {
   type PlannedSubtask,
 } from "./plan.ts";
 import { describeSelectionForContext, type SelectionGroup, type SelectionCameraMetres } from "./selection.ts";
+import {checkpointStep, readStepDraft, restoreStepDraft} from "./recovery.ts";
 import { TurnSession, type ToolResult, type TurnBudgets } from "./session.ts";
 import { correctionTool, buildObjectEditToolSchemas, buildToolSchemas, planTools, procedureTools, runWebFetch, runWebSearch } from "./tools.ts";
 
@@ -94,7 +95,7 @@ export interface RunAgentTurnOptions {
   revisingProposalId?: string;
   reviewChangeIds?: string[];
   /** Execute one approved step of a user-validated plan in this turn. */
-  planStep?: { planId: string; index: number; splitOnly?: boolean };
+  planStep?: { planId: string; index: number; splitOnly?: boolean; resumeRunId?: string };
   /** When the user requests changes to a pending plan, revise it in this turn. */
   revisingPlanId?: string;
   /** Sandboxed object-edit tab turn: edit only this model into a persistent candidate. */
@@ -151,7 +152,7 @@ ${opts.objectEdit ? "" : "- Use calculate to program repeated scene queries, mea
 - After submit_proposal, do not edit further. Finish the turn with one short, helpful final message (in the user's language) summarising what you did, key dimensions/assumptions, and that the proposal awaits review.
 - If the user only asks a question, wants a reference, or discusses ideas, answer in a final message without submitting a proposal.
 - If a tool returns an error, read it and fix your script/arguments. Do not repeat the same failing call. Each turn allows ${budgets.maxScripts} scripts, ${budgets.maxRenders} renders, ${budgets.maxReferences} new references, ${maxToolCalls} tool calls, ${maxSteps} model steps and ${maxTotalMs / 60_000} minutes. Ask clarifying questions in a plain final message if the request is truly ambiguous; otherwise make reasonable assumptions and state them.
-${opts.objectEdit ? "" : "- One final tool attempt is reserved for submit_proposal after edits, or save_artifact or eligible refine_step before editing an approved step. Submit within the model and time limits. Unsubmitted scene edits expire at the end of the turn. Never promise to submit them next turn."}
+${opts.objectEdit ? "" : "- One final tool attempt is reserved for submit_proposal after edits, or save_artifact or eligible refine_step before editing an approved step. Submit within the model and time limits. Only a submitted proposal reaches review. Never promise to submit unsubmitted changes next turn."}
 
 PHYSICAL UNITS, DENSITY AND METRES
 - The world is metric (1 world unit = 1 mm). Scene tools (edit_scene, render_view targets/clip) use METRES. Objects declare a density in voxels per metre; the agent chooses it per object.
@@ -721,12 +722,21 @@ async function executeTurn(opts: RunAgentTurnOptions): Promise<RunAgentTurnResul
   const selections = opts.selections?.length ? opts.selections : priorRequest?.selections ?? [];
   const modelRefs = (opts.modelRefs?.length ? opts.modelRefs : priorRequest?.modelRefs ?? []).filter(id => initialWorld.objects[id]);
 
+  const resumeRunId=opts.planStep?.resumeRunId;
+  let restored;
+  if (resumeRunId) {
+    const state=stepPlan?.steps[stepIndex];
+    if (!stepPlan || splitMode || revisingProposal || state?.status!=="running" ||
+        state.runId!==runId || state.previousRuns?.at(-1)!==resumeRunId)
+      throw Error("This draft does not match the current step attempt.");
+    restored=readStepDraft(store,stepPlan,stepIndex,resumeRunId,baseSnapshot,locked);
+  }
   const session = new TurnSession({
     store,
     runId,
     userText: stepSub ? stepSub.instruction : opts.userText,
     declined: declinedSuggestions(proposalsBefore),
-    promotions: revisingProposal?.changes.find(c => c.kind === "set_groups" && c.status === "pending")?.promotions,
+    promotions: restored?.changes.find(c=>c.kind==="set_groups")?.promotions ?? revisingProposal?.changes.find(c => c.kind === "set_groups" && c.status === "pending")?.promotions,
     modelRefs,
     baseRevision,
     baseWorld,
@@ -738,6 +748,23 @@ async function executeTurn(opts: RunAgentTurnOptions): Promise<RunAgentTurnResul
     budgets: opts.budgets,
   });
 
+  let savedChanges:number|undefined;
+  let checkpointFailed=false;
+  const checkpoint = () => {
+    if(!stepPlan || session.submitted || splitMode)return;
+    try {
+      savedChanges=checkpointStep(session,stepPlan,stepIndex,baseSnapshot);
+      checkpointFailed=false;
+    } catch {
+      checkpointFailed=true;
+      emit("error","Draft checkpoint failed","Earlier saved edits may still be recoverable. Continue to review if possible.");
+    }
+  };
+  if(restored) {
+    restoreStepDraft(session,restored);
+    checkpoint();
+    emit("info","Resuming private draft",restored.changes.length+" changes from "+restored.runId);
+  }
   if(alignment?.corrections)session.alignmentFeedback=alignment;
   for(const id of attachedIds) session.seenReferences.add(id);
   const geographic=!draft && (mapAudit || /\b(osm|openstreetmap|overpass|real.world|cityscape|geographic|georeferenc\w*|map|satellite|streets?|cathedral|neighbou?rhood|city|district|town|avenue|boulevard|urban|quartier|rue|ville)\b|地图|街区|街道|卫星/i.test(
@@ -787,6 +814,12 @@ async function executeTurn(opts: RunAgentTurnOptions): Promise<RunAgentTurnResul
 
   let comparison:RunRecord["comparison"];
   let prompt=contextText;
+  if(restored) {
+    prompt+="\nPRIVATE DRAFT RESTORED on the accepted scene above. Already applied in the draft only: "+
+      clipText(restored.changes.map(c=>c.summary).join("\n"),2600)+
+      "\nInspect the draft, compare with base and verify remaining work and support before submit_proposal. Do not duplicate these edits. Prior tool calls were not replayed. Use read_artifact for saved evidence.";
+    sizes.contextBytes=Buffer.byteLength(prompt);
+  }
   const extra=alignment ? alignmentContext(alignment,baseSnapshot,evidenceBook.marks)+"\n"+investigation({
     world:initialWorld,marks:activeBook.marks,focus,selections,feedback:alignment,snapshot:baseSnapshot,revision:baseRevision
   }) : draft || stepPlan || revisingPlan || revisingProposal || attachedIds.length>1 ? "" :
@@ -1062,6 +1095,8 @@ async function executeTurn(opts: RunAgentTurnOptions): Promise<RunAgentTurnResul
         result = { text: `Error: ${e instanceof Error ? e.message : String(e)}`, error: true };
       }
     }
+    if(!result.error && ["run_script","patch_script","edit_scene","organize_scene","apply_batch"].includes(name))
+      checkpoint();
     const ms = Date.now() - t0;
     const record: RunRecord["toolCalls"][number] = {
       index: recordedCalls.length + 1,
@@ -1307,17 +1342,26 @@ async function executeTurn(opts: RunAgentTurnOptions): Promise<RunAgentTurnResul
       budgetHint = draft ? "Return a single revise_mark preview or explain what is unclear." : inspecting ? "Finish the comparison with the available evidence." : splitMode ? "Call refine_step alone now." : planReason ? "Call plan_tasks now." : canSaveNotes() ?
         "Finish a read-only report. If notes are outstanding, use save_artifact({id,summary,rows}) now."+
           (canStillSplit()?" For unfinished construction call refine_step alone now.":"")+" Do not rush a simplified build." : `Ash budget — ${remaining} regular tool calls and ${stepsLeft} model steps left. ` +
-        "Submit ready edits now with submit_proposal. Disclose any unmet checks. Otherwise answer directly. Unsubmitted edits expire this turn.";
+        "Submit ready edits now with submit_proposal. Disclose any unmet checks. Otherwise report what remains unfinished.";
       emit("info", "Turn budget", budgetHint);
     }
   }
 
   const proposal = session.submitted;
   const proposalId = proposal?.id;
-  if (!proposal && !planCreatedId && (error || toolCallCount >= maxToolCalls || steps >= maxSteps)
+  if (!proposal && !planCreatedId && (stepPlan || error || toolCallCount >= maxToolCalls || steps >= maxSteps)
       && session.hasNewEdits()) {
-    error = (error ?? "The turn reached its budget.") + " No new proposal was saved. Unsubmitted edits did not carry over.";
+    if(stepPlan && (!savedChanges || checkpointFailed))checkpoint();
+    error = (error ?? (stepPlan ? "This step ended with unfinished edits." : "The turn reached its budget.")) +
+      " No new proposal was saved. " + (savedChanges ?
+        (checkpointFailed ? "Unsubmitted draft saved only through an earlier checkpoint. The latest edits could not be saved." :
+         "Unsubmitted draft saved privately ("+savedChanges+(savedChanges===1?" change":" changes")+"). Resume it from this step or retry from the accepted scene.") :
+        "Unsubmitted edits did not carry over.");
     answer = "";
+  }
+  if(stepPlan && (proposal || !error)) {
+    savedChanges=undefined;
+    try {store.clearStepDraft(stepPlan.id)} catch {emit("error","Could not clear obsolete draft")}
   }
   if (!answer) {
     if (proposal) answer = "I prepared a proposal for your review.";
@@ -1356,6 +1400,8 @@ async function executeTurn(opts: RunAgentTurnOptions): Promise<RunAgentTurnResul
   if(!draft)store.appendChatMessage(assistantMessage);
 
   const run: RunRecord = {
+    ...(client.diagnostics ? {diagnostics:{...client.diagnostics}} : {}),
+    ...(resumeRunId || savedChanges ? {stepDraft:{resumedFrom:resumeRunId,savedChanges}} : {}),
     ...(lightPreview && !error ? {lightPreview} : {}),
     id: runId,
     createdAt,
@@ -1752,6 +1798,7 @@ async function runObjectEditTurn(opts: RunAgentTurnOptions): Promise<RunAgentTur
   store.saveObjectEdit(record);
 
   const run: RunRecord = {
+    ...(client.diagnostics ? {diagnostics:{...client.diagnostics}} : {}),
     id: runId,
     createdAt,
     finishedAt: new Date().toISOString(),

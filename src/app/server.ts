@@ -20,6 +20,7 @@ import {
   webToolsEnabledFromEnv,
   type AgentClient,
 } from "../agent/deepseek.ts";
+import { readStepDraft } from "../agent/recovery.ts";
 import { changeBrief } from "../agent/context.ts";
 import { runAgentTurn, type ActivityEntry } from "../agent/harness.ts";
 import { canSplit, installRefinement, isResolvedStepStatus, planBlocker, planView, type PlanRecord, type PlanStepState } from "../agent/plan.ts";
@@ -307,11 +308,23 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
     const references = store.listReferences().map((r) => ({ ...r, ...counts.get(r.id), url: `/references/${r.filename}` }));
     const chat = store.loadChat();
     const proposalStatusById = new Map(proposals.map((p) => [p.id, p.status]));
+    const snapshotId=store.snapshotId();
+    const locks=pendingLockMap(proposals);
     const plans = store
       .listPlans()
       .slice()
       .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
-      .map((plan) => planView(plan, proposalStatusById));
+      .map(plan => {
+        reconcileRunning(plan,proposals);
+        const view=planView(plan,proposalStatusById);
+        const index=view.steps.findIndex(step=>step.status==="failed");
+        const runId=view.steps[index]?.runId;
+        if(!runId || view.status!=="approved")return view;
+        try {
+          const draft=readStepDraft(store,view,index,runId,snapshotId,locks);
+          return {...view,recovery:{index,runId,count:draft.changes.length,revision:draft.revision}};
+        } catch {return view}
+      });
     const objectEdits: Record<string, unknown> = {};
     for (const rec of store.listObjectEdits()) objectEdits[rec.objectId] = rec;
     const brief = store.loadBrief();
@@ -330,7 +343,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         currentRevision: info.currentRevision,
         maxRevision: info.maxRevision,
       },
-      revision: { snapshotId: store.snapshotId(), current: info.currentRevision, max: info.maxRevision, revisions: store.listRevisions() },
+      revision: { snapshotId, current: info.currentRevision, max: info.maxRevision, revisions: store.listRevisions() },
       world: { metersPerUnit: mpu, objects, instances, maxHeightM, groupCount: world.groups?.length ?? 0 },
       proposals: proposals.map(p => ({ ...p, reviewItems: reviewItems(p, world) })),
       plans:plans.map(p=>({...p,blockedBy:planBlocker(plans,p)})),
@@ -636,6 +649,23 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
     return { viewport, refIds, modelRefs, selectionGroups, alignment };
   }
 
+  // Opening a project must not write it. Reconcile an interrupted process
+  // on the in-memory copy, including the window just after durable submission.
+  function reconcileRunning(plan:PlanRecord,proposals:ProposalRecord[]) {
+    for(const [index,step] of plan.steps.entries()) {
+      if(step.status!=="running" || (activeRun?.planId===plan.id && activeRun.subtaskId===plan.subtasks[index].id))continue;
+      const proposal=step.runId && proposals.find(p=>p.runId===step.runId);
+      if(proposal) {
+        step.proposalId=proposal.id;
+        step.status="awaiting_review";
+        step.summary=clipServer(proposal.summary,500);
+      } else {
+        step.status="failed";
+        step.error="Step interrupted before review.";
+      }
+    }
+  }
+
   function planViewFor(plan: PlanRecord): PlanRecord {
     return planView(plan, proposalStatusMap());
   }
@@ -644,9 +674,10 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
     return text.length <= max ? text : text.slice(0, max) + "…";
   }
 
-  function launchPlanStep(req:http.IncomingMessage,plan: PlanRecord, index: number, splitOnly=false, viewport?:SelectionCameraMetres): string {
+  function launchPlanStep(req:http.IncomingMessage,plan: PlanRecord, index: number, splitOnly=false, viewport?:SelectionCameraMetres,resumeRunId?:string): string {
     const client=makeClient(req);
     const now = new Date().toISOString();
+    const runId = newId("run");
     const prev = plan.steps[index] ?? { status: "pending" as const };
     plan.steps[index] = {
       ...prev,
@@ -657,11 +688,10 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       error: undefined,
       proposalId: undefined,
       summary: undefined,
-      runId: undefined,
+      runId,
     };
     plan.updatedAt = now;
     store.savePlan(plan);
-    const runId = newId("run");
     activeRun = {
       id: runId,
       startedAt: now,
@@ -684,7 +714,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       runId,
       userText: plan.request.text,
       viewport,
-      planStep: { planId: plan.id, index, splitOnly },
+      planStep: { planId: plan.id, index, splitOnly, resumeRunId },
       client,
       webEnabled,
       onActivity: (entry) => {
@@ -1660,6 +1690,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       const body = await mutationBody(req);
       const raw = store.getPlan(planId);
       if (!raw) throw new HttpError(404, "plan not found");
+      if(raw.steps.some(s=>s.status==="running"))reconcileRunning(raw,store.listProposals() as ProposalRecord[]);
       if (typeof body.index==="number" && body.subtaskId!==undefined && raw.subtasks[body.index]?.id!==body.subtaskId) {
         throw new HttpError(409,"This step has changed. Refresh the plan.");
       }
@@ -1697,6 +1728,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
             step.finishedAt = now;
           }
         }
+        store.clearStepDraft(planId);
         raw.status = "cancelled";
         raw.updatedAt = now;
         store.savePlan(raw);
@@ -1754,7 +1786,16 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         }
         if (action==="split-step" && !canSplit(eff,target)) throw new HttpError(400,"This step cannot be split.");
         const viewport=action==="run-step" && body.viewport!==undefined ? messageContext(body).viewport : undefined;
-        const runId = launchPlanStep(req,raw, target, action==="split-step",viewport);
+        const source=body.resumeRunId;
+        if(source!==undefined) {
+          if(action!=="run-step" || typeof source!=="string" || !source || eff.steps[target].status!=="failed" ||
+              source!==eff.steps[target].runId || body.subtaskId!==eff.subtasks[target].id)
+            throw new HttpError(409,"This step attempt has changed. Refresh the plan.");
+          try {
+            readStepDraft(store,eff,target,source,store.snapshotId(),pendingLockMap(store.listProposals() as ProposalRecord[]));
+          } catch(e) {throw new HttpError(409,e instanceof Error?e.message:"Cannot resume this draft.")}
+        }
+        const runId = launchPlanStep(req,raw, target, action==="split-step",viewport,source);
         sendJson(res, 200, { ok: true, planId, runId, index: target });
         return;
       }

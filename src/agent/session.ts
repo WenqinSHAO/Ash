@@ -1189,7 +1189,7 @@ export class TurnSession {
     return this.diffChanges(this.initialWorld).length > 0;
   }
 
-  private diffChanges(from = this.baseWorld): Array<Omit<ProposalChange, "id" | "previews" | "status">> {
+  diffChanges(from = this.baseWorld): Array<Omit<ProposalChange, "id" | "previews" | "status">> {
     const out: Array<Omit<ProposalChange, "id" | "previews" | "status">> = [];
     const base = from.objects;
     const draft = this.objects;

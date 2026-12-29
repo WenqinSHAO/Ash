@@ -123,7 +123,24 @@ Ash can also split a step before editing. If DeepSeek truncates a reply
 during inspection, Ash can switch once to a short planning request within
 the remaining budget. A split can go one level deep. A failed split leaves
 the original step available. If a proposal was already submitted, review
-it first. Unsubmitted scene edits still expire when the turn ends.
+it first.
+
+**Recovering an interrupted plan step.** After a successful scene editing tool,
+Ash checkpoints the private changes in `workspace/drafts` against the exact
+accepted snapshot. **Resume step** starts a fresh model request with those
+changes and the saved workspace notes. It does not replay earlier calls or
+accept edits. **Start fresh** retries from accepted geometry. If the scene has
+changed, a target is locked by another proposal, or the failure predates
+checkpointing, only a regular retry is offered. A retry highlights any saved
+measurements from earlier attempts at this step. After submission, use normal
+proposal review. Unsubmitted edits in ordinary Scene requests and proposal
+comments still expire with the turn.
+
+Codex run records include structured diagnostics when available. They distinguish
+local idle and total timeouts, protocol or transport failures and explicit provider
+errors. Usage windows appear only when supplied by Codex. The five-minute idle
+clock runs while waiting for Codex, outside local tool execution. An idle timeout
+alone cannot identify the upstream cause.
 
 Plan steps can save small tables, measurements and audit findings in a
 workspace for that plan. To steer the handoff, try “Save a table of road

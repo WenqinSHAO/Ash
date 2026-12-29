@@ -61,6 +61,13 @@ for await(const line of createInterface({input:process.stdin})) {
       }
       continue;
     }
+    if(mode==="retry" || mode==="limit"){
+      reply({turn:{id:"turn"}});
+      notify("account/rateLimits/updated",{rateLimits:{primary:{usedPercent:72,windowDurationMins:300,resetsAt:999999999},credits:"private"}});
+      notify("error",{willRetry:mode==="retry",error:{message:"secret message",additionalDetails:"private data",
+        codexErrorInfo:mode==="limit"?"usageLimitExceeded":{responseStreamDisconnected:{httpStatusCode:503}}}});
+      continue;
+    }
     if(mode==="failed"){
       reply({turn:{id:"turn"}});
       notify("turn/completed",{turn:{id:"turn",status:"failed",error:{message:"unavailable"}}});
@@ -88,7 +95,7 @@ for await(const line of createInterface({input:process.stdin})) {
   } else throw Error("Unexpected RPC");
 }
 `,{mode:0o755});
-  const client=new CodexClient({executable,model:"gpt-6.3-astra",idleMs:mode==="hang"?100:5000});
+  const client=new CodexClient({executable,model:"gpt-6.3-astra",idleMs:mode==="hang"?100:mode==="retry"?800:5000});
   t.after(()=>client.close());
   return {client,dir};
 }
@@ -124,4 +131,24 @@ for (const [mode,message] of Object.entries({
 })) test("Codex fails closed on "+mode,async t=>{
   const {client}=fixture(t,mode);
   await assert.rejects(client.chat([{role:"system",content:"Ash"},{role:"user",content:"Inspect."}],[]),message);
+});
+
+test("Codex preserves safe retry and usage diagnostics on inactivity",async t=>{
+  const {client,dir}=fixture(t,"retry");
+  const store=ProjectStore.open(join(dir,"project"),{createIfMissing:true});
+  const result=await runAgentTurn({store,client,userText:"Inspect."});
+  assert.match(result.error!,/timed out.*responseStreamDisconnected.*503/);
+  const diag=store.getRun(result.runId)!.diagnostics!;
+  assert.equal(diag.failure,"idle");
+  assert.equal(diag.retries,1);
+  assert.equal(diag.idleMs,800);
+  assert.equal(diag.limits?.primary?.usedPercent,72);
+  assert.doesNotMatch(JSON.stringify(result.run),/secret message|private data|"private"/);
+});
+
+test("Codex terminal limit event fails immediately with a distinct error",async t=>{
+  const {client}=fixture(t,"limit");
+  await assert.rejects(client.chat([{role:"system",content:"Ash"},{role:"user",content:"Inspect."}],[]),/usageLimitExceeded/);
+  assert.equal(client.diagnostics.failure,"provider");
+  assert.equal(client.diagnostics.providerCode,"usageLimitExceeded");
 });

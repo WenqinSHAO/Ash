@@ -1601,3 +1601,108 @@ test("reference editor rejects stale writes and reuses identical uploads without
     assert.deepEqual((await read()).marks,[]);
   } finally { await app.close(); }
 });
+
+const roofRepair = [
+  {name:"save_artifact",args:{id:"joint",summary:"East seam measured",rows:{gap:{mm:132}}}},
+  {name:"run_script",args:{name:"tray-stop",density:50,code:'const s=stack({w:30,d:10,h:15});s.box([0,0,0],[29,9,14],"#45515e");return s;'}},
+  {name:"edit_scene",args:{ops:[{op:"place",objectId:"tray-stop",at:[133.6,265.6,19.468],anchor:"origin"}]}}
+];
+
+async function interruptedStep(dir:string) {
+  const app=await startAppServer({projectDir:dir,port:0,makeClient:()=>new ScriptedClient(roofRepair)});
+  try {
+    const {store}=app;
+    store.addRevision(store.loadCurrentWorld(),{reason:"Baseline"});
+    store.savePlan({id:"roof",createdAt:"now",updatedAt:"now",goal:"Roof",status:"approved",
+      request:{text:"Fit the roof.",referenceIds:[]},steps:[{status:"pending"}],
+      subtasks:[{id:"t5.c",title:"Join",instruction:"Check the returns and close any slot."}]});
+    const response=await fetch(app.url+"/api/plans/roof/run-step",{method:"POST",body:"{}"});
+    assert.equal(response.status,200);
+    const {runId}=await response.json();
+    await waitFor(async()=>store.getPlan("roof")!.steps[0].status==="failed"?true:null);
+    const run=store.getRun(runId)!;
+    assert.equal(run.stepDraft?.savedChanges,2);
+    assert.match(run.error!,/draft saved privately/);
+    assert.equal(store.listProposals().length,0);
+    assert.equal(store.loadCurrentWorld().instances.length,0);
+    assert.equal(store.loadStepDraft("roof")?.runId,runId);
+    assert.equal(fs.readdirSync(path.join(dir,"workspace","drafts","roof.json.blobs")).length,1);
+    assert.deepEqual(fs.readdirSync(path.join(dir,"objects")),[]);
+    return runId as string;
+  } finally {await app.close()}
+}
+
+test("recover a plan after placement and restart without replaying tools or accepting the draft",async()=>{
+  const dir=tempDir();
+  const source=await interruptedStep(dir);
+  const resumed=new ScriptedClient([
+    {name:"inspect_object",args:{objectId:"tray-stop"}},
+    {name:"render_view",args:{of:"draft",view:"top"}},
+    {name:"validate_scene",args:{}},
+    {name:"submit_proposal",args:{summary:"Review the recovered repair."}},"Review it."
+  ]);
+  const app=await startAppServer({projectDir:dir,port:0,makeClient:()=>resumed});
+  const get=async()=> (await (await fetch(app.url+"/api/state")).json()).plans[0];
+  const post=(resumeRunId:string)=>fetch(app.url+"/api/plans/roof/run-step",{
+    method:"POST",body:JSON.stringify({index:0,subtaskId:"t5.c",resumeRunId})});
+  try {
+    const {store}=app;
+    const plan=store.getPlan("roof")!;
+    plan.steps[0].status="running"; // process died before the final plan write
+    store.savePlan(plan);
+    assert.deepEqual((await get()).recovery,{index:0,runId:source,count:2,revision:2});
+    assert.equal((await post("different-attempt")).status,409);
+    assert.equal(resumed.seen.length,0);
+    const response=await post(source);
+    assert.equal(response.status,200);
+    const {runId}=await response.json();
+    await waitFor(async()=>store.getPlan("roof")!.steps[0].status==="awaiting_review"?true:null);
+    assert.match(JSON.stringify(resumed.seen[0]),/PRIVATE DRAFT RESTORED/);
+    assert.match(JSON.stringify(resumed.seen[0]),/tray-stop/);
+    assert.equal(store.getRun(runId)?.stepDraft?.resumedFrom,source);
+    assert.deepEqual(store.getRun(runId)?.toolCalls.filter(t=>t.error),[]);
+    assert.equal(store.loadStepDraft("roof"),null);
+    assert.deepEqual(fs.readdirSync(path.join(dir,"workspace","drafts")),[]);
+    assert.equal(store.planArtifacts("roof").length,1);
+    assert.equal(store.info().currentRevision,2);
+    assert.deepEqual(store.loadCurrentWorld().instances,[]);
+    const proposals=store.listProposals();
+    assert.equal(proposals.length,1);
+    const proposal=proposals[0] as unknown as import("../src/agent/changes.ts").ProposalRecord;
+    assert.equal(proposal.status,"pending");
+    assert.equal(proposal.changes.length,2);
+    assert.deepEqual(proposal.changes.find(c=>c.instance)?.instance?.origin,[133600,265600,19468]);
+    // Crash window after submission but before linking the review card.
+    plan.steps[0]={status:"running",runId};
+    store.savePlan(plan);
+    assert.equal((await get()).steps[0].proposalId,proposal.id);
+    assert.equal((await post(runId)).status,400);
+  } finally {await app.close()}
+});
+
+test("recovery respects pending locks, exact snapshots after undo, and start fresh",async()=>{
+  const dir=tempDir();
+  const source=await interruptedStep(dir);
+  const fresh=new ScriptedClient(["No further edits needed."]);
+  const app=await startAppServer({projectDir:dir,port:0,makeClient:()=>fresh});
+  const post=(resumeRunId?:string)=>fetch(app.url+"/api/plans/roof/run-step",{
+    method:"POST",body:JSON.stringify({index:0,subtaskId:"t5.c",resumeRunId})});
+  try {
+    const {store}=app;
+    const lock={id:"p-lock",runId:"other",status:"pending",createdAt:"now",summary:"other",
+      changes:[{id:"test",kind:"add_object",status:"pending",lock:{type:"object",id:"tray-stop"}}]};
+    store.saveProposal(lock);
+    assert.equal((await post(source)).status,409);
+    store.saveProposal({...lock,status:"rejected",changes:[]});
+    store.undo();
+    store.addRevision(store.loadCurrentWorld(),{reason:"Divergent history"});
+    assert.equal(store.info().currentRevision,2);
+    assert.equal((await post(source)).status,409);
+    assert.equal(fresh.seen.length,0);
+    assert.equal((await post()).status,200);
+    await waitFor(async()=>store.getPlan("roof")!.steps[0].status==="done"?true:null);
+    assert.doesNotMatch(JSON.stringify(fresh.seen[0]),/PRIVATE DRAFT RESTORED/);
+    assert.equal(store.loadStepDraft("roof"),null);
+    assert.equal(store.loadCurrentWorld().instances.length,0);
+  } finally {await app.close()}
+});

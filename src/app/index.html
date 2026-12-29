@@ -5173,19 +5173,32 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
             actions.append(btn);
           }
         } else if (next.kind === "run") {
-          const btn = document.createElement("button");
-          btn.type = "button";
-          btn.className = "primary";
           if(plan.steps[next.index-1]?.status==="partial") {
             const note=document.createElement("span");
             note.className="plan-hint";
             note.textContent="Step "+position(next.index-1)+" was only partly accepted.";
             actions.append(note);
           }
-          btn.textContent = `${next.retry ? "Retry" : "Run"} step ${position(next.index)}: ${clipText(plan.subtasks[next.index].title, 46)}`;
-          btn.disabled = busy;
-          btn.addEventListener("click", () => void planAction(plan.id, "run-step", { index: next.index, subtaskId:plan.subtasks[next.index].id }, btn));
-          actions.appendChild(btn);
+          const recovery = plan.recovery?.index === next.index ? plan.recovery : null;
+          const stepButton = (text, primary, extra={}) => {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            if (primary) btn.className = "primary";
+            btn.textContent = text;
+            btn.disabled = busy;
+            btn.onclick = () => void planAction(plan.id,"run-step",
+              {index:next.index, subtaskId:plan.subtasks[next.index].id, ...extra},btn);
+            actions.appendChild(btn);
+            return btn;
+          };
+          if (recovery) {
+            const resume = stepButton("Resume step " + position(next.index) + " · " + recovery.count +
+              (recovery.count===1 ? " edit" : " edits"), true, {resumeRunId:recovery.runId});
+            resume.title = "Continue the private draft on revision " + recovery.revision + ". You still review the proposal.";
+            stepButton("Start fresh",false).title = "Retry from the accepted scene without the saved edits";
+          } else {
+            stepButton(`${next.retry ? "Retry" : "Run"} step ${position(next.index)}: ${clipText(plan.subtasks[next.index].title, 46)}`, true);
+          }
           if (!plan.subtasks[next.index].parentId && plan.steps.length<24) {
             const split = document.createElement("button");
             split.type = "button";

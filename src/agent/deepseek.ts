@@ -27,7 +27,18 @@ export interface SearchItem {
   [key: string]: unknown;
 }
 
+export interface ProviderDiagnostics {
+  failure?:"idle"|"deadline"|"transport"|"provider"|"authorization"|"protocol";
+  idleMs?:number;
+  lastTool?:string;
+  retries?:number;
+  lastRetry?:string;
+  providerCode?:string;
+  limits?:Partial<Record<"primary"|"secondary",{usedPercent:number;resetsAt?:number;windowDurationMins?:number}>>;
+}
+
 export interface AgentClient {
+  readonly diagnostics?:ProviderDiagnostics;
   readonly model: string;
   readonly backend: string;
   /** A stateful client owns a single native tool session per agent run. */

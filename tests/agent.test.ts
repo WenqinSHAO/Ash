@@ -2378,3 +2378,21 @@ test("retry recovers only the same step's blocked JSON as unverified, paged evid
   assert.equal(store.getRun(prior)?.status,"error");
   assert.equal(store.listProposals().length,0);
 });
+
+test("retry highlights this step's existing notes even if the draft predates checkpointing",async()=>{
+  const store=tempStore(),plan=workPlan(store);
+  const old=await runAgentTurn({store,userText:plan.request.text,planStep:{planId:plan.id,index:0},
+    client:new ScriptedClient([{name:"save_artifact",args:{id:"joint",summary:"Check the joint",rows:{tray:{mm:132}}}}])});
+  assert.ok(old.error);
+  assert.equal(store.loadStepDraft(plan.id),null);
+  const [joint]=store.planArtifacts(plan.id);
+  store.savePlanArtifacts(plan.id,[joint,...Array.from({length:6},(_,i)=>({...joint,id:"other"+i,step:"choir"}))]);
+  plan.steps[0].previousRuns=[old.runId];
+  store.savePlan(plan);
+  const client=new ScriptedClient(["Read only."]);
+  await runAgentTurn({store,userText:plan.request.text,client,planStep:{planId:plan.id,index:0}});
+  const prompt=firstUserText(client.seen[0]);
+  assert.match(prompt,/Saved by earlier attempts at this step: joint/);
+  assert.match(prompt,/"keys":"tray"/);
+  assert.doesNotMatch(prompt,/PRIVATE DRAFT RESTORED|"id":"other0"/);
+});

@@ -13,6 +13,7 @@ import type { SelectionGroup, SelectionCameraMetres } from "../agent/selection.t
 import type { Brief } from "../agent/context.ts";
 import type { Procedure } from "../agent/procedures.ts";
 import type { Artifact } from "../agent/workspace.ts";
+import type { StepDraft } from "../agent/recovery.ts";
 import type { PlanRecord } from "../agent/plan.ts";
 
 export type ObjectMeta = Omit<ObjectVersion, "voxels" | "parts">;
@@ -104,6 +105,8 @@ export interface ChatRecord {
 }
 
 export interface RunRecord {
+  diagnostics?:import("../agent/deepseek.ts").ProviderDiagnostics;
+  stepDraft?:{resumedFrom?:string; savedChanges?:number};
   effort?:string;
   presentation?:import("../agent/presentation.ts").Presentation;
   correction?:{draft:import("../agent/annotations.ts").Mark;preview?:import("../agent/annotations.ts").Mark};
@@ -399,7 +402,10 @@ export class ProjectStore {
   }
 
   saveObjectBlob(object: ObjectVersion): void {
-    const file = this.blobFile(object.hash);
+    this.writeBlob(this.blobFile(object.hash),object);
+  }
+
+  private writeBlob(file:string, object:ObjectVersion) {
     if (fs.existsSync(file)) return;
     const buf = Buffer.alloc(object.voxels.length * 4);
     for (let i = 0; i < object.voxels.length; i++) buf.writeUInt32LE(object.voxels[i], i * 4);
@@ -411,10 +417,16 @@ export class ProjectStore {
     if (cached) return cached;
     const file = this.blobFile(hash);
     if (!fs.existsSync(file)) throw new Error(`missing object blob ${hash}`);
-    const buf = fs.readFileSync(file);
-    const arr = new Uint32Array(Math.floor(buf.length / 4));
-    for (let i = 0; i < arr.length; i++) arr[i] = buf.readUInt32LE(i * 4);
+    const arr = this.readBlob(file);
     this.voxelCache.set(hash, arr);
+    return arr;
+  }
+
+  private readBlob(file:string) {
+    const buf = fs.readFileSync(file);
+    if(buf.length % 4) throw Error("Damaged voxel data.");
+    const arr = new Uint32Array(buf.length / 4);
+    for (let i = 0; i < arr.length; i++) arr[i] = buf.readUInt32LE(i * 4);
     return arr;
   }
 
@@ -625,6 +637,50 @@ export class ProjectStore {
 
   saveProcedures(items:Procedure[]) {
     writeJsonAtomic(path.join(this.root,"workspace","procedures.json"),items);
+  }
+
+  private stepDraftPath(id:string) {
+    if (!/^[A-Za-z0-9_-]+$/.test(id)) throw Error("Invalid plan ID.");
+    return path.join(this.root,"workspace","drafts",id+".json");
+  }
+
+  loadStepDraft(id:string):StepDraft|null {
+    return readJson<StepDraft|null>(this.stepDraftPath(id),null);
+  }
+
+  loadDraftObject(id:string,meta:ObjectMeta):ObjectVersion {
+    if (!/^[a-f0-9]{16}$/.test(meta.hash)) throw Error("Invalid draft object hash.");
+    const file=path.join(this.stepDraftPath(id)+".blobs",meta.hash+".bin");
+    const parts=this.getPartsForHash(meta.hash);
+    return {...meta,voxels:this.readBlob(file),...(parts.length?{parts}:{})};
+  }
+
+  // Write immutable buffers first. Keep the previous set usable until the
+  // manifest switches, without adding intermediate edits to the project library.
+  saveStepDraft(draft:StepDraft,objects:World["objects"]) {
+    const file=this.stepDraftPath(draft.planId);
+    const keep=new Set<string>();
+    for(const {object} of draft.changes) if(object) {
+      const name=object.hash+".bin";
+      this.writeBlob(path.join(file+".blobs",name),objects[object.id]);
+      keep.add(name);
+    }
+    writeJsonAtomic(file,draft);
+    this.pruneDraft(file+".blobs",keep);
+  }
+
+  private pruneDraft(dir:string,keep:Set<string>) {
+    if(!fs.existsSync(dir)) return;
+    for(const name of fs.readdirSync(dir)) {
+      if(/^[a-f0-9]{16}\.bin$/.test(name) && !keep.has(name)) fs.unlinkSync(path.join(dir,name));
+    }
+    if(!keep.size && !fs.readdirSync(dir).length) fs.rmdirSync(dir);
+  }
+
+  clearStepDraft(id:string) {
+    const file=this.stepDraftPath(id);
+    fs.rmSync(file,{force:true});
+    this.pruneDraft(file+".blobs",new Set());
   }
 
   private artifactPath(id:string) {

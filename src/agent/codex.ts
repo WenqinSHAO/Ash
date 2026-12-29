@@ -6,7 +6,7 @@ import {createInterface} from "node:readline";
 import {mkdtempSync, rm} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
-import type {AgentClient, ModelMessage, ModelReply} from "./deepseek.ts";
+import type {AgentClient, ModelMessage, ModelReply, ProviderDiagnostics} from "./deepseek.ts";
 import type {OpenAITool} from "./tools.ts";
 
 type Id=string|number;
@@ -33,6 +33,29 @@ function dynamicTools(tools:unknown[]) {
   }));
 }
 
+// Limit diagnostics to known categories and numbers. Provider messages may
+// contain input text, local paths or credential information.
+function errorCode(error:unknown) {
+  const info=(error as {codexErrorInfo?:unknown})?.codexErrorInfo;
+  const code=typeof info==="string" ? info : info && typeof info==="object" ? Object.keys(info)[0] : "";
+  if(!code || !/^(?:contextWindowExceeded|sessionBudgetExceeded|usageLimitExceeded|rateLimitExceeded|(?:apiKey|project|organization|gateway)SpendLimitExceeded|serverOverloaded|modelNotFound|unauthorized|badRequest|internalServerError|httpConnectionFailed|responseStreamConnectionFailed|responseStreamDisconnected|responseTooManyFailedAttempts|policyCapacityUnavailable|inferenceHookDenied|misalignmentPolicyViolation|cyberPolicy|bioPolicy)$/.test(code))
+    return "unknown";
+  const status=typeof info==="object" ? (info as Record<string,{httpStatusCode?:number}>)[code]?.httpStatusCode : undefined;
+  return status && Number.isInteger(status) ? code+" (HTTP "+status+")" : code;
+}
+
+function recordLimits(diagnostics:ProviderDiagnostics,limits:unknown) {
+  for(const key of ["primary","secondary"] as const) {
+    const w=(limits as ProviderDiagnostics["limits"])?.[key];
+    if(!w || !Number.isFinite(w.usedPercent))continue;
+    (diagnostics.limits??={})[key]={
+      usedPercent:w.usedPercent,
+      ...(Number.isInteger(w.resetsAt)?{resetsAt:w.resetsAt}:{}),
+      ...(Number.isInteger(w.windowDurationMins)?{windowDurationMins:w.windowDurationMins}:{}),
+    };
+  }
+}
+
 // Only retain protocol events used by the adapter. In particular, never
 // record reasoning, raw model output, stderr, or partial streamed messages.
 class AppServer {
@@ -41,36 +64,43 @@ class AppServer {
   private queue:Event[]=[];
   private wake?:()=>void;
   private failure?:Error;
-  private idle:NodeJS.Timeout;
+  private idle?:NodeJS.Timeout;
+  private readonly idleMs:number;
+  private readonly diagnostics:ProviderDiagnostics;
   private total:NodeJS.Timeout;
   private serial=0;
   bytes=0;
 
-  constructor(options:Options) {
+  constructor(options:Options,diagnostics:ProviderDiagnostics) {
+    this.diagnostics=diagnostics;
+    this.idleMs=options.idleMs??300_000;
     this.cwd=mkdtempSync(join(tmpdir(),"ash-codex-"));
     const env:NodeJS.ProcessEnv={...process.env,CODEX_SQLITE_HOME:this.cwd};
     delete env.DEEPSEEK_API_KEY;
     this.child=spawn(options.executable || process.env.ASH_CODEX_BIN || "codex",["app-server","--stdio"],{
       cwd:this.cwd,env,stdio:"pipe",windowsHide:true
     });
-    this.idle=setTimeout(()=>this.close("Codex stopped responding."),options.idleMs??300_000);
-    this.total=setTimeout(()=>this.close("Codex reached the turn time limit."),options.totalMs??1_200_000);
-    this.child.on("error",()=>this.close("Cannot start Codex. Install the Codex CLI or set ASH_CODEX_BIN."));
+    this.total=setTimeout(()=>this.close("Codex reached the turn time limit.","deadline"),options.totalMs??1_200_000);
+    this.child.on("error",()=>this.close("Cannot start Codex. Install the Codex CLI or set ASH_CODEX_BIN.","transport"));
     this.child.on("close",()=>{
-      this.close("Codex app server exited unexpectedly.");
+      this.close("Codex app server exited unexpectedly.","transport");
       rm(this.cwd,{recursive:true,force:true,maxRetries:2},err=>{
         if(err)console.warn("Could not remove temporary Codex directory",this.cwd);
       });
     });
-    this.child.stdin.on("error",()=>this.close("Codex app server closed its input."));
+    this.child.stdin.on("error",()=>this.close("Codex app server closed its input.","transport"));
     this.child.stderr.resume();
     createInterface({input:this.child.stdout}).on("line",line=>{
       if(this.failure)return;
-      this.idle.refresh();
       let event:Event;
       try {event=JSON.parse(line)} catch {this.close("Invalid JSON from Codex app server.");return}
       if(!event || typeof event!=="object"){this.close("Invalid event from Codex app server.");return}
-      if(event.id===undefined && !["turn/completed","item/completed","thread/tokenUsage/updated"].includes(event.method??""))return;
+      if(event.method==="account/rateLimits/updated") {
+        recordLimits(diagnostics,event.params?.rateLimits);
+        return;
+      }
+      this.idle?.refresh();
+      if(event.id===undefined && !["error","turn/completed","item/completed","thread/tokenUsage/updated"].includes(event.method??""))return;
       if(event.method==="item/completed" && (event.params?.item as {type?:string})?.type!=="agentMessage")return;
       if(event.id!==undefined && event.method && event.method!=="item/tool/call") {
         this.send({id:event.id,error:{code:-32601,message:"Only Ash dynamic tools are supported."}});
@@ -81,8 +111,9 @@ class AppServer {
     });
   }
 
-  close(reason="Codex request closed.") {
+  close(reason="Codex request closed.",failure?:ProviderDiagnostics["failure"]) {
     if(this.failure)return;
+    if(failure)this.diagnostics.failure=failure;
     this.failure=Error(reason);
     clearTimeout(this.idle);
     clearTimeout(this.total);
@@ -107,7 +138,16 @@ class AppServer {
       const index=responseId===undefined ? 0 : this.queue.findIndex(e=>!e.method && e.id===responseId);
       if(index>=0 && this.queue.length)return this.queue.splice(index,1)[0];
       if(this.failure)throw this.failure;
+      // Count silence only while awaiting the server, excluding Ash tool execution.
+      this.idle=setTimeout(()=>{
+        const d=this.diagnostics;
+        d.idleMs=this.idleMs;
+        this.close("Codex stopped responding. Ash timed out after "+this.idleMs/1000+" s without a response"+
+          (d.lastTool?" after "+d.lastTool:"")+". "+(d.lastRetry?"Last reported retry: "+d.lastRetry+".":"Ash received no structured provider error."),"idle");
+      },this.idleMs);
       await new Promise<void>(resolve=>{this.wake=resolve});
+      clearTimeout(this.idle);
+      this.idle=undefined;
       this.wake=undefined;
     }
   }
@@ -123,6 +163,7 @@ class AppServer {
 
 export class CodexClient implements AgentClient {
   readonly backend="codex-app-server";
+  readonly diagnostics:ProviderDiagnostics={};
   readonly nativeTools=true;
   readonly effort=CODEX_EFFORT;
   model:string;
@@ -147,11 +188,14 @@ export class CodexClient implements AgentClient {
   }
 
   private async start(messages:ModelMessage[],tools:unknown[]) {
-    const rpc=this.rpc=new AppServer(this.options);
+    const rpc=this.rpc=new AppServer(this.options,this.diagnostics);
     await rpc.request("initialize",{clientInfo:{name:"ash_studio",title:"Ash Studio",version:"0.1.0"},capabilities:{experimentalApi:true}});
     rpc.send({method:"initialized"});
     const account=await rpc.request("account/read",{refreshToken:false});
-    if(!account.account && account.requiresOpenaiAuth!==false)throw Error("Run codex login before using Codex in Ash.");
+    if(!account.account && account.requiresOpenaiAuth!==false) {
+      this.diagnostics.failure="authorization";
+      throw Error("Run codex login before using Codex in Ash.");
+    }
     const definitions=dynamicTools(tools);
     this.registered=new Set(definitions.map(d=>d.name));
     const started=await rpc.request("thread/start",{
@@ -168,7 +212,7 @@ export class CodexClient implements AgentClient {
 
   async chat(messages:ModelMessage[],tools:unknown[]):Promise<ModelReply> {
     try {return await this.exchange(messages,tools)}
-    catch(e){this.close();throw e}
+    catch(e){this.diagnostics.failure??="protocol";this.close();throw e}
   }
 
   private async exchange(messages:ModelMessage[],tools:unknown[]):Promise<ModelReply> {
@@ -200,6 +244,7 @@ export class CodexClient implements AgentClient {
           throw Error("Codex requested an unknown or out-of-scope tool.");
         if(!(tools as OpenAITool[]).some(t=>t.function.name===name))
           throw Error("Codex requested "+name+" after the available tools changed. Check the step budget.");
+        this.diagnostics.lastTool=name;
         this.pending={id,callId:p.callId};
         return {...metrics,content:"",finish:"tool_calls",toolCalls:[
           {id:p.callId,type:"function",function:{name,arguments:JSON.stringify(p.arguments??{})}}
@@ -209,11 +254,27 @@ export class CodexClient implements AgentClient {
       if(method==="turn/completed") {
         const turn=p.turn as {id:string;status:string;error?:{message:string}};
         if(turn.id!==this.turnId)continue;
-        if(turn.status!=="completed")throw Error("Codex: "+(turn.error?.message??turn.status).slice(0,400));
+        if(turn.status!=="completed") {
+          const code=errorCode(turn.error);
+          this.diagnostics.failure="provider";
+          this.diagnostics.providerCode=code;
+          throw Error("Codex: "+(code==="unknown" ? (turn.error?.message??turn.status).slice(0,400) : code));
+        }
         if(!answer?.trim())throw Error("Codex completed without a final answer.");
         return {...metrics,content:answer,finish:"stop",toolCalls:[]};
       }
       if(p.turnId!==this.turnId)continue;
+      if(method==="error") {
+        const code=errorCode(p.error);
+        if(p.willRetry===true) {
+          this.diagnostics.retries=(this.diagnostics.retries??0)+1;
+          this.diagnostics.lastRetry=code;
+          continue;
+        }
+        this.diagnostics.failure="provider";
+        this.diagnostics.providerCode=code;
+        throw Error("Codex reported a turn error: "+code);
+      }
       if(method==="item/completed") {
         const item=p.item as {phase?:string;text:string};
         if(!item.phase || item.phase==="final_answer")answer=item.text;
