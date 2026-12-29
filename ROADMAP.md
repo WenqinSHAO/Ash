@@ -1,6 +1,8 @@
 # Ash priorities · 26 December 2026
 
-**Current direction (28 December)** · [Agent-directed views, adaptive reference alignment and user feedback](ALIGNMENT.md). Keep verification effort proportional to the decision and preserve supporting evidence.
+**Current direction (29 December)** · [Reliability, programmable geometry, measured drawings and modelling guidance](MODELLING.md). Protect unfinished work first. Let players choose how to build.
+
+**Prior direction (28 December)** · [Agent-directed views, adaptive reference alignment and user feedback](ALIGNMENT.md). Keep verification effort proportional to the decision and preserve supporting evidence.
 
 Revisit after each round of real scene editing. Compare apartment interiors, Saint-Louis and small synthetic fixtures. Record time, correctness and cost together. Promote a follow-up when the evidence warrants it.
 
