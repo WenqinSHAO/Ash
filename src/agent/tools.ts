@@ -599,7 +599,9 @@ export function planTools(splittable:boolean) {
   const name = {type:"string",maxLength:63};
   const save = {
     id:name,summary:{type:"string",maxLength:artifactSummaryLimit,description:"Aim for 240 characters. Only the beginning appears in the index. Lead with risks and decisions."},
-    models:{type:"array",maxItems:100,items:{type:"string"},description:"Model IDs whose geometry and placements this result depends on. Omit for snapshot-wide dependency."}
+    models:{type:"array",maxItems:100,items:{type:"string"},description:"Shared model dependencies for every row. Omit for the whole snapshot."},
+    rowModels:{type:"object",additionalProperties:{type:"array",items:{type:"string"}},
+      description:"Instead of models, list complete model dependencies per independent row, e.g. {seat:['chair'],gap:['chair','table']}. Omitted rows depend on the whole snapshot. Max 100 model references."}
   };
   const tools = [
     fn("read_artifact","{} lists plan artifacts and follow-ups. find filters the index including row contents. Use id for full summary and rows, keys or find for specific rows. Use step or runId to search a prior report or linked follow-up. Continue with the same filters and offset=nextOffset.",{
@@ -631,7 +633,8 @@ export function procedureTools(plan:boolean) {
         models:{type:"array",items:{type:"string"}},kind:{type:"string",enum:["value","batch","check"]},
         saveAs:{type:"string",description:"New procedure name or next version. Omit for scratch."},
         summary:{type:"string",maxLength:plan ? artifactSummaryLimit : 240,description:"Keep procedure summaries within 240 characters."},
-        ...(plan ? {id:{type:"string"},input:{type:"string"}} : {})
+        ...(plan ? {id:{type:"string"},input:{type:"string"},inputKeys:{type:"array",items:{type:"string"},
+          description:"Limit rows to selected fresh keys from input. Required if any other rows are stale."}} : {})
       }
     }),
     fn("procedures","Use action api for scene functions, examples and limits. List saved versions or inspect code. Promote a proven plan helper to the project. Watch a check to rerun it on relevant proposal submissions with its saved params. Unwatch stops automatic checks.",{

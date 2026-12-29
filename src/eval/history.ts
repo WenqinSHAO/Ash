@@ -51,8 +51,8 @@ export function auditHistory(projects:Project[]) {
   for (const t of schemas) tools.set(t.function.name,emptyCount());
   const methods=new Map<string,number>();
   const scriptMethods=new Map<string,number>(stackMethods.map(name=>[name,0]));
-  const artifactReads={fresh:0,stale:0,provisional:0,unclassified:0};
-  const calculationInputs={attempts:0,successes:0};
+  const artifactReads={fresh:0,partial:0,stale:0,provisional:0,unclassified:0};
+  const calculationInputs={attempts:0,successes:0,selectedAttempts:0,selectedSuccesses:0};
   let successfulScriptsWithSource=0;
   for(const r of runs) {
     const seen=new Set<string>(), failed=new Set<string>(), followed=new Set<string>();
@@ -71,12 +71,13 @@ export function auditHistory(projects:Project[]) {
       if(!seen.has(t.name))row.runs++;
       seen.add(t.name);
       tools.set(t.name,row);
-      const args=t.arguments as {id?:unknown; input?:unknown; code?:unknown}|null;
+      const args=t.arguments as {id?:unknown; input?:unknown; inputKeys?:unknown; code?:unknown}|null;
       if(t.name==="read_artifact" && !t.error && typeof args?.id==="string" && args.id) {
         // Historical results may have been clipped. Never guess freshness.
         let page;
         try {page=JSON.parse(t.resultText ?? "")} catch {page=null}
         if(page?.provisional===true)artifactReads.provisional++;
+        else if(page?.stale===true && page.freshCount>0)artifactReads.partial++;
         else if(page?.stale===true)artifactReads.stale++;
         else if(page?.stale===false)artifactReads.fresh++;
         else artifactReads.unclassified++;
@@ -84,6 +85,10 @@ export function auditHistory(projects:Project[]) {
       if(t.name==="calculate" && typeof args?.input==="string") {
         calculationInputs.attempts++;
         if(!t.error)calculationInputs.successes++;
+        if(Array.isArray(args.inputKeys)) {
+          calculationInputs.selectedAttempts++;
+          if(!t.error)calculationInputs.selectedSuccesses++;
+        }
       }
       // A lexical mention once per submitted program. Loops, comments and
       // unreachable branches make actual invocation counts unknowable here.

@@ -3,7 +3,7 @@
 import { pageOffset, textPage } from "./context.ts";
 import { compute, fingerprint } from "./computation.ts";
 import type { World } from "../core/model.ts";
-import { sameInstance, sameObjectMeta, type ChatMessage, type ProjectStore } from "../store/project.ts";
+import { sameInstance, sameObjectMeta, type ChatMessage, type ProjectStore, type WorldSnapshot } from "../store/project.ts";
 import type { PlanRecord } from "./plan.ts";
 import type { ProposalRecord } from "./changes.ts";
 
@@ -12,6 +12,7 @@ type Args = Record<string,unknown>;
 const rowPageBytes=5000;
 export const artifactSummaryLimit=2048;
 const previewLimit=240;
+type RowScope = {keys:string[]; models:string[]; fingerprint:string};
 export interface Artifact {
   id:string;
   summary:string;
@@ -21,9 +22,55 @@ export interface Artifact {
   snapshot:string;
   models:string[];
   fingerprint?:string;
+  scopes?:RowScope[];
   recoveredFrom?:string;
   provisional?:boolean;
   rows:Args;
+}
+
+// Scope only explicitly identified rows. Unlisted rows keep the default
+// snapshot dependency. Never infer freshness from names found in a survey.
+function rowScopes(world:World,rows:Args,value:unknown) {
+  if (!value || typeof value!=="object" || Array.isArray(value) || !Object.keys(value).length)
+    throw Error("Use rowModels as an object mapping row keys to lists of model IDs.");
+  const grouped=new Map<string,RowScope>();
+  let count=0;
+  for (const [key,ids] of Object.entries(value)) {
+    if (!Object.hasOwn(rows,key)) throw Error("Unknown rowModels key: "+key.slice(0,120));
+    const models=modelIds(world,ids).sort();
+    if (!models.length) throw Error("Omit snapshot-wide rows from rowModels.");
+    count+=models.length;
+    if (count>100) throw Error("Use at most 100 total model references in rowModels. Split the survey or use models for a shared dependency.");
+    const signature=JSON.stringify(models);
+    const group=grouped.get(signature);
+    if (group) group.keys.push(key);
+    else grouped.set(signature,{keys:[key],models,fingerprint:fingerprint(world,{models})});
+  }
+  return [...grouped.values()];
+}
+
+// Read only revision metadata. A change list is a lead for remeasurement,
+// never authority to bypass a snapshot or fingerprint check. Historical
+// snapshots do not contain part annotations.
+function geometryChanges(before:WorldSnapshot,after:WorldSnapshot) {
+  const changed=new Set<string>();
+  const ids=new Set([...Object.keys(before.objects),...Object.keys(after.objects)]);
+  for (const id of ids) {
+    const a=before.objects[id],b=after.objects[id];
+    if (!a || !b || a.hash!==b.hash || a.density!==b.density || a.w!==b.w || a.d!==b.d || a.h!==b.h ||
+        before.metersPerUnit!==after.metersPerUnit) changed.add(id);
+  }
+  const previous=new Map(before.instances.map(i=>[i.id,i]));
+  for (const i of after.instances) {
+    const old=previous.get(i.id);
+    if (!sameInstance(old,i)) {
+      if (old) changed.add(old.objectId);
+      changed.add(i.objectId);
+    }
+    previous.delete(i.id);
+  }
+  for (const i of previous.values()) changed.add(i.objectId);
+  return changed;
 }
 
 export function modelIds(world:World, value:unknown) {
@@ -121,24 +168,55 @@ export function planWorkspace(store:ProjectStore, plan:PlanRecord, index:number,
       markIds:user.text.match(/\bmark-\d+\b/g)?.slice(0,8),
       refs:user.referenceIds?.slice(0,8),request:user.text.slice(0,200),summary:(p?.summary ?? message.text).slice(0,240)}];
   });
-  function staleReason(a:Artifact,draft?:World) {
-    if (a.provisional) return "Draft observation only. Verify against the accepted scene and save a new ID.";
-    if (a.recoveredFrom) return "Recovered without a verified snapshot.";
-    const deps=a.models.length ? {models:a.models} : {models:[],groups:true,all:true};
-    if (a.fingerprint ? fingerprint(world,deps)!==a.fingerprint : a.snapshot!==snapshot)
-      return "Accepted scene dependencies changed.";
-    if (draft && fingerprint(world,deps)!==fingerprint(draft,deps))
-      return "Current draft differs from the measured scene.";
+  function freshness(a:Artifact,draft?:World) {
+    const stale=new Map<string,string>();
+    const parts=a.scopes ?? [];
+    const scoped=new Set(parts.flatMap(s=>s.keys));
+    const defaults=Object.keys(a.rows).filter(k=>!scoped.has(k));
+    for (const group of [...parts,{keys:defaults,models:a.models,fingerprint:a.fingerprint}]) {
+      if (!group.keys.length) continue;
+      const deps=group.models.length ? {models:group.models} : {models:[],groups:true,all:true};
+      const current=group.fingerprint ? fingerprint(world,deps) : undefined;
+      let reason:string;
+      if (a.provisional) reason="Draft observation only. Verify against the accepted scene and save a new ID.";
+      else if (a.recoveredFrom) reason="Recovered without a verified snapshot.";
+      else if (group.fingerprint ? current!==group.fingerprint : a.snapshot!==snapshot)
+        reason="Accepted scene dependencies changed.";
+      else if (draft && (current ?? fingerprint(world,deps))!==fingerprint(draft,deps)) reason="Current draft differs from the measured scene.";
+      else continue;
+      for (const key of group.keys) stale.set(key,reason);
+    }
+    return stale;
   }
-  function describe(a:Artifact,draft?:World,full=false) {
+  function describe(a:Artifact,draft?:World,page?:string[]) {
     const source = plan.steps[plan.subtasks.findIndex(s=>s.id===a.step)];
-    const reason=staleReason(a,draft);
-    const shortened=!full && a.summary.length>previewLimit;
+    const stale=freshness(a,draft);
+    const reason=[...new Set(stale.values())].join(" ") || undefined;
+    const shortened=!page && a.summary.length>previewLimit;
+    const count=Object.keys(a.rows).length;
     return {id:a.id,step:a.step,status:source?.status ?? "split",revision:a.revision,
       provisional:a.provisional,stale:!!reason,reason,
       summary:shortened ? a.summary.slice(0,previewLimit-1)+"…" : a.summary,
-      summaryTruncated:shortened || undefined,count:Object.keys(a.rows).length,
+      summaryTruncated:shortened || undefined,count,
+      ...(a.scopes ? {freshCount:count-stale.size,
+        freshKeys:page?.filter(k=>!stale.has(k)),staleKeys:page?.filter(k=>stale.has(k))} : {}),
       ...(a.recoveredFrom ? {recoveredFrom:a.recoveredFrom,unverified:true} : {})};
+  }
+  const deltas=new Map<string,Set<string>|null>();
+  function changeHint(a:Artifact) {
+    if (a.provisional || a.recoveredFrom || a.snapshot===snapshot) return;
+    if (!deltas.has(a.snapshot)) {
+      let prior;
+      try {prior=store.getRevision(a.revision)} catch { /* undo may have discarded the source */ }
+      const same=prior && (prior.snapshotId ?? prior.number+"-"+prior.createdAt)===a.snapshot;
+      deltas.set(a.snapshot,prior && same ? geometryChanges(prior.world,world) : null);
+    }
+    const delta=deltas.get(a.snapshot);
+    if (!delta) return;
+    const models=a.scopes && a.scopes.reduce((n,s)=>n+s.keys.length,0)===Object.keys(a.rows).length
+      ? [...new Set(a.scopes.flatMap(s=>s.models))] : a.models;
+    const targets=models.length ? models.filter(id=>delta.has(id)) : [...delta];
+    return {count:targets.length,examples:targets.slice(0,6)};
   }
   function lookup(id:unknown) {
     const a = items.find(a=>a.id===id);
@@ -181,11 +259,17 @@ export function planWorkspace(store:ProjectStore, plan:PlanRecord, index:number,
       bytes += Buffer.byteLength(JSON.stringify([key,a.rows[key]]));
       if (bytes>rowPageBytes) break;
     }
-    return {...describe(a,draft,true),runId:a.runId,models:a.models,
-      rows:Object.fromEntries(keys.slice(offset,n).map(k=>[k,a.rows[k]])),
+    const page=keys.slice(offset,n);
+    const meta=describe(a,draft,page);
+    const rowModels=a.scopes && Object.fromEntries(a.scopes.flatMap(s=>
+      s.keys.filter(k=>page.includes(k)).map(k=>[k,s.models])));
+    return {...meta,runId:a.runId,models:a.models,
+      rowModels,
+      geometryChanges:meta.stale ? changeHint(a) : undefined,
+      rows:Object.fromEntries(page.map(k=>[k,a.rows[k]])),
       nextOffset:n<keys.length ? n : undefined};
   }
-  function save(args:Args, value:unknown, models:string[],source?:{recoveredFrom:string}|{provisional:true}) {
+  function save(args:Args, value:unknown, models:string[],source?:{recoveredFrom:string}|{provisional:true},rowModels?:unknown) {
     const {id,summary} = args;
     if (typeof id!=="string" || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}$/.test(id))
       throw Error("Use a 1–63 character ID starting with a letter or digit. Only letters, digits, dot, underscore and hyphen allowed.");
@@ -203,7 +287,8 @@ export function planWorkspace(store:ProjectStore, plan:PlanRecord, index:number,
     }
     if (items.length>=48) throw Error("Plan workspace full.");
     // Neither unverified transcripts nor private drafts establish accepted geometry.
-    const a:Artifact = {id,summary,step,revision,snapshot:source ? "unknown" : snapshot,runId,models,rows:value as Args,
+    const scopes=!source && rowModels!==undefined ? rowScopes(world,value as Args,rowModels) : undefined;
+    const a:Artifact = {id,summary,step,revision,snapshot:source ? "unknown" : snapshot,runId,models,rows:value as Args,scopes,
       ...source,fingerprint:!source && models.length ? fingerprint(world,{models}) : undefined};
     store.savePlanArtifacts(plan.id,[...items,a]);
     items.push(a);
@@ -214,10 +299,11 @@ export function planWorkspace(store:ProjectStore, plan:PlanRecord, index:number,
     // At the tool boundary accept the unambiguous single-document spelling
     // seen in long surveys. Use the same ID, dependency and size checks.
     if(args.id===undefined && args.rows===undefined && args.key!==undefined && args.value!==undefined) {
-      args={id:args.key,rows:args.value,summary:args.summary ?? plan.subtasks[index].title,models:args.models};
+      args={...args,id:args.key,rows:args.value,summary:args.summary ?? plan.subtasks[index].title};
     }
+    if (args.rowModels!==undefined && args.models!==undefined) throw Error("Choose models for all rows or rowModels for independent rows.");
     return save(args,args.rows,modelIds(draft ?? world,args.models),
-      recoveredFrom ? {recoveredFrom} : draft ? {provisional:true} : undefined);
+      recoveredFrom ? {recoveredFrom} : draft ? {provisional:true} : undefined,args.rowModels);
   }
 
   return {
@@ -272,11 +358,23 @@ export function planWorkspace(store:ProjectStore, plan:PlanRecord, index:number,
       if (name==="save_artifact") return saveNotes(args,undefined,draft);
       throw Error("Unknown workspace tool.");
     },
-    input(id:unknown,draft:World) {
+    input(id:unknown,draft:World,inputKeys?:unknown) {
       const item=lookup(id);
-      const reason=staleReason(item,draft);
-      if (reason) throw Error("Recheck this stale artifact before calculating with it. "+reason);
-      return item;
+      const requested=inputKeys===undefined ? Object.keys(item.rows) : inputKeys;
+      if (!Array.isArray(requested) || !requested.length || !requested.every(k=>typeof k==="string" && Object.hasOwn(item.rows,k)))
+        throw Error("Choose nonempty inputKeys from read_artifact for this ID.");
+      const keys=[...new Set<string>(requested)];
+      const stale=freshness(item,draft);
+      const blocked=keys.find(k=>stale.has(k));
+      if (blocked) throw Error("Recheck this stale artifact before calculating with it. "+stale.get(blocked)+
+        (item.scopes ? " Stale row: "+blocked+". Use inputKeys for fresh rows only." : ""));
+      // Derived calculations inherit every selected dependency. Any
+      // snapshot-wide row makes the whole result snapshot-wide.
+      const rows=Object.fromEntries(keys.map(k=>[k,item.rows[k]]));
+      if (!item.scopes) return {rows,models:item.models};
+      const scopes=new Map(item.scopes.flatMap(s=>s.keys.map(k=>[k,s.models] as const)));
+      const deps=keys.map(k=>scopes.get(k) ?? item.models);
+      return {models:deps.every(ids=>ids.length) ? [...new Set(deps.flat())] : [],rows};
     },
     save
   };

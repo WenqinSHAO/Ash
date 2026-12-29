@@ -138,7 +138,9 @@ export function procedureRuntime(session:TurnSession,planId?:string,workspace?:R
     if (args.id!==undefined && (kind!=="value" || session.hasNewEdits() || session.revisingProposalId || args.saveAs!==undefined)) {
       throw Error("Save artifact rows in a separate value calculation before editing.");
     }
-    const input=args.input===undefined ? undefined : workspace!.input(args.input,world);
+    if (args.inputKeys!==undefined && args.input===undefined) throw Error("Supply an artifact input with inputKeys.");
+    if (args.rowModels!==undefined) throw Error("Calculated rows inherit all dependencies automatically. Use separate calculations for independent results.");
+    const input=args.input===undefined ? undefined : workspace!.input(args.input,world,args.inputKeys);
     const params=args.params ?? saved?.params ?? {};
     if (typeof params!=="object" || Array.isArray(params) || Buffer.byteLength(JSON.stringify(params))>4096)
       throw Error("Use a params object within 4 KB.");

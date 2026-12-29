@@ -27,7 +27,11 @@ Keep player instructions in the [Studio guide](README.md), open questions in the
 | A repeated computation | [Versioned procedures](src/agent/procedures.ts) can return values, checks or candidate batches. Save in plan scope first. | Inputs, saved version and scope. Inspect a simulation before staging it. Normal review still applies. |
 | Ongoing intent | User brief, reference guidance, corrections and accepted scene semantics | Explicit exceptions, source identity and scope |
 
-For a plan handoff, save small groups of rows sharing dependencies. Use `models` only when those models and their placements fully determine the measurements. The index favours previous attempts and named artifacts. Only the beginning of a fresh summary goes into the prompt. Search with `read_artifact({find})`, then use `{id,find}` to page matching keys or values. A direct read returns the full summary and source run. Fresh `calculate({input:id,code})` calls get all the stored rows. Manual saves made with draft changes or during proposal revision stay provisional even after review. Verify them and record a new measurement against the accepted scene. Old artifacts remain readable.
+For a plan handoff, the index favours previous attempts and named artifacts. Only the beginning of a fresh summary goes into the prompt. Search with `read_artifact({find})`, then use `{id,find}` to page matching keys or values. A direct read returns the full summary and source run. Manual saves made with draft changes or during proposal revision stay provisional even after review.
+
+- By default a row depends on the accepted snapshot. Use `models` for one complete shared set of model dependencies or `rowModels` for independent measurements. For example, `rowModels: {top:["table"],gap:["chair","table"]}` lets the height of the table survive a chair move. Omitted rows still depend on the whole snapshot. Leave checks of surrounding space unscoped unless every possible dependency is known.
+- For mixed surveys, `stale` covers the whole artifact, `freshCount` covers all rows, and `freshKeys`, `staleKeys` and `rowModels` refer to the current page. `geometryChanges` gives examples of changed model geometry or placements between accepted snapshots when the original version is available. It cannot certify annotations, reference interpretations or draft edits.
+- Use `calculate({input:"survey",inputKeys:["top"],code:"return rows.top;"})` to load only those rows. Requesting any stale row blocks the calculation. Computed results inherit the full dependencies of the selected inputs and queries. Verify stale measurements against the accepted scene and save a new ID. Legacy artifacts retain their original scope.
 
 Use built-in `scene.slice` for a local layer, `scene.profile` for occupied intervals on a line and `scene.contacts` for touching geometry. Use scratch code for unfamiliar combinations. A calculated value, saved observation and proposed edit have separate lifetimes.
 
@@ -54,6 +58,7 @@ Run from the checkout after `npm install`. The ordinary suite uses local fixture
 | `node tests/thin-bench.mjs` | Sampling and thin geometry |
 | `node tests/plan-bench.mjs`, `node tests/procedure-bench.mjs`, `node tests/profile-bench.mjs` | Historical terrain, lamp and section checks. Local project revisions may be required. |
 | `node tests/handoff-bench.mjs` | Read-only historical save replay and page retrieval. Uses local run records and isolated in-memory workspaces. |
+| `node tests/revalidation-bench.mjs` | Compare shared and independent measurements against Saint-Louis revision metadata. |
 | `node tests/photo-bench.mjs`, `node tests/reference-pixels-bench.mjs` | Viewpoint and image checks with local fixtures |
 | `node tests/geography-bench.mjs /path/to/versailles-osm.json` | Local Overpass geometry and Saint-Louis snapshots |
 | `npm run m0`, `npm run viewer`, `npm run render -- house --view iso --size 800x600` | Sample objects, standalone viewer and still renderer |

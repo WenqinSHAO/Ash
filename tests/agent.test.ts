@@ -1661,7 +1661,7 @@ test("a named survey survives index eviction, retains its long summary and pages
 
 test("draft handoffs stay provisional after review, preserve submission reserve and cannot feed calculations",async()=>{
   const store=tempStore(),plan=workPlan(store);
-  const note={name:"save_artifact",args:{id:"candidate",models:["panel"],summary:"Unverified span 418",rows:{span:{mm:418}}}};
+  const note={name:"save_artifact",args:{id:"candidate",rowModels:{span:["panel"]},summary:"Unverified span 418",rows:{span:{mm:418}}}};
   const client=new ScriptedClient([
     {name:"run_script",args:{name:"panel",code:'const s=stack();s.set(0,0,0,"#abcdef");return s;'}},
     note,
@@ -1682,7 +1682,7 @@ test("draft handoffs stay provisional after review, preserve submission reserve 
   store.savePlan(plan);
   const reader=new ScriptedClient([
     {name:"read_artifact",args:{id:"candidate"}},
-    {name:"calculate",args:{input:"candidate",code:"return rows.span;"}},
+    {name:"calculate",args:{input:"candidate",inputKeys:["span"],code:"return rows.span;"}},
     {name:"save_artifact",args:{id:"measured",summary:"Checked",rows:{span:{mm:50}}}},
     {name:"calculate",args:{input:"measured",code:"return rows.span.mm;"}},"Done."]);
   const next=await runAgentTurn({store,userText:plan.request.text,client:reader,planStep:{planId:plan.id,index:1}});
@@ -1727,6 +1727,88 @@ test("reusing a revision number after undo cannot refresh a snapshot-wide survey
   const next=await task(1,new ScriptedClient([use("all"),use("local"),"Checked."]));
   assert.match(next.run.toolCalls[0].error!,/stale/);
   assert.equal(JSON.parse(next.run.toolCalls[1].resultText!).value,12);
+});
+
+test("independent measurements survive unrelated changes and derived rows inherit only the selected inputs",async()=>{
+  const store=tempStore();
+  await setupAcceptedCube(store,"chair");
+  await setupAcceptedCube(store,"table");
+  const plan=workPlan(store);
+  const step=(index:number,client:ScriptedClient)=>runAgentTurn({store,userText:plan.request.text,planStep:{planId:plan.id,index},client});
+  const rows={seat:50,top:50,gap:0,clearance:"check surroundings"};
+  const rowModels={seat:["chair"],top:["table"],gap:["chair","table"]};
+  const survey=await step(0,new ScriptedClient([
+    {name:"save_artifact",args:{id:"room",summary:"Initial room measurements",rows,rowModels}},
+    {name:"save_artifact",args:{id:"old",summary:"Shared measurements",rows,models:["chair","table"]}},
+    {name:"calculate",args:{input:"room",inputKeys:["gap","clearance"],code:"return rows;",id:"combined",summary:"Include surroundings"}},
+    "Measured."]));
+  assert.equal(survey.error,undefined);
+  assert.deepEqual(store.planArtifacts(plan.id).find(a=>a.id==="combined")!.models,[]);
+  const world=store.loadCurrentWorld();
+  world.instances.find(i=>i.objectId==="chair")!.origin[0]+=400;
+  store.addRevision(world,{reason:"Move chair"});
+  const read=(id:string)=>({name:"read_artifact",args:{id}});
+  const use=(inputKeys?:string[])=>({name:"calculate",args:{input:"room",inputKeys,code:"return rows;"}});
+  const reader=new ScriptedClient([
+    read("room"),read("old"),use(),use(["top","gap"]),use(["top"]),
+    {name:"calculate",args:{input:"room",inputKeys:["top"],code:"return {double:rows.top*2};",id:"derived",summary:"Twice the table height"}},
+    {name:"calculate",args:{input:"old",inputKeys:["top"],code:"return rows;"}},
+    {name:"read_artifact",args:{id:"room",find:"seat"}},
+    "Checked."]);
+  const next=await step(1,reader);
+  assert.equal(next.error,undefined);
+  assert.match(firstUserText(reader.seen[0]),/"freshCount":1/);
+  const calls=next.run.toolCalls;
+  const page=JSON.parse(calls[0].resultText!);
+  assert.equal(page.stale,true);
+  assert.deepEqual(page.freshKeys,["top"]);
+  assert.deepEqual(page.rowModels,rowModels);
+  assert.deepEqual(page.staleKeys,["seat","gap","clearance"]);
+  assert.deepEqual(page.geometryChanges,{count:1,examples:["chair"]});
+  assert.deepEqual(JSON.parse(calls[1].resultText!).geometryChanges,page.geometryChanges);
+  assert.match(calls[2].error!,/stale/);
+  assert.match(calls[3].error!,/Stale row: gap/);
+  assert.deepEqual(JSON.parse(calls[4].resultText!).value,{top:50});
+  assert.match(calls[6].error!,/stale/);
+  assert.deepEqual(JSON.parse(calls[7].resultText!).staleKeys,["seat"]);
+  assert.deepEqual(JSON.parse(calls[7].resultText!).rowModels,{seat:["chair"]});
+  assert.deepEqual(store.planArtifacts(plan.id).find(a=>a.id==="derived")!.models,["table"]);
+  const verify=await step(2,new ScriptedClient([
+    {name:"calculate",args:{input:"derived",code:"return rows.double;"}},
+    {name:"edit_scene",args:{ops:[{op:"move",instanceId:"table#1",at:[2,2,0]}]}},
+    use(["top"]),read("derived"),
+    {name:"edit_scene",args:{ops:[{op:"move",instanceId:"table#1",at:[.5,.5,0]}]}},
+    use(["top"]),"Checked."]));
+  assert.equal(JSON.parse(verify.run.toolCalls[0].resultText!).value,100);
+  assert.match(verify.run.toolCalls[2].error!,/Current draft differs/);
+  assert.equal(JSON.parse(verify.run.toolCalls[3].resultText!).stale,true);
+  assert.deepEqual(JSON.parse(verify.run.toolCalls[5].resultText!).value,{top:50});
+  world.instances.find(i=>i.objectId==="table")!.origin[2]+=100;
+  store.addRevision(world,{reason:"Move table"});
+  const changed=await step(2,new ScriptedClient([read("derived"),read("room"),"Checked."]));
+  assert.equal(JSON.parse(changed.run.toolCalls[0].resultText!).stale,true);
+  assert.equal(JSON.parse(changed.run.toolCalls[1].resultText!).freshCount,0);
+});
+
+test("unknown row scopes, empty selections and manual overrides of calculated dependencies fail closed",async()=>{
+  const store=tempStore();
+  await setupAcceptedCube(store);
+  const plan=workPlan(store);
+  const save={id:"test",summary:"cube",rows:{height:100}};
+  const run=await runAgentTurn({store,userText:plan.request.text,planStep:{planId:plan.id,index:0},
+    client:new ScriptedClient([
+      {name:"save_artifact",args:{...save,rowModels:{missing:["cube"]}}},
+      {name:"save_artifact",args:{...save,rowModels:{height:["missing"]}}},
+      {name:"save_artifact",args:{...save,rowModels:{height:[]}}},
+      {name:"save_artifact",args:{...save,models:["cube"],rowModels:{height:["cube"]}}},
+      {name:"calculate",args:{...save,code:"return {height:10};",rowModels:{height:["cube"]}}},
+      {name:"save_artifact",args:{...save,rowModels:{height:["cube"]}}},
+      {name:"calculate",args:{input:"test",inputKeys:[],code:"return rows;"}},
+      {name:"calculate",args:{input:"test",inputKeys:["missing"],code:"return rows;"}},
+      {name:"calculate",args:{inputKeys:["height"],code:"return rows;"}},
+      "Checked."])});
+  assert.deepEqual(run.run.toolCalls.map(t=>!!t.error),[true,true,true,true,true,false,true,true,true]);
+  assert.equal(store.planArtifacts(plan.id).length,1);
 });
 
 test("terrain arithmetic saves paged rows without calculator models and invalidates by dependency",async()=>{

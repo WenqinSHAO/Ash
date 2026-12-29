@@ -139,6 +139,12 @@ Of 199 successful direct artifact reads in this snapshot, 161 returned stale evi
 
 This replay uses the recorded ID, summary and rows in separate empty workspaces. It omits original model dependencies and does not recreate scene history, duplicates or tool budgets. It excludes 11 failures with other causes. Attempts include retries. The result measures payload handling only. No live model was asked whether the recovered evidence changed a decision.
 
+### Selective revalidation · 30 December
+
+Of 161 stale direct reads, 104 had no named model list. Of the 57 that did, 53 involved changes to only part of the list. The [revision replay](tests/revalidation-bench.mjs) used a proposal base revision for 35 reads (34 partial changes). For the other 22 it estimated the revision from creation times (19 partial changes). That estimate cannot reconstruct undo history. For example, from r87 to r89 only the choir roof changed among the four models declared for `slseat87`. Sightlines could still depend on all four or other objects.
+
+For a controlled test, we replaced the mixed observations with one independent placement count and bounding box per declared model, using historical geometry metadata. Across 25 distinct survey and revision pairs, a shared dependency list invalidated all 280 rows. Separate dependencies kept 156 usable. All 156 matched fresh measurements and all 124 affected rows were blocked. This measures the opportunity for reuse under explicit dependencies. It cannot tell us how many original observations were safe or how many calls a live agent would save.
+
 ## Tool inventory
 
 **Renders were widespread. Calculations were concentrated.** `render_view` reached 236 runs and `calculate` 92. The direct `probe` tool handled 478 calls without a recorded error. The agent also wrote its own probe loops. All 30 `organize_scene` calls occurred in Saint-Louis. A rare tool can be a gateway to many later queries, as with `load_map`.

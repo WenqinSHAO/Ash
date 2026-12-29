@@ -52,9 +52,10 @@ test("history separates provisional and stale evidence from fresh pages and clip
       ...pages.map((resultText,index)=>({index,name:"read_artifact",arguments:{id:"survey"},resultText,ms:0})),
       {index:4,name:"read_artifact",arguments:{step:"audit"},ms:0},
       {index:5,name:"calculate",arguments:{input:"survey"},ms:0,error:"stale"},
-      {index:6,name:"calculate",arguments:{input:"updated"},ms:0},
+      {index:6,name:"calculate",arguments:{input:"updated",inputKeys:["seat"]},ms:0},
       {index:7,name:"read_artifact",arguments:{id:""},resultText:'{"artifacts":[]}',ms:0},
+      {index:8,name:"read_artifact",arguments:{id:"updated"},resultText:'{"stale":true,"freshCount":1}',ms:0},
     ]}]}]);
-  assert.deepEqual(report.artifactReads,{fresh:1,stale:1,provisional:1,unclassified:1});
-  assert.deepEqual(report.calculationInputs,{attempts:2,successes:1});
+  assert.deepEqual(report.artifactReads,{fresh:1,partial:1,stale:1,provisional:1,unclassified:1});
+  assert.deepEqual(report.calculationInputs,{attempts:2,successes:1,selectedAttempts:1,selectedSuccesses:1});
 });
