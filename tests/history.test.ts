@@ -1,0 +1,46 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {auditHistory, readProjects} from "../src/eval/history.ts";
+import {mkdtempSync,writeFileSync,mkdirSync,readdirSync,rmSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+
+test("history audit distinguishes attempts, reach and reuse across turns and projects",()=>{
+  const tool=(name:string,args:unknown,error?:string)=>({name,arguments:args,index:0,ms:0,error});
+  const run={id:"one",createdAt:"2026-01-01",model:"m",backend:"b",status:"ok" as const,
+    toolCalls:[tool("calculate",{code:"scene.probe();scene.probe()"}),tool("calculate",{use:"height@1"}),
+      tool("calculate","bad JSON","invalid"),tool("old_tool",{})]};
+  const data=auditHistory([{name:"a",runs:[run,{...run,id:"two",toolCalls:[
+      tool("calculate",{use:"height@1"},"stale"),tool("calculate",{uses:["height@1"]})]}],
+    procedures:[{id:"height@1",kind:"value",planId:"p",runId:"one"}],
+    proposals:[{status:"rejected",supersededBy:"b"},{status:"accepted"}]},
+    {name:"b",runs:[{...run,id:"three"}],procedures:[],proposals:[]}]);
+  assert.equal(data.calls,10);
+  assert.deepEqual(data.outcomes,{superseded:1,accepted:1});
+  assert.deepEqual(data.tools[0],{name:"calculate",calls:8,runs:3,errors:3,runsWithError:3,runsWithLaterSuccess:1});
+  assert.equal(data.tools.find(t=>t.name==="old_tool")?.calls,2);
+  assert.equal(data.tools.find(t=>t.name==="apply_batch")?.calls,0);
+  assert.equal(data.calculationSourcesMentioning.probe,2);
+  assert.equal(data.procedures[0].successfulReferences,2);
+  assert.equal(data.procedures[0].otherRuns,1);
+});
+
+test("history audit does not initialise projects or disclose prompts or bodies",()=>{
+  const root=mkdtempSync(join(tmpdir(),"ash-history-"));
+  try {
+    writeFileSync(join(root,"project.json"),"{}");
+    mkdirSync(join(root,"runs"));
+    writeFileSync(join(root,"runs","r.json"),JSON.stringify({id:"r",createdAt:"now",model:"m",backend:"b",
+      status:"ok",request:{text:"private prompt"},toolCalls:[{name:"calculate",arguments:{code:"throw Error('private code')"}},
+        {name:"run_script",arguments:{code:"s.set();s.set();s.box()"}},
+        {name:"run_script",arguments:{code:"s.ellipse()"},error:"invalid"}]}));
+    const report=auditHistory(readProjects(root));
+    assert.equal(report.runs,1);
+    assert.equal(report.successfulScriptsWithSource,1);
+    assert.equal(report.scriptSourcesMentioning.set,1);
+    assert.equal(report.scriptSourcesMentioning.box,1);
+    assert.equal(report.scriptSourcesMentioning.ellipse,0);
+    assert.doesNotMatch(JSON.stringify(report),/private/);
+    assert.deepEqual(readdirSync(root).sort(),["project.json","runs"]);
+  } finally {rmSync(root,{recursive:true,force:true})}
+});
