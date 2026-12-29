@@ -1,18 +1,10 @@
-# Saint-Louis · restart from the silhouette
+# Saint-Louis · a worked example of visual review
 
-**Pause the east-wing plan. Keep revision 80.** As inspected on 29 December 2026, plan `plan-my7r1655-e0be` covers the east wing and annex. Steps 4–8 were accepted. The survey at 9.a failed. The remaining work centres on bases, consolidation and inspection. Finishing those steps would leave the main façade problem intact. No proposal was pending. Leave that plan parked and check for obsolete or overlapping masses before reusing its work. A separate Scene request can start a new plan without cancelling this one.
+This is the historical r80 test behind the [two-backend comparison](RETROSPECTIVE.md#3-two-observers-saw-different-cathedrals). The project subsequently reached r90. Keep the current scene and check its pending reviews before starting anything new. For a controlled replay, use an isolated copy of the old snapshot. For a new build, substitute your own reference IDs, dimensions, cameras, visible checks and scope.
 
-## Launch
+The original east-wing plan had reached a failed survey. Finishing its local patches would have left the street silhouette unresolved. The player chose a separate comparison and a new modelling plan. The prompts below illustrate the level of specificity that helped. The number of steps and the order of work are examples.
 
-Stop any previous Studio server for this project first. In the Ash checkout run
-
-```bash
-cd /home/wenqin/ash
-codex login status
-ASH_MOCK=0 ASH_CODEX_MODEL=gpt-6.3-astra npm run app -- --project projects/saint-louis --backend codex
-```
-
-If signed out, run `codex login` first. Open the printed address in a fresh tab. Confirm **Codex · gpt-6.3-astra · high** in the header or hover over the Assistant selector. Use **Scene** with no comment target, pins or old alignment chips. The provider selection resets to the launch default on reload. Confirm the plan title before approving or running a step.
+See [Studio launch instructions](README.md#start-here). Use Scene with the intended provider and clear any old selection, review target or comparison chips.
 
 ## 1 · Test the eyes first
 
@@ -26,7 +18,7 @@ Read ref-0032 and ref-0035 with read_reference for cross-checks. Render two matc
 Report the biggest structural errors before surface detail. Count visible shafts separately by level and projection, and belfry openings per visible face. Compare both tower widths, their crowns, the outline between towers and centre, door heights relative to their storey, and the position of the dome. Cite visible evidence on both sides. Flag uncertainty. Which change would most improve recognition from the square?
 ```
 
-For a second opinion, repeat that exact message on DeepSeek **before** sending the planning prompt. Use the same revision, viewport, references and empty selection. Avoid passing one answer to the other. Switch back to Codex afterwards. Both models receive project context, so this is a practical comparison with shared history. Check each observation against the photographs. A fluent report alone gets no credit.
+For a second opinion, repeat the inspection on the other provider before planning. Use the same revision, viewport, references and empty selection. Avoid passing one answer to the other. Both models receive project context, so this is a practical comparison with shared history. Check each observation against the photographs. A fluent report alone gets no credit.
 
 | Check | Evidence to look for at r80 |
 | --- | --- |
@@ -34,14 +26,14 @@ For a second opinion, repeat that exact message on DeepSeek **before** sending t
 | Skyline | Short curved slate caps, corner ornaments and globes. The model reads as pointed turrets. Separate the distant crossing lantern from the small cross on the pediment. |
 | Shoulders | The centre falls away in concave curves with scrolls. Rectangular panels and niches fill that space in the model. Check depth from both corners. |
 | Order and relief | Around the clock, three visible shafts on each side in the frontal photo are a starting count. Check offsets, returns and pilasters in both obliques. Count the lower order independently. |
-| Portals | In ref-0005 the central arch rises through roughly ¾ of the lower storey, against about ½ in the current street render. The narrower side doors also need height. Check the tall clock window and the small circular holes invented above the side doors. |
+| Portals | In ref-0005 the central arch rises through roughly ¾ of the lower storey, against about ½ in the r80 street render. The narrower side doors also need height. Check the tall clock window and the small circular holes invented above the side doors. |
 | Material | Broad pale stone planes, shadows from real recesses, restrained joints, dark slate and a few gold accents. Repeated high-contrast masonry and tiny slits reinforce the fortress impression. |
 
 These are visual estimates from the local images. Each front tower is roughly a fifth of the façade width in both images. Test height, projection, opening area and cap profile before widening either one. No photograph here establishes exact dimensions. The two oblique camera positions avoid neighbouring buildings at r80 and approximate the directions of the photos. They are not calibrated camera matches.
 
-## 2 · Start a new plan
+## 2 · Example of a silhouette plan
 
-Send the following as a **new Scene message**. This request is self-contained. Attach ref-0005, ref-0032 and ref-0035 from Refs if convenient. The instructions also request the images by ID. Look for a fresh plan beginning **Saint-Louis silhouette**. Approval starts the survey. Keep the two survey steps free of scene edits.
+The historical planning prompt is included for adaptation. Check the current plan title, reference identities and remaining work before requesting another plan.
 
 ```text
 Propose a plan called “Saint-Louis silhouette” for the Cathédrale Saint-Louis in Versailles. Start independently of the east-wing plan. Only plan now. The accepted city is the baseline. Protect all unrelated geometry, terrain, streets and user corrections. Reassess the cathedral, including the previously accepted north front. Keep what survives visual checks. Preserve revision history.
@@ -56,7 +48,7 @@ For every changed assembly, render base and draft at identical settings from its
 Fixed views at 480×360: ref-0005 eye [113.5,151,2.4], yaw 180, pitch 14, fov 40. ref-0032 eye [70,192,2.4] and ref-0035 eye [157,192,2.4], both target [113.5,231,20.4], fov 50.
 ```
 
-**Review gate.** Stop at the first incorrect outline. Comment on that proposal with the affected landmark and view. Review a replacement and removal together. An unsubmitted draft expires at the end of its turn, so persist decisions and dimensions in the plan workspace. If a volume still needs redesign, request a corrected proposal before spending a step on its details.
+**Review gate.** Stop at the first incorrect outline. Comment on that proposal with the affected landmark and view. Review a replacement and removal together. Persist decisions and dimensions in the plan workspace. If a step stops, check whether Studio offers a matching recovery checkpoint. If a volume still needs redesign, request a corrected proposal before spending a step on its details.
 
 ```text
 Keep this proposal open for revision. From the same front and corner cameras, show which outline or opening still differs from the reference, change only that component and its joins, then check support and the opposite corner. Keep other accepted work intact. State the remaining uncertainty.
