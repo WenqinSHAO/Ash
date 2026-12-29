@@ -249,6 +249,11 @@
   .msg-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 4px; color: var(--muted); font-size: 11px; }
   .msg-head strong { color: var(--text); font-size: 12px; }
   .msg-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .msg-text mark { color:#ffd18d; background:#483823; padding:0 2px; }
+  #mentions { max-height:105px; overflow:auto; flex:none; border:1px solid var(--line); font-size:12px; }
+  #mentions [role=option] { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; padding:5px 8px; color:var(--muted); cursor:pointer; }
+  #mentions b { color:var(--text); margin-right:6px; }
+  #mentions [aria-selected=true], #mentions [role=option]:hover { background:#463c2d; color:#ffe3b2; }
   .msg-text a { color: var(--accent); }
   .msg-images { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
   .msg-images img { max-width: 120px; max-height: 90px; border-radius: 5px; border: 1px solid var(--line); cursor: zoom-in; background: #22252b; }
@@ -837,10 +842,11 @@
         <div id="planActions"></div>
         <div id="reviewActions" aria-live="polite"></div>
         <div class="chips" id="composerChips"></div>
+        <div id="mentions" role="listbox" aria-label="Commands and mentions" hidden></div>
         <div class="composer-row">
           <button id="attachBtn" type="button" title="Attach a reference image (sketch, floor plan, photo, concept art…)">＋ Image</button>
           <input type="file" id="fileInput" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden />
-          <textarea id="chatInput" rows="2" placeholder="Describe what you want to build or change… a prop, a piece of furniture, a room, a building, a landscape, a scene. Attach reference images if you have them."></textarea>
+          <textarea id="chatInput" aria-autocomplete="list" aria-controls="mentions" rows="2" placeholder="Describe what you want to build or change… a prop, a piece of furniture, a room, a building, a landscape, a scene. Attach reference images if you have them."></textarea>
           <button id="sendBtn" type="button" class="primary send-btn">Send</button>
         </div>
         <div class="hint" id="composerHint">Enter to send · Shift + Enter for a new line</div>
@@ -880,6 +886,7 @@
 <div id="lightbox"><img id="lightboxImg" alt="" /></div>
 
 <script type="module">
+import { setupMentions, markMentions } from "/mentions.js";
 import { createMaps } from "/maps.js";
 import { createAlignment,matchCard } from "/alignment.js";
 import { createAnnotations } from "/annotations.js";
@@ -1569,7 +1576,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     if (target && target.type === "proposal") {
       input.placeholder = "What should Ash revise?";
       btn.textContent = "Comment";
-      hint.textContent = "Enter to comment · Clear the target to start a new request";
+      hint.textContent = "Enter to comment · @ mentions · Clear the target for a new request";
     } else if (target && target.type === "plan") {
       input.placeholder = "How should the plan change? Add, remove, reorder or rewrite steps — the agent will propose a revised plan…";
       btn.textContent = "Request changes";
@@ -1577,7 +1584,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     } else {
       input.placeholder = "Describe what you want to build or change… a prop, a piece of furniture, a room, a building, a landscape, a scene. Attach reference images if you have them.";
       btn.textContent = "Send";
-      hint.textContent = "Enter to send · Shift + Enter for a new line";
+      hint.textContent = "Enter to send · Shift + Enter for newline · / commands · @ mentions";
     }
   }
 
@@ -4638,6 +4645,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   }
 
   function selectionsChanged() {
+    closeMentions();
     markPick?.update();
     const proposalId = currentProposalViewId();
     if (proposalId && state.selections.some(g => g.proposalId === proposalId)) {
@@ -5908,6 +5916,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
         }
       }
 
+      if (m.role === "user") markMentions(text,m);
       if (m.role === "user" && m.referenceIds && m.referenceIds.length > 0) {
         const imgs = document.createElement("div");
         imgs.className = "msg-images";
@@ -6357,8 +6366,10 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     $("fileInput").value = "";
     for (const f of files) await uploadFile(f);
   });
+  const closeMentions=setupMentions($("chatInput"),$("mentions"),state,()=>!!drawing);
   $("chatInput").addEventListener("input", updateSendDisabled);
   $("chatInput").addEventListener("keydown", (e) => {
+    if (e.isComposing) return;
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       void sendMessage();
@@ -6367,6 +6378,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   $("sendBtn").addEventListener("click", () => void sendMessage());
 
   async function sendMessage() {
+    closeMentions();
     await selectionToggleQueue;
     if ($("sendBtn").disabled) return;
     const input = $("chatInput");

@@ -219,6 +219,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
   const cameraModule = stripTypeScriptTypes(fs.readFileSync(path.join(HERE, "../core/camera.ts"), "utf8"));
   const walkModule = stripTypeScriptTypes(fs.readFileSync(path.join(HERE, "../core/walk.ts"), "utf8"));
   const geometryModule = stripTypeScriptTypes(fs.readFileSync(path.join(HERE,"../core/reference-geometry.ts"),"utf8"));
+  const mentionsModule=fs.readFileSync(path.join(HERE,"mentions.js"),"utf8");
   const mapsModule=fs.readFileSync(path.join(HERE,"maps.js"),"utf8");
   const pairModule=fs.readFileSync(path.join(HERE,"pair-review.js"),"utf8");
   const alignmentModule=fs.readFileSync(path.join(HERE,"alignment.js"),"utf8");
@@ -1078,6 +1079,10 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         const frame=comparisonImage(world,report,new Set(),mark);
         sendJson(res,200,{revision:store.info().currentRevision,calibration:report.calibration,rows:report.rows,frame});
         return;
+      }
+      if(url.pathname==="/mentions.js") {
+        res.writeHead(200,{"Content-Type":"text/javascript","Cache-Control":"no-store"});
+        res.end(mentionsModule);return;
       }
       if(url.pathname==="/maps.js") {
         res.writeHead(200,{"Content-Type":"text/javascript","Cache-Control":"no-store"});

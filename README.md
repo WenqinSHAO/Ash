@@ -16,6 +16,11 @@ interactive proposal cards with per-item Before, After and Diff views, revisions
 with undo/redo, reference photos, a 2D layout-plot upload, and web search /
 reference sharing.
 
+In Scene chat, type `/` at the start to find available commands or `@` to
+search current selections, references and photo locations. Pick with the
+arrow keys and Enter, or click. Escape dismisses the suggestions. A mention
+inserts the name without attaching another image.
+
 **Sketch a correction** in the viewport next to Area. Draw up to four strokes
 over the scene or a proposal’s After view, then describe what they mean in chat.
 For example, “Follow this curve on both sides. Keep the base almost vertical.”

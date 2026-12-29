@@ -265,6 +265,19 @@ try {
   assert.equal(app.store.loadAnnotations().marks[1].target.worldMetres.length,3);
   await click("#markClose");
   await click('[data-tab="instances"]');
+  await run("chatInput.focus();chatInput.value='Near @ref';chatInput.dispatchEvent(new Event('input'))");
+  await until("!mentions.hidden && mentions.innerText.includes('ref-0001')");
+  await run("chatInput.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))");
+  assert(await run("mentions.hidden && chatInput.value==='Near @ref'"));
+  await run("chatInput.focus();chatInput.value='/co';chatInput.dispatchEvent(new Event('input'))");
+  await until("!mentions.hidden && mentions.innerText.includes('/compare')");
+  const pickSuggestion=()=>run("chatInput.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))");
+  await pickSuggestion();
+  assert.equal(await run("chatInput.value"),"/compare ");
+  await pickSuggestion();
+  assert.equal(await run("chatInput.value"),"/compare ref-0001 ");
+  assert(await run("mentions.hidden"));
+  await run("chatInput.value='';chatInput.dispatchEvent(new Event('input'));chatInput.blur()");
   async function drawCurve(){
     await click("#selectModes button:last-child");
     const centre=await run("(()=>{const b=vpCanvas.getBoundingClientRect();return {x:b.x+b.width/2,y:b.y+b.height/2}})()");
@@ -360,8 +373,13 @@ try {
   await click('[data-tab="instances"]');
   await click('[data-instance="floor"]');
   await until("!!composerChips.querySelector('.sel')");
+  await run("chatInput.focus();chatInput.value='Check @flo';chatInput.dispatchEvent(new Event('input'))");
+  await until("!mentions.hidden && mentions.innerText.includes('floor')");
+  await pickSuggestion();
+  assert.equal(await run("chatInput.value"),"Check floor ");
   await run("chatInput.value='R1 is the north corner of #1. Check R2.';chatInput.dispatchEvent(new Event('input'));sendBtn.click()");
   await until("!composerChips.innerText.includes('R2') && messages.innerText.includes('R1 is the north corner') && !messages.querySelector('.activity')");
+  assert(await run("Array.from(messages.querySelectorAll('.user mark')).some(m=>m.textContent==='#1')"));
   const feedback=app.store.loadChat().messages.findLast(m=>m.role==="user");
   assert.equal(feedback.alignment.gestures.length,2);
   assert.equal(feedback.alignment.invitation.mark,"mark-1");
@@ -969,7 +987,7 @@ try {
   await until("vpStats.innerText.includes('walk') || vpStats.innerText.includes('fly')");
   await click("#hideMap button");
   assert.deepEqual(errors,[]);
-  console.log("Studio passed · scene and scoped After sketches, lens and aspect controls, reference camera, resume private draft, OSM import, feature pick, read-only map overlay, reference geometry, scene picker, pin links, inline correction, comparison, search, reuse, citations, suggestions, move, copy, delete, drag, snap, contacts, collisions, undo, redo, brief, plan, Walk/Fly, time of day, opaque and transparent sky exports, lighting, lamp, fixture batch, agent lighting preview, stable stats, smoothing, bookmarks, overlay, PNG, scoped comment, picks, separate outlines, item comparison, accept, reject, step progression");
+  console.log("Studio passed · command completion, mentions, scene and scoped After sketches, lens and aspect controls, reference camera, resume private draft, OSM import, feature pick, read-only map overlay, reference geometry, scene picker, pin links, inline correction, comparison, search, reuse, citations, suggestions, move, copy, delete, drag, snap, contacts, collisions, undo, redo, brief, plan, Walk/Fly, time of day, opaque and transparent sky exports, lighting, lamp, fixture batch, agent lighting preview, stable stats, smoothing, bookmarks, overlay, PNG, scoped comment, picks, separate outlines, item comparison, accept, reject, step progression");
 } finally {
   ws?.close();
   chrome.kill();
