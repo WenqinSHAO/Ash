@@ -145,6 +145,14 @@ Of 161 stale direct reads, 104 had no named model list. Of the 57 that did, 53 i
 
 For a controlled test, we replaced the mixed observations with one independent placement count and bounding box per declared model, using historical geometry metadata. Across 25 distinct survey and revision pairs, a shared dependency list invalidated all 280 rows. Separate dependencies kept 156 usable. All 156 matched fresh measurements and all 124 affected rows were blocked. This measures the opportunity for reuse under explicit dependencies. It cannot tell us how many original observations were safe or how many calls a live agent would save.
 
+### Choosing a calculation · 30 December
+
+The [calculation benchmark](tests/calculation-guide-bench.mjs) uses a later cutoff than the inventory below, through 22:28:00.491 UTC on 29 December. Across 258 runs, 166 of 968 calculations failed. Missing fields or reads from undefined values accounted for 68 failures. Only six of those were followed by the same category on the next calculation within that run. Seven messages identified query exhaustion and 24 older ones conflated invalid queries with exhaustion. The next calculation may address a different question.
+
+For example, Ash treated a profile as an array and tried to filter it directly. The array lives in `.runs`. The initial tool description now includes common return fields. Failed calculations can show signatures for the last two distinct scene queries. The [examples](src/agent/calculation-guide.ts) load individually and all 16 run in the test fixture.
+
+The three calculation tool schemas went from 2,531 to 2,393 JSON bytes in ordinary turns and 2,836 to 2,675 in plans. API help went from 2,464 bytes to 1,280, or 1,379 with map queries. A single example costs 191–466 bytes and can be requested directly. These measurements exclude provider wrappers, tokenization and the model turn needed to ask for help. Measure failures on future work before attributing any improvement in modelling to the guide.
+
 ## Tool inventory
 
 **Renders were widespread. Calculations were concentrated.** `render_view` reached 236 runs and `calculate` 92. The direct `probe` tool handled 478 calls without a recorded error. The agent also wrote its own probe loops. All 30 `organize_scene` calls occurred in Saint-Louis. A rare tool can be a gateway to many later queries, as with `load_map`.

@@ -6,6 +6,7 @@ import { alignmentContext,reviewEvidence,type AlignmentFeedback } from "./alignm
 import { linkedBounds, compareMarks, comparisonPage, comparisonImage, comparePrompt, revisedPrompt } from "./comparison.ts";
 import { markContext, correctionDraft, coordinates, type Annotations } from "./annotations.ts";
 import { procedureRuntime } from "./procedures.ts";
+import { calculationGuide } from "./calculation-guide.ts";
 import { planWorkspace } from "./workspace.ts";
 import { sceneLighting } from "./lighting.ts";
 import { daylight } from "../core/fixtures.ts";
@@ -204,7 +205,7 @@ ${opts.planStep ? "1. Check the current step, its dependencies and the accepted 
 6. Finish with a short final message.
 
 TOOL NOTES
-- Use measure for instance sizes or bounding-box gaps and probe to find the first occupied surface along a ray. Boxes may contain empty space. Use profile for all solids, overlaps and gaps on an axis-aligned line. All three read the draft in metres. In calculate use scene.slice(modelId,'z',index) for a local floor plan or loop scene.profile across placements for world sections.
+- Use measure for instance sizes or bounding-box gaps and probe to find the first occupied surface along a ray. Boxes may contain empty space. Use profile for all solids, overlaps and gaps on an axis-aligned line. All three read the draft in metres. In calculate use scene.slice(modelId,'z',index).rows for a local floor plan or scene.profile(from,to).runs for world sections.
 - For a close visual match, consider comparing the major shapes and counts from a useful view before hidden seams or surface detail. Explain the consequential choice in ordinary language. Separate measured scene dimensions from guesses about the reference. Follow the user's chosen focus and creative freedom.
 - Use query_scene with groupId for named regions and collections, listGroups:true for their definitions. Use organize_scene for requested or reusable groups. Keep intentional empty areas clear. Group labels and purposes are scene data.
 - For a scene with meaningful subareas or assemblies, query_scene({suggestGroups:true}) finds temporary candidates from the request and draft. Use candidateId to inspect members directly. When a group will help future edits, use organize_scene with promote:[{candidateId,id,label,purpose}] and explain its use. Refresh stale candidates after edits. Regions freeze at their current bounds. A selection or a pattern alone does not establish intent. Avoid speculative grouping and never create proposals for questions.
@@ -477,7 +478,7 @@ function describeCall(name: string, args: Record<string, unknown> | null, rawArg
   if (!args) return `${name} ${clipText(rawArgs ?? "", 80)}`;
   switch (name) {
     case "calculate": return "calculate · "+String(args.use ?? args.saveAs ?? args.kind ?? "scratch");
-    case "procedures": return "procedures · "+String(args.action ?? "list");
+    case "procedures": return "procedures · "+String(args.action ?? "list")+(args.topic ? " · "+String(args.topic) : "");
     case "apply_batch": return "Stage calculated placements";
     case "run_script":
       return `run_script ${String(args.objectId ?? args.name ?? "")}`.trim();
@@ -905,11 +906,11 @@ async function executeTurn(opts: RunAgentTurnOptions): Promise<RunAgentTurnResul
     { role: "system", content: systemPrompt },
     { role: "user", content: userContent },
   ];
-  let tools = buildToolSchemas(webEnabled).concat(procedureTools(!!workspace));
+  let tools = buildToolSchemas(webEnabled).concat(procedureTools(!!workspace,inspecting));
   if(client.nativeTools)tools=tools.filter(t=>t.function.name!=="add_reference");
   if(maps)tools.push(...geographicTools(webEnabled && !inspecting));
   const auditTools=new Set(["read_reference","reference_geometry","compare_reference","query_scene","list_parts","measure","probe","profile","inspect_object","render_view","inspect_selection","validate_scene"]);
-  if(maps && inspecting)for(const name of ["query_map","align_map","compare_map","calculate"])auditTools.add(name);
+  if(maps && inspecting)for(const name of ["query_map","align_map","compare_map","calculate","procedures"])auditTools.add(name);
   if(mapAudit)auditTools.add("present_view");
   if(compare){auditTools.add("present_view");auditTools.add("present_alignment");}
   if(draft) {
@@ -1092,9 +1093,12 @@ async function executeTurn(opts: RunAgentTurnOptions): Promise<RunAgentTurnResul
           if(session.submitted || (argsObj.save && (session.hasNewEdits() || session.revisingProposalId)))
             throw Error("Save a frame on accepted geometry before editing.");
           result={text:JSON.stringify(await maps.execute(name,argsObj,session.currentWorld(),inspecting))};
+        } else if (inspecting && name==="procedures") {
+          if(argsObj.action!=="api")throw Error("Only calculation help is available during inspection.");
+          result={text:JSON.stringify(calculationGuide(argsObj.topic,!!maps,true))};
         } else if (["calculate","procedures","apply_batch"].includes(name)) {
           if(inspecting && (argsObj.saveAs!==undefined || argsObj.id!==undefined || argsObj.use!==undefined ||
-             (argsObj.kind!==undefined && argsObj.kind!=="value")))throw Error("Use scratch value calculations only during review.");
+             argsObj.uses!==undefined || (argsObj.kind!==undefined && argsObj.kind!=="value")))throw Error("Use scratch value calculations only during review.");
           result = {text:JSON.stringify(await programs.execute(name,argsObj))};
         } else if (name==="submit_proposal") {
           result = session.submitProposalTool(argsObj,session.submitted ? undefined : await programs.checks());

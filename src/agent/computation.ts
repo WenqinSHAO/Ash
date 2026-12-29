@@ -1,4 +1,5 @@
 import {fitLens} from "../core/optics.ts";
+import { calculationHint } from "./calculation-guide.ts";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
@@ -149,6 +150,9 @@ export function compute(world:World, task:Calculation):Promise<Computed> {
       env:{},stdio:["pipe","pipe","ignore"],windowsHide:true
     });
     let count=0,bytes=0,buffer="",done=false;
+    // Keep distinct recent calls only. No source scanning or scene data
+    // leaves this run to construct the error hint.
+    const recent:string[]=[];
     const timer=setTimeout(()=>finish("Calculation timed out."),2500);
     function finish(error?:string,value?:unknown) {
       if (done) return;
@@ -172,16 +176,23 @@ export function compute(world:World, task:Calculation):Promise<Computed> {
       try {
         const message=JSON.parse(buffer);
         buffer="";
-        if (typeof message?.error==="string") return finish(message.error || "Calculation failed.");
+        if (typeof message?.error==="string") return finish(calculationHint(message.error || "Calculation failed.",recent));
         if (Object.hasOwn(message,"value")) return finish(undefined,message.value);
         if (!Array.isArray(message.query)) return finish("Invalid scene query.");
         if (++count>queryLimit) {
           const hint=message.query[0]==="probe"
-            ? "For ray grids, sample every 4th row and column first. Refine only around changes in hits."
+            ? "Start with a coarse ray grid. For multiple hits along one axis use scene.profile(from,to).runs."
             : message.query[0]==="profile"
               ? "Reuse one profile for all solids and gaps per line. Increase spacing between lines."
-              : "Cache repeated reads. Use scene.slice(modelId,axis,index) for a local plane.";
+              : message.query[0]==="sample"
+                ? "For occupancy use scene.slice(modelId,axis,index).rows. For colour cache samples and work in chunks."
+                : "Cache repeated reads and narrow the selection.";
           return finish("1,024 scene query limit exceeded. "+hint+" Before each row check scene.remaining() and return partial results with the next index.");
+        }
+        const method=message.query[0];
+        if (typeof method==="string" && method!==recent.at(-1)) {
+          if (recent.length===2) recent.shift();
+          recent.push(method);
         }
         let value:unknown;
         if(message.query[0]==="map") {

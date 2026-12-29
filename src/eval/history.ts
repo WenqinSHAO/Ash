@@ -42,6 +42,49 @@ function summary(runs:Run[]) {
     calls:calls.length,toolErrors:calls.filter(t=>t.error).length};
 }
 
+// Compare the next calculation within each run. A repeated error category
+// is observable even when we cannot tell if the next question was the same.
+function calculatorHistory(runs:Run[]) {
+  const counts=()=>({errors:0,withNext:0,nextSameCategory:0});
+  const categories={missingField:counts(),nonFinite:counts(),queryLimit:counts(),legacyAmbiguous:counts()};
+  const help={index:0,example:0,failed:0,followingCalculations:0,followingErrors:0};
+  let calls=0,errors=0;
+  for(const run of runs) {
+    let previous:ReturnType<typeof counts>|undefined, pendingHelp=false;
+    for(const t of run.toolCalls) {
+      const args=t.arguments as {action?:unknown;topic?:unknown}|null;
+      if(t.name==="procedures" && args?.action==="api") {
+        if(t.error)help.failed++;
+        else {
+          if(args.topic===undefined)help.index++;
+          else help.example++;
+          pendingHelp=true;
+        }
+      }
+      if(t.name!=="calculate")continue;
+      calls++;
+      if(t.error)errors++;
+      if(pendingHelp) {
+        help.followingCalculations++;
+        if(t.error)help.followingErrors++;
+        pendingHelp=false;
+      }
+      const error=t.error??"";
+      const category=/Undefined field|Cannot read properties of undefined/.test(error) ? categories.missingField :
+        error.includes("Non-finite number") ? categories.nonFinite :
+        error.includes("1,024 scene query limit exceeded") ? categories.queryLimit :
+        error.includes("Invalid query or 1,024 query limit exceeded") ? categories.legacyAmbiguous : undefined;
+      if(previous) {
+        previous.withNext++;
+        if(previous===category)previous.nextSameCategory++;
+      }
+      if(category)category.errors++;
+      previous=category;
+    }
+  }
+  return {calls,errors,help,categories};
+}
+
 export function auditHistory(projects:Project[]) {
   const runs=projects.flatMap(p=>p.runs);
   const times=runs.map(r=>r.createdAt).sort();
@@ -134,5 +177,5 @@ export function auditHistory(projects:Project[]) {
     tools:[...tools].map(([name,row])=>({name,...row})).sort((a,b)=>b.calls-a.calls || a.name.localeCompare(b.name)),
     calculationSourcesMentioning:Object.fromEntries([...methods].sort((a,b)=>b[1]-a[1])),
     successfulScriptsWithSource,scriptSourcesMentioning:Object.fromEntries(scriptMethods),
-    artifactReads,calculationInputs,procedures};
+    artifactReads,calculationInputs,calculator:calculatorHistory(runs),procedures};
 }

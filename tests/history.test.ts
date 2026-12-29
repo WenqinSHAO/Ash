@@ -25,6 +25,21 @@ test("history audit distinguishes attempts, reach and reuse across turns and pro
   assert.equal(data.procedures[0].otherRuns,1);
 });
 
+test("calculator history distinguishes ambiguous errors and counts follow-ups within runs only",()=>{
+  const calc=(error?:string)=>({name:"calculate",arguments:{},index:0,ms:0,error});
+  const help=(topic?:string,error?:string)=>({...calc(error),name:"procedures",arguments:{action:"api",topic}});
+  const run={id:"one",createdAt:"now",model:"m",backend:"b",status:"ok" as const};
+  const data=auditHistory([{name:"a",procedures:[],proposals:[],runs:[
+    {...run,toolCalls:[calc("Undefined field x"),help(),help("slice"),calc("Cannot read properties of undefined"),
+      calc(),calc("Invalid query or 1,024 query limit exceeded"),help()]},
+    {...run,id:"two",toolCalls:[calc("1,024 scene query limit exceeded"),help("bad","Unknown"),calc()]}
+  ]}]).calculator;
+  assert.deepEqual(data.help,{index:2,example:1,failed:1,followingCalculations:1,followingErrors:1});
+  assert.deepEqual(data.categories.missingField,{errors:2,withNext:2,nextSameCategory:1});
+  assert.deepEqual(data.categories.queryLimit,{errors:1,withNext:1,nextSameCategory:0});
+  assert.deepEqual(data.categories.legacyAmbiguous,{errors:1,withNext:0,nextSameCategory:0});
+});
+
 test("history audit does not initialise projects or disclose prompts or bodies",()=>{
   const root=mkdtempSync(join(tmpdir(),"ash-history-"));
   try {

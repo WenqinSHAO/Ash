@@ -33,7 +33,9 @@ For a plan handoff, the index favours previous attempts and named artifacts. Onl
 - For mixed surveys, `stale` covers the whole artifact, `freshCount` covers all rows, and `freshKeys`, `staleKeys` and `rowModels` refer to the current page. `geometryChanges` gives examples of changed model geometry or placements between accepted snapshots when the original version is available. It cannot certify annotations, reference interpretations or draft edits.
 - Use `calculate({input:"survey",inputKeys:["top"],code:"return rows.top;"})` to load only those rows. Requesting any stale row blocks the calculation. Computed results inherit the full dependencies of the selected inputs and queries. Verify stale measurements against the accepted scene and save a new ID. Legacy artifacts retain their original scope.
 
-Use built-in `scene.slice` for a local layer, `scene.profile` for occupied intervals on a line and `scene.contacts` for touching geometry. Use scratch code for unfamiliar combinations. A calculated value, saved observation and proposed edit have separate lifetimes.
+In `calculate`, check `scene.probe(...).hit` before using the first surface. Use `scene.profile(...).runs` for all solids and gaps on an axis, `scene.slice(...).rows` for a local occupancy mask, `scene.sample` for colour and `scene.contacts` for touching geometry. Combine them in scratch code. Check `scene.remaining()` before each row of a grid and return a cursor before the budget runs out.
+
+`procedures({action:"api"})` lists available signatures. Add `topic:"profile"` for one [worked example](src/agent/calculation-guide.ts). Geographic inspections allow scratch calculations and method help only. A calculated value, saved observation and proposed edit have separate lifetimes.
 
 ## What the camera proves
 

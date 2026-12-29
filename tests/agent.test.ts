@@ -2466,12 +2466,23 @@ test("geographic audit reuses project map and scratch geometry while blocking ne
     {name:"align_map",args:{map,anchors}},
     {name:"calculate",args:{code:'return scene.map("'+map+'",{id:"way/9",geometry:true}).rows[0].scenePaths[0].length;'}},
     {name:"compare_map",args:{map,pairs:[{id:"way/9",instanceIds:["hall#1"]}]}},
+    {name:"procedures",args:{action:"api",topic:"map"}},
+    {name:"procedures",args:{action:"watch",id:"bad@1"}},
+    {name:"procedures",args:{action:"list"}},
+    {name:"procedures",args:{action:"api",topic:"call"}},
+    {name:"calculate",args:{code:"return 1;",uses:["bad@1"]}},
     "Verify the fit independently."
   ]);
   const result=await runAgentTurn({store,userText:"/map-audit "+map,webEnabled:true,client});
-  assert.deepEqual(result.run.toolCalls.map(t=>!!t.error),[true,true,true,true,false,false,false,false]);
+  assert.deepEqual(result.run.toolCalls.map(t=>!!t.error),[true,true,true,true,false,false,false,false,false,true,true,true,true]);
   assert.match(result.run.toolCalls[6].resultText!,/"value":5/);
   assert.match(result.run.toolCalls[7].resultText!,/silhouette/);
+  assert.match(result.run.toolCalls[8].resultText!,/scenePaths/);
+  for(const i of [9,10])assert.match(result.run.toolCalls[i].error!,/Only calculation help/);
+  assert.match(result.run.toolCalls[11].error!,/Choose a method/);
+  assert.match(result.run.toolCalls[12].error!,/scratch value/);
+  assert(client.toolNamesSeen[0].includes("procedures"));
+  assert(!client.toolNamesSeen[0].includes("apply_batch"));
   assert.match(firstUserText(client.seen[0]),new RegExp(map));
   assert.equal(store.loadChat().messages.at(-1)?.mapPreview?.id,map);
   assert(!client.toolNamesSeen[0].includes("load_map"));

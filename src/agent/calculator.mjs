@@ -44,9 +44,9 @@ try {
     const {params,placements,rows} = JSON.parse(data);
     const parse = JSON.parse, stringify = JSON.stringify;
     const finite = (key,v)=>{
-      if (typeof v==="number" && !Number.isFinite(v)) throw Error("Non-finite number");
+      if (typeof v==="number" && !Number.isFinite(v)) throw Error("Non-finite number"+(key?" in field "+key:"")+". Check empty ranges and missing values before arithmetic.");
       if (v===undefined) throw Error(key==="" ? "Missing return value. End the function with return <JSON>." :
-        "Undefined field "+key+". Use null for missing data. Check hit before reading probe fields. Instances have id,objectId,yaw,min,max,center. Models have id,dimensions,density.");
+        "Undefined field "+key+". Use null for missing data.");
       if (typeof v==="function" || typeof v==="symbol" || v instanceof Promise) throw Error("Return synchronous JSON values.");
       return v;
     };
@@ -76,6 +76,5 @@ try {
   send('{"value":'+result+'}');
 } catch (error) {
   const message=String(error?.message ?? error).slice(0,350);
-  const bare=/^(probe|profile|fitLens|slice|measure|instances|models|groups|parts|sample|contacts|result) is not defined$/.exec(message);
-  send(JSON.stringify({error:bare ? "Use scene."+bare[1]+"(...). See procedures({action:'api'})." : message}));
+  send(JSON.stringify({error:message}));
 }

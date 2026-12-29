@@ -7,6 +7,7 @@ import { ProjectStore } from "../src/store/project.ts";
 import { addObject,placeInstance } from "../src/core/model.ts";
 import { runScript } from "../src/dsl/sandbox.ts";
 import { compute } from "../src/agent/computation.ts";
+import { calculationGuide } from "../src/agent/calculation-guide.ts";
 import { procedureRuntime } from "../src/agent/procedures.ts";
 import { TurnSession } from "../src/agent/session.ts";
 import { runAgentTurn } from "../src/agent/harness.ts";
@@ -203,11 +204,50 @@ test("turn scratch space keeps large results out of prompts and tracks dependenc
   assert.equal(store.procedures().length,0);
 });
 
+test("calculation help exposes available methods with runnable examples",async()=>{
+  const store=fixture(),w=store.loadCurrentWorld(), runtime=procedureRuntime(turn(store));
+  const plain=await runtime.execute("procedures",{action:"api"});
+  assert.deepEqual(plain,calculationGuide(undefined,false));
+  assert(!Object.hasOwn(plain,"map"));
+  for(const topic of ["map","constructor","unknown",null])
+    await assert.rejects(runtime.execute("procedures",{action:"api",topic}),/Choose a method/);
+  const params={model:"lamp",a:"lamp1",b:"lamp2",id:"lamp1",version:"height@1",
+    mapId:"test",markId:"m",resultId:"r",points:[[1,1,1]],
+    camera:{eye:[0,0,0],yaw:0,pitch:0,fov:60}, size:[100,100],
+    anchors:[{at:[250,500],worldMetres:[-1,-2,0]},{at:[750,500],worldMetres:[1,-2,0]},
+      {at:[500,500],worldMetres:[0,-2,0],check:true}]};
+  const guide=calculationGuide(undefined,true);
+  const values:Record<string,unknown>={};
+  for(const topic of Object.keys(guide).filter(k=>k!=="inputs")) {
+    const help=calculationGuide(topic,true);
+    assert("example" in help);
+    assert.equal(help.signature,Reflect.get(guide,topic));
+    const result=await compute(w,{code:help.example,params,models:[],
+      library:[{id:"height@1",code:"return params.x + params.y;"}],
+      map:()=>({rows:[{id:"way/3"}]}),mark:()=>({points:[[2,1]]}),
+      result:()=>({value:{peak:2},dependencies:{models:[]}})});
+    values[topic]=result.value;
+  }
+  assert.equal(Object.keys(values).length,16);
+  assert.equal((values.fitLens as {verticalFov:number}).verticalFov,90);
+  assert.equal(values.call,6);
+  assert.deepEqual(values.slice,[2]);
+  assert.deepEqual(values.result,["peak"]);
+  assert.deepEqual(values.map,[["way/3",null,null]]);
+  assert.equal(store.procedures().length,0);
+});
+
 test("common calculator mistakes point to the missing call, field or return",async()=>{
   const w=fixture().loadCurrentWorld();
   const run=(code:string)=>compute(w,{code,models:[]});
   await assert.rejects(run("return probe([],[],3)"),/scene\.probe/);
   await assert.rejects(run("return {at:scene.instances()[0].at}"),/Undefined field at.*min,max/);
+  await assert.rejects(run("return scene.profile([0,0,0],[0,0,1]).filter(x=>x);"),/scene\.profile.*\.runs/);
+  await assert.rejects(run("return {count:scene.slice('lamp','z',0).length};"),/Undefined field count.*scene\.slice.*\.rows/);
+  await assert.rejects(run("return scene.probe([2,2,2],[0,0,1],1).position[2]"),/scene\.probe.*hit:false.*position/);
+  await assert.rejects(run("return {width:Math.max(...[])}"),/Non-finite number in field width/);
+  await assert.rejects(run("return scene.placements()"),/scene\.instances/);
+  await assert.rejects(run("for(let i=0;i<1025;i++)scene.sample('lamp',[0,0,0]);"),/scene\.slice.*\.rows.*colour.*remaining/);
   await assert.rejects(run("const result=3"),/Missing return/);
 });
 

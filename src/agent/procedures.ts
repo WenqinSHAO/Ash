@@ -1,3 +1,4 @@
+import { calculationGuide } from "./calculation-guide.ts";
 import { evidence } from "./annotations.ts";
 import { compute, fingerprint, type Dependencies } from "./computation.ts";
 import { modelIds, type planWorkspace } from "./workspace.ts";
@@ -75,18 +76,7 @@ export function procedureRuntime(session:TurnSession,planId?:string,workspace?:R
   }
   function manage(args:Args) {
     const action=args.action ?? "list";
-    if (action==="api") return {
-      inputs:"params (JSON), placements (instances for models, empty if omitted), rows (optional plan artifact). No I/O. Use Math. 1,024 scene queries per run. scene.remaining() is free. Before each row, check it covers the row, otherwise return partial results and the next index.",
-      scratch:"scene.mark(markId) reads one reference mark with normalized image points and scene links. Use scene.result(resultId) inside scratch code to reuse an earlier value this turn. compact:true returns a handle only. Save reusable keyed rows via id before editing.",
-      instances:"scene.instances() or (modelId) or ({group:id}) returns [{id,objectId,yaw,min,max,center}] in metres. Z up. For a vertical move use anchor:'origin' and [min[0],min[1],newZ].",
-      inspect:"scene.models() lists id, dimensions in voxels and density. scene.groups() returns group records with bounds and count. scene.parts(instanceId) returns local boxes and world bounds.",
-      geometry:"scene.measure(idOrPoint,other?) returns min,max,size or distance,gap,overlap. scene.contacts(id) gives supports,touches,complete (12 maximum). scene.sample(modelId,[x,y,z]) returns hex or null for a local voxel.",
-      lens:"scene.fitLens({eye,yaw,pitch,fov},[photoWidth,photoHeight],anchors) tests a fixed viewpoint. Angles in degrees, fov vertical. Provide 2–16 {worldMetres,at:[x,y],check?} pairs on photo 0–1000. Hold out a third with check:true. Reports equivalent focalMm, verticalFov, projected points, errors and obstructions. Max 24 fits.",
-      slice:"scene.slice(modelId,axis,index) returns {u,v,density,rows}. A local voxel plane, independent of yaw. Remaining axes in xyz order increase from zero. rows[v][u] is '#' (solid) or '.' (empty). Example: return scene.slice('tower','z',4).rows.map(row=>row.split('#').length-1);",
-      profile:"scene.profile(from,to,optionalModelIds) returns {axis,units,runs} for one axis in metres, up to 128 ascending [lo,hi) runs with length and instance ids. Empty ids = air, multiple = overlap. Example: return scene.profile([1,2,0],[1,2,3]).runs.filter(r=>!r.ids.length);",
-      probe:"scene.probe(origin,direction,maxMetres,optionalModelIds) returns {hit,instanceId,objectId,position,normal,distance,localVoxel} or {hit:false}. Filter ground models to avoid self hits.",
-      reuse:"Pass uses:['height@1'] and call scene.call('height@1',{x,y}) for a saved value helper without preset models. Helpers read explicit params and scene. Save with saveAs and summary. Invoke with use:'name@1'."
-    };
+    if (action==="api") return calculationGuide(args.topic,!!map);
     if (action==="list") {
       const start=pageOffset(args.offset), list=items.filter(visible).reverse();
       return {items:list.slice(start,start+8).map(summary),nextOffset:list.length>start+8 ? start+8 : undefined};
