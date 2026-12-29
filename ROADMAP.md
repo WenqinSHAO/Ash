@@ -4,13 +4,11 @@
 
 ## 1. Make the harness reliable across turns
 
-- **Start with the handoff between plan steps.** The audit found 43 errors in 75 save attempts. Start with offline fixtures for long summaries, invalid rows and measurements made after editing. Separate schema mistakes from attempts to record a draft observation. Keep accepted measurements tied to snapshot and dependencies. Test a separate explicitly provisional note for draft-only observations. Verify a later step can find the intended row, and that stale results after revision or undo cannot silently become facts. Track failed saves, recovered evidence and duplicate surveys.
+- **Next, evaluate handoffs during ordinary use.** The [offline replay](RETROSPECTIVE.md#plan-evidence-replay) verified recovery of long summaries and draft observations. During a survey, construction and review sequence, check whether Ash uses the correct saved row when the dependencies still match. Count remeasurement of unchanged targets, justifiable rechecks, wrong assumptions, model calls and workspace bytes per step. A successful read alone proves little about the next decision.
 - **Reuse only when justified.** Count repeated renders with identical snapshot, draft scope, projection, eye, lens, clip, framing, resolution, lighting and sampling before building a cache. Measure saved work, memory and stale hits. Keep camera poses reusable even when pixels need refreshing.
 - **Make useful computations discoverable.** Compare a compact list of operations and on-demand examples against current API help. Measure query exhaustion and retries. Try the two saved visibility techniques when picking review angles. Require evidence of cross-task reuse before expanding a procedure library.
 - **Make long runs steerable.** Distinguish guidance delivered at a safe tool boundary from stopping and preserving work. Acknowledge receipt. Revalidate locks and snapshot on resume. Test stalled backends, output limits, abandoned drafts and divergent undo. Keep one writer and explicit review.
 - **Keep context selective.** Measure repeats and missed evidence before adding automatic compaction. Track follow-up accuracy, exceptions, unrelated context and peak request size. Let a player see and revise assumptions without exposing internal reasoning.
-
-**First checkpoint.** Reproduce the same multi-step survey with a successful save, a recoverable mistake, a blocked draft save and an intervening scene change. Check which evidence the next step actually receives. Require retrieval of the correct source row when valid and zero silent reuse of stale or provisional measurements. Record model calls, repeated surveys and context bytes before expanding the toolset.
 
 ## 2. Start with one visible decision
 

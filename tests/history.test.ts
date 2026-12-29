@@ -44,3 +44,17 @@ test("history audit does not initialise projects or disclose prompts or bodies",
     assert.deepEqual(readdirSync(root).sort(),["project.json","runs"]);
   } finally {rmSync(root,{recursive:true,force:true})}
 });
+
+test("history separates provisional and stale evidence from fresh pages and clipped records",()=>{
+  const pages=['{"stale":true}','{"stale":false}','{"stale":true,"provisional":true}','{"stale":false,"rows":'];
+  const report=auditHistory([{name:"a",procedures:[],proposals:[],runs:[{
+    id:"one",createdAt:"now",model:"m",backend:"b",status:"ok",toolCalls:[
+      ...pages.map((resultText,index)=>({index,name:"read_artifact",arguments:{id:"survey"},resultText,ms:0})),
+      {index:4,name:"read_artifact",arguments:{step:"audit"},ms:0},
+      {index:5,name:"calculate",arguments:{input:"survey"},ms:0,error:"stale"},
+      {index:6,name:"calculate",arguments:{input:"updated"},ms:0},
+      {index:7,name:"read_artifact",arguments:{id:""},resultText:'{"artifacts":[]}',ms:0},
+    ]}]}]);
+  assert.deepEqual(report.artifactReads,{fresh:1,stale:1,provisional:1,unclassified:1});
+  assert.deepEqual(report.calculationInputs,{attempts:2,successes:1});
+});

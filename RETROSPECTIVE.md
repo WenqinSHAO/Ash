@@ -131,6 +131,14 @@ Two other folders had no runs. DeepSeek Flash accounts for 242 runs and 8,919 ca
 
 Of 181 proposal records, 155 were accepted, one pending, one rejected without a replacement and 24 superseded. Of 23 labelled rejected, 22 had successors. Both labelled partial did too. Counting those as independent failures would lose the revision story. Counting only final acceptances would hide the work needed to get there. Individual changes include rejected items. Neither terminal run status nor acceptance establishes visual quality.
 
+## Plan evidence replay
+
+Of 199 successful direct artifact reads in this snapshot, 161 returned stale evidence and 38 returned fresh pages. These are pages, including repeats. Across 949 calculations, zero passed an artifact as `input`. Stale evidence can be a useful clue. Rechecking an unchanged chair because an unrelated lamp moved is still wasteful. Separate measurements by dependency and make a targeted recheck possible.
+
+[The offline replay](tests/handoff-bench.mjs) isolates 32 of 43 failed saves by their original error message. With the new harness, 15 of 19 summary-related payloads and all 13 post-edit notes round-tripped exactly to a later step. The four remaining payloads exceeded the row limit. All 13 provisional notes were blocked as direct calculation inputs. The largest initial workspace prompt in these single-artifact cases was 905 bytes. Reading a complete artifact took at most four pages.
+
+This replay uses the recorded ID, summary and rows in separate empty workspaces. It omits original model dependencies and does not recreate scene history, duplicates or tool budgets. It excludes 11 failures with other causes. Attempts include retries. The result measures payload handling only. No live model was asked whether the recovered evidence changed a decision.
+
 ## Tool inventory
 
 **Renders were widespread. Calculations were concentrated.** `render_view` reached 236 runs and `calculate` 92. The direct `probe` tool handled 478 calls without a recorded error. The agent also wrote its own probe loops. All 30 `organize_scene` calls occurred in Saint-Louis. A rare tool can be a gateway to many later queries, as with `load_map`.

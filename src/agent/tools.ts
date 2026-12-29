@@ -1,4 +1,5 @@
 import { shapes, intents } from "./annotations.ts";
+import { artifactSummaryLimit } from "./workspace.ts";
 // Tool schemas offered to the model, plus the DeepSeek web tools.
 
 import type { AgentClient, SearchItem } from "./deepseek.ts";
@@ -597,14 +598,14 @@ export async function runWebFetch(
 export function planTools(splittable:boolean) {
   const name = {type:"string",maxLength:63};
   const save = {
-    id:name,summary:{type:"string",maxLength:240,description:"Short handoff including important risks or decisions for later steps."},
-    models:{type:"array",items:{type:"string"},description:"Accepted model IDs whose geometry and placements this result depends on. Omit for snapshot-wide dependency."}
+    id:name,summary:{type:"string",maxLength:artifactSummaryLimit,description:"Aim for 240 characters. Only the beginning appears in the index. Lead with risks and decisions."},
+    models:{type:"array",maxItems:100,items:{type:"string"},description:"Model IDs whose geometry and placements this result depends on. Omit for snapshot-wide dependency."}
   };
   const tools = [
-    fn("read_artifact","{} lists plan artifacts and follow-ups. Use id and optional keys for rows, step for a prior report, or runId for a linked follow-up. Search with find or continue with offset=nextOffset.",{
+    fn("read_artifact","{} lists plan artifacts and follow-ups. find filters the index including row contents. Use id for full summary and rows, keys or find for specific rows. Use step or runId to search a prior report or linked follow-up. Continue with the same filters and offset=nextOffset.",{
       type:"object",additionalProperties:false,properties:{id:name,keys:{type:"array",items:{type:"string"}},step:name,runId:name,find:{type:"string"},offset:{type:"integer",minimum:0}}
     }),
-    fn("save_artifact","Before editing, persist reusable keyed JSON rows for later steps in this plan. Use a fresh ID, include units and sources, distinguish measurements from assumptions. 5 KB per row, 48 KB total. No scene changes.",{
+    fn("save_artifact","Save keyed JSON rows BEFORE editing for later calculations. After edits or during proposal revision saves are provisional notes only, never calculation inputs or proof of acceptance. Still submit the proposal. Use a fresh ID, units and sources. 5 KB per row, 48 KB total.",{
       type:"object",additionalProperties:false,required:["id","summary","rows"],properties:{...save,rows:{type:"object",additionalProperties:true}}
     }),
   ];
@@ -629,7 +630,7 @@ export function procedureTools(plan:boolean) {
         compact:{type:"boolean"},
         models:{type:"array",items:{type:"string"}},kind:{type:"string",enum:["value","batch","check"]},
         saveAs:{type:"string",description:"New procedure name or next version. Omit for scratch."},
-        summary:{type:"string",maxLength:240},
+        summary:{type:"string",maxLength:plan ? artifactSummaryLimit : 240,description:"Keep procedure summaries within 240 characters."},
         ...(plan ? {id:{type:"string"},input:{type:"string"}} : {})
       }
     }),

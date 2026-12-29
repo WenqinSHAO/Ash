@@ -27,6 +27,8 @@ Keep player instructions in the [Studio guide](README.md), open questions in the
 | A repeated computation | [Versioned procedures](src/agent/procedures.ts) can return values, checks or candidate batches. Save in plan scope first. | Inputs, saved version and scope. Inspect a simulation before staging it. Normal review still applies. |
 | Ongoing intent | User brief, reference guidance, corrections and accepted scene semantics | Explicit exceptions, source identity and scope |
 
+For a plan handoff, save small groups of rows sharing dependencies. Use `models` only when those models and their placements fully determine the measurements. The index favours previous attempts and named artifacts. Only the beginning of a fresh summary goes into the prompt. Search with `read_artifact({find})`, then use `{id,find}` to page matching keys or values. A direct read returns the full summary and source run. Fresh `calculate({input:id,code})` calls get all the stored rows. Manual saves made with draft changes or during proposal revision stay provisional even after review. Verify them and record a new measurement against the accepted scene. Old artifacts remain readable.
+
 Use built-in `scene.slice` for a local layer, `scene.profile` for occupied intervals on a line and `scene.contacts` for touching geometry. Use scratch code for unfamiliar combinations. A calculated value, saved observation and proposed edit have separate lifetimes.
 
 ## What the camera proves
@@ -51,6 +53,7 @@ Run from the checkout after `npm install`. The ordinary suite uses local fixture
 | `node tests/camera-bench.mjs projects/saint-louis` | Camera route with a local project |
 | `node tests/thin-bench.mjs` | Sampling and thin geometry |
 | `node tests/plan-bench.mjs`, `node tests/procedure-bench.mjs`, `node tests/profile-bench.mjs` | Historical terrain, lamp and section checks. Local project revisions may be required. |
+| `node tests/handoff-bench.mjs` | Read-only historical save replay and page retrieval. Uses local run records and isolated in-memory workspaces. |
 | `node tests/photo-bench.mjs`, `node tests/reference-pixels-bench.mjs` | Viewpoint and image checks with local fixtures |
 | `node tests/geography-bench.mjs /path/to/versailles-osm.json` | Local Overpass geometry and Saint-Louis snapshots |
 | `npm run m0`, `npm run viewer`, `npm run render -- house --view iso --size 800x600` | Sample objects, standalone viewer and still renderer |

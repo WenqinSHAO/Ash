@@ -1621,6 +1621,114 @@ test("output truncation before edits switches once to a small split-only context
   assert.equal(store.info().currentRevision,1);
 });
 
+test("a named survey survives index eviction, retains its long summary and pages only matching rows",async()=>{
+  const store=tempStore(),plan=workPlan(store);
+  plan.subtasks[1].instruction="Consult roof.v2 for the west seam.";
+  store.savePlan(plan);
+  const summary="Check seam. "+"x".repeat(730)+" Late warning about the parapet.";
+  const rows={unrelated:"hidden-data",west:{mm:132,detail:"a".repeat(3000)},return:{label:"WEST",detail:"b".repeat(3000)}};
+  const save={name:"save_artifact",args:{id:"roof.v2",summary,rows}};
+  const task=(index:number,client:ScriptedClient)=>runAgentTurn({store,userText:plan.request.text,planStep:{planId:plan.id,index},client});
+  const survey=await task(0,new ScriptedClient([save,
+    ...Array.from({length:6},(_,i)=>({name:"save_artifact",args:{id:"other"+i,summary:"Later item "+i,rows:{x:1}}})),
+    "Survey complete."]));
+  assert.equal(survey.error,undefined);
+  const saved=JSON.parse(survey.run.toolCalls[0].resultText!).saved;
+  assert.equal(saved.summaryTruncated,true);
+  assert.equal(saved.summary.length,240);
+  plan.steps[0]={status:"done",runId:survey.runId};
+  store.savePlan(plan);
+  const read={name:"read_artifact",args:{id:"roof.v2",find:"West"}};
+  const reader=new ScriptedClient([read,{...read,args:{...read.args,offset:1}},
+    {name:"calculate",args:{input:"roof.v2",code:"return rows.west.mm;"}},
+    {name:"read_artifact",args:{find:"hidden-data"}},"Done."]);
+  const next=await task(1,reader);
+  const prompt=firstUserText(reader.seen[0]);
+  assert.match(prompt,/"id":"roof.v2"/);
+  assert.match(prompt,/"keys":"unrelated, west, return"/);
+  assert.doesNotMatch(prompt,/hidden-data|Late warning|Later item 1/);
+  const [first,second,calculated,index]=next.run.toolCalls.map(t=>JSON.parse(t.resultText!));
+  assert.deepEqual(index.artifacts.map((a:{id:string})=>a.id),["roof.v2"]);
+  assert.doesNotMatch(JSON.stringify(index),/hidden-data|Late warning/);
+  assert.equal(first.runId,survey.runId);
+  assert.equal(first.summary,summary);
+  assert.equal(first.nextOffset,1);
+  assert.deepEqual(first.rows,{west:rows.west});
+  assert.deepEqual(second.rows,{return:rows.return});
+  assert.equal(second.nextOffset,undefined);
+  assert.equal(calculated.value,132);
+});
+
+test("draft handoffs stay provisional after review, preserve submission reserve and cannot feed calculations",async()=>{
+  const store=tempStore(),plan=workPlan(store);
+  const note={name:"save_artifact",args:{id:"candidate",models:["panel"],summary:"Unverified span 418",rows:{span:{mm:418}}}};
+  const client=new ScriptedClient([
+    {name:"run_script",args:{name:"panel",code:'const s=stack();s.set(0,0,0,"#abcdef");return s;'}},
+    note,
+    {name:"submit_proposal",args:{summary:"Review the panel."}}
+  ]);
+  const result=await runAgentTurn({store,userText:plan.request.text,planStep:{planId:plan.id,index:0},client,
+    budgets:{maxToolCalls:2}});
+  assert.equal(result.error,undefined);
+  assert.deepEqual(client.toolNamesSeen[2],["submit_proposal"]);
+  const {saved}=JSON.parse(result.run.toolCalls[1].resultText!);
+  assert.equal(saved.provisional,true);
+  assert.equal(saved.stale,true);
+  assert.equal(store.info().currentRevision,1);
+  assert.ok(result.proposalId);
+  acceptAllRemaining(store,result.proposalId);
+  assert.ok(store.loadCurrentWorld().objects.panel);
+  plan.steps[0]={status:"accepted",runId:result.runId,proposalId:result.proposalId};
+  store.savePlan(plan);
+  const reader=new ScriptedClient([
+    {name:"read_artifact",args:{id:"candidate"}},
+    {name:"calculate",args:{input:"candidate",code:"return rows.span;"}},
+    {name:"save_artifact",args:{id:"measured",summary:"Checked",rows:{span:{mm:50}}}},
+    {name:"calculate",args:{input:"measured",code:"return rows.span.mm;"}},"Done."]);
+  const next=await runAgentTurn({store,userText:plan.request.text,client:reader,planStep:{planId:plan.id,index:1}});
+  const prompt=firstUserText(reader.seen[0]);
+  assert.match(prompt,/"provisional":true/);
+  assert.doesNotMatch(prompt,/Unverified span 418/);
+  const [read,blocked,,ok]=next.run.toolCalls;
+  const page=JSON.parse(read.resultText!);
+  assert.equal(page.provisional,true);
+  assert.equal(page.stale,true);
+  assert.equal(page.runId,result.runId);
+  assert.deepEqual(page.rows,note.args.rows);
+  assert.match(blocked.error!,/Draft observation/);
+  assert.equal(JSON.parse(ok.resultText!).value,50);
+});
+
+test("an invalid handoff names the oversized row and a corrected retry can reuse the ID",async()=>{
+  const store=tempStore(),plan=workPlan(store);
+  const base={name:"save_artifact",args:{id:"survey",summary:"Check doors",rows:{first:"ok",door:"界".repeat(1700)}}};
+  const client=new ScriptedClient([base,{...base,args:{...base.args,rows:{door:12}}},"Done."]);
+  const result=await runAgentTurn({store,userText:plan.request.text,client,planStep:{planId:plan.id,index:0}});
+  assert.match(result.run.toolCalls[0].error!,/Row "door" is 51\d\d bytes/);
+  assert.deepEqual(store.planArtifacts(plan.id).map(a=>a.rows),[{door:12}]);
+});
+
+test("reusing a revision number after undo cannot refresh a snapshot-wide survey",async()=>{
+  const store=tempStore();
+  await setupAcceptedCube(store);
+  const plan=workPlan(store);
+  const world=store.loadCurrentWorld(),model=world.instances[0].objectId;
+  const survey={summary:"Historical span",rows:{span:12}};
+  const task=(index:number,client:ScriptedClient)=>runAgentTurn({store,userText:plan.request.text,planStep:{planId:plan.id,index},client});
+  const result=await task(0,new ScriptedClient([
+    {name:"save_artifact",args:{id:"all",...survey}},
+    {name:"save_artifact",args:{id:"local",models:[model],...survey}},"Measured."]));
+  assert.equal(result.error,undefined);
+  const before=store.snapshotId(),revision=store.info().currentRevision;
+  store.undo();
+  assert.equal(store.addRevision(world,{reason:"Equivalent model on a new branch"}),revision);
+  assert.notEqual(store.snapshotId(),before);
+  const use=(input:string)=>({name:"calculate",args:{input,code:"return rows.span;"}});
+  const next=await task(1,new ScriptedClient([use("all"),use("local"),"Checked."]));
+  assert.match(next.run.toolCalls[0].error!,/stale/);
+  assert.equal(JSON.parse(next.run.toolCalls[1].resultText!).value,12);
+});
+
 test("terrain arithmetic saves paged rows without calculator models and invalidates by dependency",async()=>{
   const store=tempStore();
   await setupAcceptedCube(store);
@@ -1651,10 +1759,12 @@ test("terrain arithmetic saves paged rows without calculator models and invalida
   const draft=await task(new ScriptedClient([
     {name:"edit_scene",args:{ops:[{op:"move",instanceId:world.instances[0].id,at:[2,2,2]}]}},
     {name:"calculate",args:{input:"heights",code:"return rows;"}},
+    read,
     {name:"edit_scene",args:{ops:[{op:"move",instanceId:world.instances[0].id,at:[.5,.5,0]}]}},
     "Checked."
   ]));
   assert.match(draft.run.toolCalls[1].error!,/stale/);
+  assert.match(draft.run.toolCalls[2].resultText!,/Current draft differs/);
   world.instances[0].origin[2]+=100;
   store.addRevision(world,{reason:"moved"});
   const changed=await task(new ScriptedClient([read,{name:"calculate",args:{input:"heights",code:"return rows;"}},"Done"]));

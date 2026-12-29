@@ -803,7 +803,7 @@ async function executeTurn(opts: RunAgentTurnOptions): Promise<RunAgentTurnResul
   } : buildContextText({
     photoNotes, baseSnapshot, proposals: proposalsBefore, history, focus, annotations:activeBook, markHints:[alignment?.mark ?? alignment?.invitation?.mark ?? "",...(alignment?.pairs?.map(p=>p.mark??"")??[]),...(workspace?.markHints ?? [])], procedureHints:planReason || compare ? "" : programs.context(),
     ...(link ? {linkedWorkspace:"Related to ["+link.plan.subtasks[link.index].id+"] "+link.plan.subtasks[link.index].title+
-      ". Only address the user's request. This does not run or advance the step.\n"+workspace!.context()} : {}),
+      ". Only address the user's request. This does not run or advance the step.\n"+workspace!.context(opts.userText)} : {}),
     suggestionHints: hints.length ? "Temporary candidates (verify with query_scene using candidateId)\n" +
       hints.map(c => JSON.stringify(compactSuggestion(c))).join("\n") + "\n" : "",
     store,
@@ -1099,10 +1099,9 @@ async function executeTurn(opts: RunAgentTurnOptions): Promise<RunAgentTurnResul
         } else if (name==="submit_proposal") {
           result = session.submitProposalTool(argsObj,session.submitted ? undefined : await programs.checks());
         } else if (workspace && ["save_artifact","read_artifact"].includes(name)) {
-          if (session.submitted || (name==="save_artifact" && (session.hasNewEdits() || session.revisingProposalId))) {
-            throw Error("Save measurements from the accepted scene before editing.");
-          }
-          result = {text:JSON.stringify(workspace.execute(name,argsObj))};
+          if (session.submitted) throw Error("Finish the turn after submission.");
+          const draft=session.revisingProposalId || session.hasNewEdits() ? session.currentWorld() : undefined;
+          result = {text:JSON.stringify(workspace.execute(name,argsObj,draft))};
         } else if (name === "read_history") result = readHistory(history,proposalsBefore,argsObj);
         else if (name === "render_view") {
           result = session.renderViewTool(argsObj,lightPreview ?? opts.lighting);
