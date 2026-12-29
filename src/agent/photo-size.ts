@@ -6,6 +6,17 @@ export function photoSize(b:Buffer):[number,number]|undefined {
   if(b.readUInt32BE(0)===0x89504e47 && b.toString("ascii",12,16)==="IHDR")
     return size(b.readUInt32BE(16),b.readUInt32BE(20));
   if(b.toString("ascii",0,3)==="GIF")return size(b.readUInt16LE(6),b.readUInt16LE(8));
+  if(b.toString("ascii",0,4)==="RIFF" && b.toString("ascii",8,12)==="WEBP") {
+    const kind=b.toString("ascii",12,16);
+    if(kind==="VP8X" && b.length>=30)return size(1+b.readUIntLE(24,3),1+b.readUIntLE(27,3));
+    if(kind==="VP8 " && b.length>=30 && b.readUIntBE(23,3)===0x9d012a)
+      return size(b.readUInt16LE(26)&16383,b.readUInt16LE(28)&16383);
+    if(kind==="VP8L" && b.length>=25 && b[20]===47) {
+      const bits=b.readUInt32LE(21);
+      return size(1+(bits&16383),1+((bits>>>14)&16383));
+    }
+    return;
+  }
   if(b.readUInt16BE(0)!==0xffd8)return;
   let swap=false;
   for(let i=2;i+4<=b.length && b[i]===255;) {

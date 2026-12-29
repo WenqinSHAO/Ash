@@ -333,7 +333,7 @@ export function buildToolSchemas(webEnabled: boolean, planningOnly = false): Ope
         properties: { id:{type:"string"}, mark:{type:"string"}, find:{type:"string"}, marksOnly:{type:"boolean"}, offset:{type:"integer",minimum:0} },
       },
     ),
-    fn("reference_geometry","For viewed RGB(A) PNGs. Give seeds inside flat colours for an oriented enclosing polygon and long axis, or box (opposite corners) and clockwise angle. All XY are 0–1000 per axis. Check fillFraction, edges and labels before suggesting.",{
+    fn("reference_geometry","Rotate a box (opposite corners) by a clockwise angle on a viewed image. For near-flat colours only, seeds fit an enclosing polygon and long axis (RGB(A) PNG, JPEG/WebP with Pillow). Trace complex photo silhouettes visually. All XY are 0–1000 per axis. Check fillFraction, edges and labels before suggesting.",{
       type:"object",additionalProperties:false,required:["ref"],properties:{
         ref:{type:"string"},angle:{type:"number"},tolerance:{type:"integer",minimum:0,maximum:48},
         ...Object.fromEntries(["seeds","box"].map(k=>[k,{type:"array",maxItems:k==="box"?2:6,
@@ -376,6 +376,7 @@ export function buildToolSchemas(webEnabled: boolean, planningOnly = false): Ope
         required: ["url"],
         properties: {
           url: { type: "string" },
+          keepVariant: { type:"boolean", description:"Reuses duplicate web images and Commons sizes. Set true only when a distinct resolution is necessary." },
           title: { type: "string" },
           caption: { type: "string" },
         },
@@ -622,7 +623,7 @@ export function planTools(splittable:boolean) {
 export function procedureTools(plan:boolean) {
   const ref = {type:"string",description:"Exact name@version."};
   return [
-    fn("calculate","Synchronous JS body. Max 1,024 queries, 12 contacts. Return finite JSON (64 KB, 5 KB inline). Use compact:true for intermediates and scene.result(resultId) in later scratch code this turn. Do not copy data back. Draft queries require scene. prefix: scene.probe(origin,dir,maxMetres,modelIds?), scene.profile(from,to,modelIds?) for solid and air runs, scene.measure(a,b?), scene.instances(modelId?), models(), groups(), parts(instanceId), sample(modelId,localXYZ), slice(modelId,axis,index) for local planes of # or . in rows, contacts(instanceId), mark(markId), call(version,params). See procedures({action:'api'}). placements holds instances of models. batch returns edit_scene ops to simulate (512 max), check returns issue strings ([] passes). saveAs stores code with summary and defaults in this "+(plan ? "plan. Use input for artifact rows and id + summary to save keyed rows (5 KB each, 48 KB total) before edits." : "project."),{
+    fn("calculate","Synchronous JS body. Max 1,024 scene queries, 12 contacts. Check scene.remaining() before loops. For ray grids start coarse, return partial rows and a cursor before running out. Return finite JSON (64 KB, 5 KB inline). Use compact:true for intermediates and scene.result(resultId) in later scratch code this turn. Do not copy data back. Draft queries require scene. prefix: scene.probe(origin,dir,maxMetres,modelIds?), scene.profile(from,to,modelIds?) for solid and air runs, scene.measure(a,b?), scene.instances(modelId?), models(), groups(), parts(instanceId), sample(modelId,localXYZ), slice(modelId,axis,index) for local planes of # or . in rows, contacts(instanceId), mark(markId), call(version,params). See procedures({action:'api'}). placements holds instances of models. batch returns edit_scene ops to simulate (512 max), check returns issue strings ([] passes). saveAs stores code with summary and defaults in this "+(plan ? "plan. Use input for artifact rows and id + summary to save keyed rows (5 KB each, 48 KB total) before edits." : "project."),{
       type:"object",additionalProperties:false,properties:{
         code:{type:"string",maxLength:12000},use:ref,params:{type:"object"},uses:{type:"array",items:ref},
         compact:{type:"boolean"},

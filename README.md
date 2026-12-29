@@ -23,6 +23,13 @@ The thumbnail keeps the original angle if you move. Undo removes the last stroke
 Ash receives the marked frame and the 2D coordinates. The drawing stays with
 the message and leaves the reference library and geometry unchanged.
 
+Reference geometry can rotate boxes on PNG, JPEG, GIF and WebP images. Flat
+colour fitting uses the built-in RGB(A) PNG reader. Static JPEG and WebP
+colour fitting optionally uses a local Python 3 with Pillow available to
+`python3 -I`. No images leave the machine for decoding. Reimporting a web
+image reuses identical bytes or another size of the same Commons photo.
+Ash can ask for a different resolution explicitly.
+
 ## M1 quick start
 
 Requires Node 24+ (runs TypeScript natively; no runtime dependencies).

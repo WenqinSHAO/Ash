@@ -139,6 +139,9 @@ test("calculator bounds data, denies host globals and recovers after runaway com
   assert.deepEqual((await run("return [typeof process,typeof require,typeof fetch,typeof Date];")).value,Array(4).fill("undefined"));
   await assert.rejects(run("return Math.random();"),/deterministic/);
   await assert.rejects(run("return 'x'.repeat(65000);"),/64 KB/);
+  const budget=await run("const start=scene.remaining();scene.measure('lamp1');return [start,scene.remaining(),scene.remaining()];");
+  assert.deepEqual(budget.value,[1024,1023,1023]);
+  assert.equal(budget.queries,1);
   await assert.rejects(run("for(let i=0;i<1100;i++)scene.measure('lamp1');return 1;"),/query limit/);
   await assert.rejects(run("while(true){}"),/timed out/);
   assert.equal((await run("return 3+4;")).value,7);

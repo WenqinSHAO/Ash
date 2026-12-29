@@ -842,6 +842,24 @@ test("M1: web search, fetch, and showing a reference image", async () => {
     const assistant = chat.messages[chat.messages.length - 1];
     assert.deepEqual(assistant.referenceIds, [refs[0].id]);
 
+    const commons="https://commons.wikimedia.org/wiki/Special:FilePath/D%C3%B4me_01.jpg?width=1280";
+    const original="https://upload.wikimedia.org/wikipedia/commons/4/4c/D%C3%B4me_01.jpg";
+    const other=encodePng(makeImage(8,8,parseColor("#333")));
+    store.addReference({bytes:other,mime:"image/png",kind:"web",sourceUrl:commons});
+    const larger=encodePng(makeImage(16,16,parseColor("#333")));
+    globalThis.fetch=async()=>new Response(new Uint8Array(larger));
+    const repeats=new ScriptedClient([
+      {name:"add_reference",args:{url:original}},
+      {name:"add_reference",args:{url:original,keepVariant:true}},
+      {name:"add_reference",args:{url:"https://example.com/another.png"}},
+      "Reused."
+    ]);
+    const result=await runAgentTurn({store,userText:"Check similar photos",client:repeats,webEnabled:true});
+    assert.match(result.run.toolCalls[0].resultText!,/Same Commons photo/);
+    assert.match(result.run.toolCalls[2].resultText!,/Identical image/);
+    assert.equal(store.listReferences().length,3);
+    assert.deepEqual(store.loadChat().messages.at(-1)?.referenceIds,["ref-0002","ref-0003"]);
+
     // web tools disabled
     const disabled = new ScriptedClient([{ name: "web_search", args: { query: "x" } }, "No web."]);
     const res2 = await runAgentTurn({ store, userText: "search", client: disabled, webEnabled: false });

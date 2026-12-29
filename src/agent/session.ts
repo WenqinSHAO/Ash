@@ -1,3 +1,5 @@
+import {commonsPhoto} from "./reference-source.ts";
+import {referencePixels} from "./reference-pixels.ts";
 import {photoSize} from "./photo-size.ts";
 import {fitLens} from "../core/optics.ts";
 import {photoEvidence,photoIndex} from "./photos.ts";
@@ -17,7 +19,7 @@ import { groupSummaries, resolveGroups, updateGroups, type SceneGroup } from "..
 import { validateScene, type CheckOptions } from "../core/validation.ts";
 import { fitColour, rotateBox } from "../core/reference-geometry.ts";
 import { compareMarks, comparisonPage, comparisonImage } from "./comparison.ts";
-import { encodePng, readPlanPixels } from "../core/png.ts";
+import { encodePng } from "../core/png.ts";
 import { toHex } from "../core/color.ts";
 import {
   instanceScale,
@@ -186,7 +188,7 @@ export class TurnSession {
   groups: SceneGroup[];
   submitted: ProposalRecord | null = null;
   addedReferenceIds: string[] = [];
-  private pixelCache?:{id:string;image:ReturnType<typeof readPlanPixels>};
+  private pixelCache?:{id:string;image:Awaited<ReturnType<typeof referencePixels>>};
   readonly seenReferences = new Set<string>();
   // Object editing uses an isolated one-model world. Links still describe the scene.
   referenceWorld?: World;
@@ -974,7 +976,12 @@ export class TurnSession {
     const base = url.pathname.split("/").filter(Boolean).pop() || "web-image";
     const title = typeof args.title === "string" ? args.title.slice(0, 200) : undefined;
     const caption = typeof args.caption === "string" ? args.caption.slice(0, 500) : undefined;
-    const meta = this.store.addReference({
+    const titleKey=commonsPhoto(rawUrl);
+    const existing=this.store.listReferences().filter(r=>r.kind==="web");
+    const same=existing.find(r=>r.size===bytes.length && this.store.readReferenceBytes(r).equals(bytes));
+    const reuse=same ?? (titleKey && args.keepVariant!==true
+      ? existing.find(r=>commonsPhoto(r.sourceUrl)===titleKey) : undefined);
+    const meta = reuse ?? this.store.addReference({
       bytes,
       mime,
       kind: "web",
@@ -984,10 +991,11 @@ export class TurnSession {
       sourceUrl: rawUrl,
     });
     this.referenceCount++;
-    this.addedReferenceIds.push(meta.id);
+    if (!this.addedReferenceIds.includes(meta.id)) this.addedReferenceIds.push(meta.id);
     this.seenReferences.add(meta.id);
     const { filename: _f, ...info } = meta;
-    return ok(JSON.stringify({ ok: true, reference: info }), this.store.referenceDataUrl(meta));
+    return ok(JSON.stringify({ ok: true, reference: info,
+      ...(reuse ? {reused:same?"Identical image":"Same Commons photo, possibly a different resolution"} : {}) }), this.store.referenceDataUrl(meta));
   }
 
   // --- semantic parts -------------------------------------------------------
@@ -1755,16 +1763,21 @@ export class TurnSession {
           const ref=args.ref;
           if(typeof ref!=="string" || !this.seenReferences.has(ref)) return err("View this reference first.");
           if(name==="reference_geometry") {
+            if(args.box) {
+              const size=this.referenceSize(ref);
+              if(!size)return err("Unknown image dimensions. Trace the outline visually.");
+              return ok(JSON.stringify({size,shape:"polygon",points:rotateBox(size,args.box,args.angle)}));
+            }
             if(this.pixelCache?.id!==ref) {
               const meta=this.store.getReference(ref);
-              if(!meta || meta.mime!=="image/png")return err("Use an RGB(A) PNG or trace a four-point polygon.");
-              this.pixelCache={id:ref,image:readPlanPixels(this.store.readReferenceBytes(meta))};
+              if(!meta)return err("Unknown reference.");
+              this.pixelCache={id:ref,image:await referencePixels(this.store.readReferenceBytes(meta),meta.mime)};
             }
             const image=this.pixelCache.image;
             const size:[number,number]=[image.width,image.height];
-            const result=args.box ? {shape:"polygon",points:rotateBox(size,args.box,args.angle)} :
-              fitColour(image,args.seeds,args.tolerance);
-            return ok(JSON.stringify({size,...result}));
+            const result=fitColour(image,args.seeds,args.tolerance);
+            return ok(JSON.stringify({size,...result,...(result.fillFraction<.35 || result.touchesEdge ?
+              {caution:"Sparse or edge-clipped fill. This box encloses matching colours. Check the actual contour visually."} : {})}));
           }
           if(args.lens!==undefined) {
             const lens=args.lens as Record<string,unknown>;

@@ -121,6 +121,7 @@ function queries(world:World, models:string[]) {
   return {call,deps,placements:entries.filter(i=>include.has(i.objectId))};
 }
 
+const queryLimit=1024;
 const entry = fileURLToPath(new URL("./calculator.mjs",import.meta.url));
 export interface Calculation {
   code:string;
@@ -140,7 +141,7 @@ export function compute(world:World, task:Calculation):Promise<Computed> {
   const {code,models,params={},rows={},library=[]} = task;
   if (typeof code!=="string" || !code.trim() || Buffer.byteLength(code)>12000) throw Error("Provide calculation code up to 12 KB.");
   const api=queries(world,models);
-  const input=JSON.stringify({code,library:library.map(({id,code})=>({id,code})),input:{placements:api.placements,params,rows}});
+  const input=JSON.stringify({code,queryLimit,library:library.map(({id,code})=>({id,code})),input:{placements:api.placements,params,rows}});
   if (Buffer.byteLength(input)>512000) throw Error("Use a smaller calculation input.");
   return new Promise((resolve,reject)=>{
     const child=spawn(process.execPath,["--permission","--allow-fs-read="+entry,"--disable-proto=throw",
@@ -174,7 +175,14 @@ export function compute(world:World, task:Calculation):Promise<Computed> {
         if (typeof message?.error==="string") return finish(message.error || "Calculation failed.");
         if (Object.hasOwn(message,"value")) return finish(undefined,message.value);
         if (!Array.isArray(message.query)) return finish("Invalid scene query.");
-        if (++count>1024) return finish("1,024 scene query limit exceeded. Use scene.slice(modelId,axis,index) for local planes, scene.profile for axis-aligned scans or inspect a smaller area.");
+        if (++count>queryLimit) {
+          const hint=message.query[0]==="probe"
+            ? "For ray grids, sample every 4th row and column first. Refine only around changes in hits."
+            : message.query[0]==="profile"
+              ? "Reuse one profile for all solids and gaps per line. Increase spacing between lines."
+              : "Cache repeated reads. Use scene.slice(modelId,axis,index) for a local plane.";
+          return finish("1,024 scene query limit exceeded. "+hint+" Before each row check scene.remaining() and return partial results with the next index.");
+        }
         let value:unknown;
         if(message.query[0]==="map") {
           if(!task.map)throw Error("Map data is available only in scratch calculations with geographic tools.");

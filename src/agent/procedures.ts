@@ -76,7 +76,7 @@ export function procedureRuntime(session:TurnSession,planId?:string,workspace?:R
   function manage(args:Args) {
     const action=args.action ?? "list";
     if (action==="api") return {
-      inputs:"params (JSON), placements (instances for models, empty if omitted), rows (optional plan artifact). No I/O. Use Math. 1,024 scene queries per run.",
+      inputs:"params (JSON), placements (instances for models, empty if omitted), rows (optional plan artifact). No I/O. Use Math. 1,024 scene queries per run. scene.remaining() is free. Before each row, check it covers the row, otherwise return partial results and the next index.",
       scratch:"scene.mark(markId) reads one reference mark with normalized image points and scene links. Use scene.result(resultId) inside scratch code to reuse an earlier value this turn. compact:true returns a handle only. Save reusable keyed rows via id before editing.",
       instances:"scene.instances() or (modelId) or ({group:id}) returns [{id,objectId,yaw,min,max,center}] in metres. Z up. For a vertical move use anchor:'origin' and [min[0],min[1],newZ].",
       inspect:"scene.models() lists id, dimensions in voxels and density. scene.groups() returns group records with bounds and count. scene.parts(instanceId) returns local boxes and world bounds.",

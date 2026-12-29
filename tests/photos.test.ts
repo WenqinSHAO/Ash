@@ -82,3 +82,19 @@ test("a point can project perfectly while obstructed",()=>{
   assert.equal(result.verticalFov,90);
   assert.deepEqual(result.points[2].first,{id:"wall#1",beforePointM:1});
 });
+
+test("WebP framing reads extended, lossy and lossless sizes without a decoder",()=>{
+  for (const kind of ["VP8X","VP8 ","VP8L"]) {
+    const b=Buffer.alloc(30);
+    b.write("RIFF"); b.write("WEBP"+kind,8);
+    if (kind==="VP8X") {
+      b.writeUIntLE(1199,24,3); b.writeUIntLE(967,27,3);
+    } else if (kind==="VP8 ") {
+      b.writeUIntBE(0x9d012a,23,3); b.writeUInt16LE(1200,26); b.writeUInt16LE(968,28);
+    } else {
+      b[20]=47; b.writeUInt32LE(1199+(967<<14),21);
+    }
+    assert.deepEqual(photoSize(b),[1200,968]);
+    for(let n=0;n<b.length;n++)assert.doesNotThrow(()=>photoSize(b.subarray(0,n)));
+  }
+});

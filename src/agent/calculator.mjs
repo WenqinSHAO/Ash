@@ -25,7 +25,7 @@ function bridge(request) {
 }
 
 try {
-  const {code,input,library} = JSON.parse(receive());
+  const {code,input,library,queryLimit} = JSON.parse(receive());
   const context = vm.createContext(Object.create(null),{
     codeGeneration:{strings:false,wasm:false},microtaskMode:"afterEvaluate"
   });
@@ -51,9 +51,12 @@ try {
       return v;
     };
     const scene = Object.create(null);
+    scene.remaining = () => remaining;
     for(const name of ["instances","models","groups","parts","measure","probe","profile","fitLens","slice","sample","contacts","result","mark","map"]) {
       scene[name] = (...args)=>{
-        const answer = parse(query(stringify([name,...args],finite)));
+        const request = stringify([name,...args],finite);
+        remaining--;
+        const answer = parse(query(request));
         if (answer.error) throw Error(answer.error);
         return answer.value;
       };
@@ -66,8 +69,8 @@ try {
     };
     Object.freeze(scene);
     return () => stringify(body(scene,params,placements,rows),finite);
-  `,["query","body","helpers","names","data"],{parsingContext:context});
-  context.run = setup(bridge,body,helpers,JSON.stringify(library.map(f=>f.id)),JSON.stringify(input));
+  `,["query","body","helpers","names","data","remaining"],{parsingContext:context});
+  context.run = setup(bridge,body,helpers,JSON.stringify(library.map(f=>f.id)),JSON.stringify(input),queryLimit);
   const result = vm.runInContext("run()",context,{timeout:1500});
   if (typeof result!=="string" || Buffer.byteLength(result)>64000) throw Error("Return up to 64 KB of JSON.");
   send('{"value":'+result+'}');
