@@ -277,7 +277,7 @@ export class TurnSession {
 
   // --- run_script -----------------------------------------------------------
 
-  runScriptTool(args: Record<string, unknown>): ToolResult {
+  runScriptTool(args: Record<string, unknown>, compiled?:ObjectVersion): ToolResult {
     if (this.submitted) return err("A proposal was already submitted this turn; finish with a final message.");
     if (this.scriptCount >= this.budgets.maxScripts) {
       return err(`Script budget reached (${this.budgets.maxScripts} runs this turn). Continue with what you have.`);
@@ -336,7 +336,9 @@ export class TurnSession {
 
     let obj: ObjectVersion;
     try {
-      obj = runScript(code, { name: objectId, id: objectId, seed, density });
+      if(compiled && (compiled.id!==objectId || compiled.density!==density || compiled.seed!==seed || compiled.script!==code))
+        return err("Compiled model metadata mismatch.");
+      obj = compiled ?? runScript(code, { name: objectId, id: objectId, seed, density });
     } catch (e) {
       if (e instanceof ScriptError) {
         return err(`Script error (${e.sourceName}${e.line !== null ? `:${e.line}` : ""}): ${e.message}`);

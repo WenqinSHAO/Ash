@@ -1,3 +1,4 @@
+import {checkCodingRuntime} from "../agent/coding-workspace.ts";
 import {photoIndex,photoEvidence} from "../agent/photos.ts";
 import {importMap} from "../agent/maps.ts";
 import {candidateLandmarks} from "../agent/landmarks.ts";
@@ -64,6 +65,8 @@ export interface AppServerOptions {
   host?: string;
   /** Use the scripted mock agent instead of DeepSeek (keyless demo/tests). */
   mock?: boolean;
+  codingWorkspace?:boolean;
+  trialPrompts?:Record<string,[string,string]>;
   backend?: "deepseek"|"codex";
   /** Optional injected client factory (tests). */
   makeClient?: (backend:"deepseek"|"codex") => AgentClient;
@@ -204,6 +207,11 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
   if (!Number.isInteger(portWanted) || portWanted < 0 || portWanted > 65535) {
     throw new Error(`invalid port ${portWanted}`);
   }
+  const codingWorkspace=!!options.codingWorkspace && !options.mock;
+  if(codingWorkspace) {
+    if(!["localhost","127.0.0.1","::1"].includes(host))throw Error("The coding workspace requires a loopback host.");
+    await checkCodingRuntime();
+  }
   let projectDir = path.resolve(options.projectDir);
   let store = ProjectStore.open(projectDir, { createIfMissing: true, name: path.basename(projectDir) });
   const projectsRoot = path.resolve(options.projectsRoot ?? path.dirname(projectDir));
@@ -213,7 +221,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
   const codexModel=configuredCodexModel(),deepseekModel=configuredDeepSeekModel();
   const model = mock ? "mock-apartment" : backend==="codex" ? codexModel : deepseekModel;
   const visionCapable = mock ? true : modelSupportsVision(model);
-  const webEnabled = webToolsEnabledFromEnv();
+  const webEnabled = !codingWorkspace && webToolsEnabledFromEnv();
   const environmentModule = stripTypeScriptTypes(fs.readFileSync(path.join(HERE, "../core/environment.ts"), "utf8"));
   const fixturesModule = stripTypeScriptTypes(fs.readFileSync(path.join(HERE, "../core/fixtures.ts"), "utf8"));
   const cameraModule = stripTypeScriptTypes(fs.readFileSync(path.join(HERE, "../core/camera.ts"), "utf8"));
@@ -360,6 +368,8 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       activeRun,
       mock,
       model,
+      codingWorkspace,
+      trialPrompts:options.trialPrompts?.[path.basename(projectDir)],
       backend:mock?"mock":backend,
       providers:mock?undefined:{
         deepseek:{model:deepseekModel,vision:modelSupportsVision(deepseekModel),web:webEnabled},
@@ -729,7 +739,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       fresh.updatedAt = at;
       store.savePlan(fresh);
     };
-    void runAgentTurn({
+    void runAgentTurn({codingWorkspace,
       store,
       runId,
       userText: plan.request.text,
@@ -1020,6 +1030,12 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
   }
 
   async function handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    if(codingWorkspace) {
+      const authority=req.headers.host;
+      if(!authority || !["127.0.0.1","localhost","[::1]"].some(h=>authority===h+":"+req.socket.localPort) ||
+        (req.headers.origin && req.headers.origin!=="http://"+authority) || (req.method==="POST" && req.headers["sec-fetch-site"]==="cross-site"))
+        throw new HttpError(403,"Use the local Studio origin.");
+    }
     const url = new URL(req.url ?? "/", `http://${req.headers.host ?? host}`);
     const method = req.method ?? "GET";
 
@@ -1549,7 +1565,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       const client = makeClient(req);
       activeRun = { id: runId, startedAt: new Date().toISOString(), request: text.slice(0, 300), activity: [] };
       const myActive = activeRun;
-      void runAgentTurn({
+      void runAgentTurn({codingWorkspace,
         store,
         runId,
         userText: text,
@@ -1665,7 +1681,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
           objectEditId: objectId,
         };
         const myActive = activeRun;
-        void runAgentTurn({
+        void runAgentTurn({codingWorkspace,
           store,
           runId,
           userText: text,
@@ -1879,7 +1895,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         const { selectionGroups, modelRefs, refIds, viewport, alignment, sketch } = messageContext(body);
         activeRun = { id: runId, startedAt: new Date().toISOString(), request: `Revise plan ${planId}: ${text.slice(0, 240)}`, activity: [] };
         const myActive = activeRun;
-        void runAgentTurn({
+        void runAgentTurn({codingWorkspace,
           store,
           runId,
           userText: text,
@@ -1945,7 +1961,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       const client = makeClient(req);
       activeRun = { id: runId, startedAt: new Date().toISOString(), request: `Revise ${proposalId}: ${text.slice(0, 240)}`, activity: [] };
       const myActive = activeRun;
-      void runAgentTurn({
+      void runAgentTurn({codingWorkspace,
         store,
         runId,
         userText: text,

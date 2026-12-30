@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit",
     "eval:spatial": "node src/cli/eval-spatial.ts",
     "eval:history": "node src/cli/eval-history.ts",
+    "trials": "node src/cli/trials.ts",
     "eval:project": "node src/cli/eval-project.ts",
     "app": "node src/cli/app.ts"
   },

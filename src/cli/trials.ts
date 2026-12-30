@@ -1,0 +1,65 @@
+import {runAgentTurn} from "../agent/harness.ts";
+import {dynamicTools} from "../agent/codex.ts";
+import {ProjectStore} from "../store/project.ts";
+import {tmpdir} from "node:os";
+import {existsSync,mkdtempSync,rmSync} from "node:fs";
+import {join,resolve} from "node:path";
+import {startAppServer} from "../app/server.ts";
+import {prepareTrials,trialReport,trials} from "../eval/coding.ts";
+
+const [action="help",id="arcade"]=process.argv.slice(2);
+const root=resolve(process.env.ASH_TRIAL_ROOT || "out/coding-trials");
+
+if(action==="profile") {
+  // Capture what Ash gives the app-server adapter, with no external process
+  // or model request. Do not write synthetic turns into a player’s trials.
+  const temp=mkdtempSync(join(tmpdir(),"ash-input-"));
+  try {
+    const dir=join(temp,"comparison");
+    prepareTrials(dir);
+    const rows:object[]=[];
+    for(const arm of ["baseline","workspace"]) {
+      const store=ProjectStore.open(join(dir,arm,"dome"));
+      const result=await runAgentTurn({store,userText:trials.dome.prompts[0],referenceIds:["ref-0001"],
+        codingWorkspace:arm==="workspace",client:{model:"fixture",backend:"fixture",nativeTools:true,
+          async chat(messages,tools) {
+            const instructions=Buffer.byteLength(String(messages[0].content));
+            const schemas=Buffer.byteLength(JSON.stringify(dynamicTools(tools)));
+            rows.push({arm,functions:tools.length,instructions,schemas,bytes:instructions+schemas});
+            return {content:"Measured",finish:"stop",toolCalls:[]};
+          }
+        }});
+      if(result.error)throw Error(result.error);
+    }
+    console.table(rows);
+  } finally {rmSync(temp,{recursive:true,force:true})}
+} else if(action==="prepare") {
+  prepareTrials(root);
+  console.log("Created matched projects in",root);
+} else if(action==="report") {
+  const rows=trialReport(root);
+  if(!rows.length)console.log("No runs yet. Launch a trial and send the first prompt.");
+  else {
+    console.table(rows.map(({seconds,modelSeconds,tokens,tools,errors,git,trajectory,...row})=>row));
+    console.table(rows.map(({arm,id,turn,seconds,modelSeconds,tokens,tools,errors,git})=>
+      ({arm,id,turn,seconds,modelSeconds,tokens,tools,errors,git})));
+    for(const row of rows)console.log(row.arm,row.id,"turn",row.turn,row.trajectory);
+  }
+} else if(action==="baseline" || action==="workspace") {
+  if(!Object.hasOwn(trials,id))throw Error("Choose arcade, tea or dome.");
+  if(!existsSync(root))prepareTrials(root);
+  const projectsRoot=join(root,action);
+  const projectDir=join(projectsRoot,id);
+  if(!existsSync(join(projectDir,"project.json")))throw Error("Missing trial project "+projectDir);
+  const app=await startAppServer({projectsRoot,projectDir,port:action==="baseline"?4411:4412,
+    backend:"codex",codingWorkspace:action==="workspace",
+    trialPrompts:Object.fromEntries(Object.entries(trials).map(([id,t])=>[id,t.prompts])),
+  });
+  console.log(action,trials[id].name,app.url);
+  console.log("Use Projects to switch cases. Load prompt 1, send, inspect and accept before prompt 2.");
+  console.log("Real model usage starts when you send. Use the same provider for both arms.");
+  for(const signal of ["SIGINT","SIGTERM"] as const)process.once(signal,()=>void app.close());
+} else {
+  console.log("npm run trials -- prepare | profile | baseline [arcade|tea|dome] | workspace [arcade|tea|dome] | report");
+  if(action!=="help")process.exitCode=1;
+}

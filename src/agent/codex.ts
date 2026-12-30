@@ -27,7 +27,7 @@ function parts(content:unknown) {
   });
 }
 
-function dynamicTools(tools:unknown[]) {
+export function dynamicTools(tools:unknown[]) {
   return (tools as OpenAITool[]).map(({function:f})=>({
     type:"function",name:f.name,description:f.description,inputSchema:f.parameters,
   }));
@@ -201,7 +201,10 @@ export class CodexClient implements AgentClient {
     const started=await rpc.request("thread/start",{
       cwd:rpc.cwd,ephemeral:true,isolatedDynamicTools:true,environments:[],sandbox:"read-only",approvalPolicy:"never",
       model:this.model,allowProviderModelFallback:false,
-      baseInstructions:"You are Ash, the voxel studio assistant. Use only the supplied Ash tools. Return your answer to the user in the final message.",
+      // Isolated app-server threads require both instruction fields.
+      baseInstructions:this.registered.has("bash")
+        ? "You are a coding agent building voxel scenes in Ash. Work in the supplied Bash environment and return your answer to the user in the final message."
+        : "You are Ash, the voxel studio assistant. Use only the supplied Ash tools. Return your answer to the user in the final message.",
       developerInstructions:String(messages[0].content),dynamicTools:definitions,
     });
     if(started.isolatedDynamicTools!==true)throw Error("Codex did not enable isolated Ash tools. Update the Codex CLI.");

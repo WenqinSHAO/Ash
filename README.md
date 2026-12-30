@@ -26,6 +26,26 @@ npm run app -- --project projects/myworld --backend codex
 - Codex uses the local CLI login (`codex login`), `gpt-6.3-astra` and high reasoning effort. Override with `ASH_CODEX_BIN` or `ASH_CODEX_MODEL`. Each request starts a fresh thread. Both providers can use saved photos and cached maps. Codex lacks web search, URL import and new map downloads in Ash.
 - **Projects** creates and switches worlds. `--projects-root` changes the folder listed, `--port` changes the server port. Use one server per project. Back up the entire project folder, including its revisions, object blobs, references, chats, runs and workspace. `projects/` is ignored by Git. Treat projects and scripts as trusted local content.
 
+## Compare the coding workspace
+
+The experimental Scene workspace gives the selected assistant a persistent Git checkout, Bash, Node, Python and read-only access to the current draft, reference images and Ash engine. Codex owns the app-server thread. Ash supplies the sandboxed terminal as a dynamic tool and still owns review. A commit saves the agent’s work. Only accepting a proposal changes the scene. Undo and rejection leave the checkout alone.
+
+Run these in **two terminals**. Both default to Codex with the same model and effort. The launchers prepare six small projects under `out/coding-trials` on first use and preserve existing trials.
+
+```sh
+npm run trials -- baseline dome
+npm run trials -- workspace dome
+```
+
+1. Open [Baseline](http://127.0.0.1:4411) and [Workspace](http://127.0.0.1:4412). Choose **1 · Load prompt + ref** in each Scene composer. It only fills the input. Send when ready. Each real turn consumes provider usage.
+2. Compare the resulting proposals before accepting. If both are usable, accept all on each side and send **2 · Follow-up**. Record a failure if one needs intervention. A partial acceptance or custom correction changes the starting conditions.
+3. Use **Projects** to repeat with **Tea table** (support, spacing and rotation) and **Arcade** (window sightlines). **Bell tower** tests a profile inferred from one image, then stretched. Keep provider, camera and user guidance matched. The files `prompts.txt` sit beside the project metadata.
+4. Run `npm run trials -- report` to see the submitted drafts, review outcomes, tool sequences, errors, model and total time, reported tokens and Git heads. Compare second-turn reuse by reading the actual commands and results in each project's `runs/`. A commit alone tells you little about reuse.
+
+The two view scores are percentages of exact target pixels among pixels changed by either the draft or the target. Each round uses the previous ideal scene as its starting image. One angle is held out. The report also checks identity retention, geometry issues and visible blue windows. These are diagnostics. Judge the design yourself, especially the bell curve. `npm run trials -- profile` measures initial Ash developer instructions and tool schemas offline, excluding user context, images and subsequent exchanges. To repeat from scratch, set `ASH_TRIAL_ROOT` to the same unused directory for both launches and the report.
+
+For another project add `--workspace` to the normal app command. This experiment requires Linux, Bubblewrap with user namespaces, Git, Bash, Python 3 and Node 24+. Startup checks the runtime. Commands have no network, run for up to 25 seconds and can persist files only in the project's `coding/` checkout. Work there can pass between Codex and DeepSeek by switching **Assistant** between turns. Each selected provider may see workspace data through tool calls. Keep secrets out of it. Use trusted local projects and monitor disk usage. The sandbox limits individual files and commands, with no total disk or memory quota. Planning-only turns, reference inspection and the single-model editor retain their existing specialized tools. Web tools are disabled for the workspace launch.
+
 ## Make one change
 
 1. Describe the result in **Scene**. Try “Build a little reading nook with a low chair and a warm lamp. Leave the window clear.” Attach photos with **＋ Image**. Say where you stood and what matters. “Copy this outline, invent the colours” is useful guidance.

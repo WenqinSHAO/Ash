@@ -1,6 +1,6 @@
 import test, {type TestContext} from "node:test";
 import assert from "node:assert/strict";
-import {mkdtempSync,writeFileSync,rmSync} from "node:fs";
+import {existsSync,mkdtempSync,writeFileSync,rmSync} from "node:fs";
 import {join} from "node:path";
 import {tmpdir} from "node:os";
 import {CodexClient} from "../src/agent/codex.ts";
@@ -41,6 +41,12 @@ for await(const line of createInterface({input:process.stdin})) {
     assert.equal(p.allowProviderModelFallback,false);
     assert.equal(p.model,"gpt-6.3-astra");
     assert(!p.dynamicTools.some(t=>["web_search","web_fetch","load_map","add_reference"].includes(t.name)));
+    assert.equal(p.dynamicTools.some(t=>t.name==="bash"),mode==="coding");
+    if(mode==="coding") {
+      assert(!p.dynamicTools.some(t=>["run_script","calculate","patch_script"].includes(t.name)));
+      assert(p.dynamicTools.some(t=>t.name==="build_object"));
+      assert(p.developerInstructions.includes("/work"));
+    }
     if(mode==="ok")assert(p.dynamicTools.find(t=>t.name==="read_reference").inputSchema.properties);
     reply({thread:{id:"thread"},isolatedDynamicTools:mode!=="unsafe",model:mode==="fallback"?"other":p.model});
   } else if(method==="turn/start") {
@@ -73,6 +79,12 @@ for await(const line of createInterface({input:process.stdin})) {
       notify("turn/completed",{turn:{id:"turn",status:"failed",error:{message:"unavailable"}}});
       continue;
     }
+    if(mode==="coding"){
+      reply({turn:{id:"turn"}});
+      send({id:44,method:"item/tool/call",params:{...ids,callId:"shell",tool:"bash",
+        arguments:{command:"pwd && git status --short && test -r /scene/scene.json"}}});
+      continue;
+    }
     if(mode==="ok"){
       assert.equal(p.input[0].type,"text");
       ref=p.input[1].url;
@@ -82,6 +94,10 @@ for await(const line of createInterface({input:process.stdin})) {
     // A server request can arrive before the acknowledgment.
     send({id:42,method:"item/tool/call",params:{...ids,callId:"call",tool:mode==="foreign"?"shell":"read_reference",arguments:{id:"ref-0002"}}});
     reply({turn:{id:"turn"}});
+  } else if(id===44) {
+    assert(r.success && r.contentItems[0].text.trim()==="/work");
+    notify("item/completed",{item:{type:"agentMessage",phase:"final_answer",text:"Workspace ready."}});
+    notify("turn/completed",{turn:{id:"turn",status:"completed"}});
   } else if(id===42) {
     assert(r.success && r.contentItems[0].type==="inputText");
     assert.equal(r.contentItems[1].type,"inputImage");
@@ -99,6 +115,16 @@ for await(const line of createInterface({input:process.stdin})) {
   t.after(()=>client.close());
   return {client,dir};
 }
+
+test("Codex app-server routes Bash into the project checkout with native host tools disabled",
+  {skip:!existsSync("/usr/bin/bwrap")},async t=>{
+  const {client,dir}=fixture(t,"coding");
+  const store=ProjectStore.open(join(dir,"project"),{createIfMissing:true});
+  const result=await runAgentTurn({store,client,codingWorkspace:true,userText:"Check my workspace."});
+  assert.equal(result.error,undefined);
+  assert.equal(result.answer,"Workspace ready.");
+  assert.deepEqual(result.run.toolCalls.map(t=>t.name),["bash"]);
+});
 
 test("Codex delivers attachment and tool image through one isolated Ash session",async t=>{
   const {client,dir}=fixture(t);

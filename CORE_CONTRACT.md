@@ -20,6 +20,8 @@ Keep player instructions in the [Studio guide](README.md), open questions in the
 
 ### Which memory to use
 
+With `--workspace`, ordinary Scene builds and approved execution steps use the [coding workspace](src/agent/coding-workspace.ts) for general computation. Codex retains its ephemeral isolated thread with native host tools disabled. The mounted [SDK](src/agent/sdk/README.md) exposes the engine and a read-only draft. Keep shell, Git, file reads and compilation inside Bubblewrap. Never evaluate workspace code or follow checkout symlinks on the host. File-based edits pass back through the same session locks, checkpoints, review and submission as normal edits. Existing watched checks still run. The Git head describes working files independently of the accepted snapshot. Recheck assumptions even if the revision number matches.
+
 | Lifetime | Mechanism | Recheck |
 | --- | --- | --- |
 | One calculation or turn | `calculate` runs a bounded program. Use `scene.result` for previous results. | Query allowance, result size, world being inspected |

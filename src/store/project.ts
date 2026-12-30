@@ -109,6 +109,10 @@ export interface ChatRecord {
 }
 
 export interface RunRecord {
+  baseSnapshot?:string;
+  codingWorkspace?:boolean;
+  gitBefore?:string;
+  gitAfter?:string;
   diagnostics?:import("../agent/deepseek.ts").ProviderDiagnostics;
   stepDraft?:{resumedFrom?:string; savedChanges?:number};
   effort?:string;
@@ -328,7 +332,7 @@ export class ProjectStore {
   }
 
   /** Existing project only. Unlike open(), never initialize missing folders. */
-  static readOnly(root: string): Pick<ProjectStore, "info" | "loadWorldAtRevision" | "getRun" | "loadChat" | "listPlans" | "getProposal" | "listProposals" | "getRevision"> {
+  static readOnly(root: string): Pick<ProjectStore, "info" | "loadWorldAtRevision" | "loadObjectVersion" | "getRun" | "loadChat" | "listPlans" | "getProposal" | "listProposals" | "getRevision"> {
     const resolved = path.resolve(root);
     if (!fs.existsSync(path.join(resolved, "project.json"))) throw new Error("No Ash project at " + resolved);
     return new ProjectStore(resolved);

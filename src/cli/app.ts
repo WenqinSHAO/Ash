@@ -10,11 +10,12 @@ import { startAppServer } from "../app/server.ts";
 import {configuredCodexModel,CODEX_EFFORT} from "../agent/codex.ts";
 import { configuredDeepSeekModel, modelSupportsVision } from "../agent/deepseek.ts";
 
-function parseArgs(argv: string[]): { project: string; port: number; mock: boolean; backend:"deepseek"|"codex"; projectsRoot?: string } {
+function parseArgs(argv: string[]): { project: string; port: number; mock: boolean; codingWorkspace:boolean; backend:"deepseek"|"codex"; projectsRoot?: string } {
   let project = "projects/default";
   let projectsRoot: string | undefined;
   let port = 4400;
   let backend=process.env.ASH_BACKEND??"deepseek";
+  let codingWorkspace=false;
   let mock = process.env.ASH_MOCK === "1";
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -32,18 +33,21 @@ function parseArgs(argv: string[]): { project: string; port: number; mock: boole
       port = v;
     } else if (a==="--backend") {
       backend=argv[++i];
+    } else if(a==="--workspace"){
+      codingWorkspace=true;
     } else if (a === "--mock") {
       mock = true;
     } else if (a === "--help" || a === "-h") {
       console.log(
         [
-          "Usage: npm run app -- [--project <folder>] [--projects-root <folder>] [--port N] [--backend deepseek|codex] [--mock]",
+          "Usage: npm run app -- [--project <folder>] [--projects-root <folder>] [--port N] [--backend deepseek|codex] [--workspace] [--mock]",
           "",
           "  --project <folder>      project folder (default projects/default; created if missing)",
           "  --projects-root <folder> folder listed in the UI Projects menu (default: parent of --project)",
           "  --port N             local port (default 4400)",
           "  --backend NAME       deepseek (default) or codex (requires codex login)",
           "                       ASH_BACKEND, ASH_CODEX_BIN, ASH_CODEX_MODEL (gpt-6.3-astra, high)",
+          "  --workspace          experimental scene coding in Linux Bubblewrap with project Git",
           "  --mock               use the scripted demo agent (no API key needed)",
           "",
           "DeepSeek environment: DEEPSEEK_API_KEY (required), DEEPSEEK_MODEL (default deepseek-flash —",
@@ -58,10 +62,10 @@ function parseArgs(argv: string[]): { project: string; port: number; mock: boole
     }
   }
   if(backend!=="deepseek" && backend!=="codex")throw Error("Choose --backend deepseek or codex.");
-  return { project, port, mock,backend, ...(projectsRoot ? { projectsRoot } : {}) };
+  return { project, port, mock,codingWorkspace,backend, ...(projectsRoot ? { projectsRoot } : {}) };
 }
 
-let args: { project: string; port: number; mock: boolean; backend:"deepseek"|"codex"; projectsRoot?: string };
+let args: { project: string; port: number; mock: boolean; codingWorkspace:boolean; backend:"deepseek"|"codex"; projectsRoot?: string };
 try {
   args = parseArgs(process.argv.slice(2));
 } catch (err) {
@@ -75,6 +79,7 @@ try {
     port: args.port,
     mock: args.mock,
     backend:args.backend,
+    codingWorkspace:args.codingWorkspace,
     ...(args.projectsRoot ? { projectsRoot: args.projectsRoot } : {}),
   });
   const model = configuredDeepSeekModel();
@@ -85,6 +90,7 @@ try {
   console.log(`Ash M1 app: ${app.url}`);
   console.log(`project: ${path.resolve(args.project)}`);
   console.log(`projects root: ${path.resolve(args.projectsRoot ?? path.dirname(path.resolve(args.project)))}`);
+  if(args.codingWorkspace && !args.mock)console.log("Scene coding workspace enabled (Bubblewrap + Git)");
   console.log(`backend: ${backend}`);
   if (!args.mock && args.backend==="deepseek" && !process.env.DEEPSEEK_API_KEY) {
     console.warn("DEEPSEEK_API_KEY is not set — agent requests will fail until you export it (or run with --mock).");

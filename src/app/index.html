@@ -916,6 +916,7 @@
       <div class="composer">
         <div id="planActions"></div>
         <div id="reviewActions" aria-live="polite"></div>
+        <div id="trialPrompts" hidden></div>
         <div class="chips" id="composerChips"></div>
         <div id="mentions" role="listbox" aria-label="Commands and mentions" hidden></div>
         <div class="composer-row">
@@ -1560,7 +1561,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     picker.disabled = !!d.activeRun;
     const provider = d.providers?.[picker.value];
     const label = picker.selectedOptions[0].textContent;
-    pill.textContent = provider ? [label, provider.model, provider.effort,
+    pill.textContent = provider ? [label, d.codingWorkspace && "Scene Git", provider.model, provider.effort,
       provider.web && "web", !provider.vision && "text only · images ignored"].filter(Boolean).join(" · ") : "mock demo backend";
     pill.style.color = provider?.vision === false ? "var(--amber)" : "";
     picker.title = pill.textContent + " · Applies to the next request in this tab";
@@ -6369,6 +6370,34 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
 
   function renderComposer() {
     renderDecisionDock();
+    const trials = $("trialPrompts");
+    const prompts = state.data?.trialPrompts;
+    trials.hidden = !prompts || state.chatTab !== "scene" || !!state.composerTarget;
+    trials.replaceChildren();
+    if (!trials.hidden) {
+      trials.append(state.data.codingWorkspace ? "Workspace trial  " : "Baseline trial  ");
+      prompts.forEach((text, i) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = i ? "2 · Follow-up" : "1 · Load prompt + ref";
+        button.title = text;
+        button.onclick = () => {
+          if (state.data.activeRun) return;
+          const input = $("chatInput");
+          if (input.value.trim() || state.pendingRefs.length || state.selections.length || state.modelRefs.length || drawing)
+            return toast("Clear your draft and attachments before loading a trial.", true);
+          if (!i) {
+            const meta = state.data.references.find(r=>r.id==="ref-0001");
+            if (!meta) return toast("Trial reference missing.",true);
+            state.pendingRefs.push({id:meta.id,meta});
+          }
+          input.value = text;
+          renderComposer();
+          input.focus();
+        };
+        trials.append(button);
+      });
+    }
     const chips = $("composerChips");
     chips.innerHTML = "";
     if (state.chatTab !== "scene") {
