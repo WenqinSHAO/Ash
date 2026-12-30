@@ -373,4 +373,41 @@ The artificial window targets 32k input tokens. We use the provider's previous p
 
 **What the experiment establishes.** Smaller sessions can complete one request without fragmenting the player's review. In both handoff runs every note was prompted by window pressure. We observed no voluntary early boundary, so this provides evidence for model-written continuation under pressure only. The revised handoff used about half the peak input of Reference but 91% more uncached input and 31% more output. Total input alone would favour the retest because it includes cache hits. The observations are single trajectories, with a sequential retest, different cache conditions and stochastic tool choices. They cannot establish a typical cost, the causal effect of the fix or a production threshold.
 
-**Next test.** Keep ample context for routine work. First compare voluntary and forced renewal on a project with an obvious transition from measurement to construction and enough room to choose. Give both the same searchable evidence and global budgets. Log completed draft actions and recent successful and failed checks outside the agent's message so the next context can cheaply tell what remains. Separate verification against the actual draft from repeating a completed search or restaging identical geometry.
+## When should Ash start fresh?
+
+**Question.** Does a model know when dropping old evidence will help? A comparison of requests where it chose to restart with ones where it continued would confound task difficulty and policy. We asked for a choice before implementation and ran both paths for every survey, plus a third path with the same note in the full context. That third path separates the benefit of writing down a solution from the effect of removing history.
+
+**Task.** In [Quay 17](src/eval/quays.ts), the player wants four signs and an urn repositioned at each of two arcades. Earlier settings have been superseded. The signed amendment specifies different pedestrian viewpoints and urn offsets. Find the furthest surveyed row that lets at least 252 of 336 rays reach each pane. At the west arcade the answer is 1.1 m with 260 clear rays and the urn at 1.4 m. At the east it is 1.5 m, 258 rays and 1.3 m. Moving another 10 cm fails on both sides. Ash has to place the objects, check the scene and show the result from both eyes.
+
+**Twelve matched cases.** We varied three things independently while keeping the correct draft fixed.
+
+- A synthetic field journal of 9 or 39 surveys, about 7,900 or 32,700 tokens including the question.
+- Neighbours with distinct names or near matches like Quay 17 / B1. Several records swap the two sets of site measurements.
+- The target amendment around 10%, 50% or 90% through the records. The request always comes last.
+
+**Choice.** Direct DeepSeek Flash had ample room. We explicitly offered Full or Fresh + note once at the survey → construction boundary and alternated which option appeared first. A separate call wrote a working note without seeing the choice. This tests a decision at a suggested boundary. It leaves open whether the model would initiate one spontaneously or choose better timing itself.
+
+**Builds.** All Hybrid builds had the original goal, the same initial world, a pointer to the full journal in `/scene/history/000.json`, and limits of 22 replies, 30 tools and 6 renders. Each ran independently in a new project. We rotated the order of the three original conditions. The note was identical within a case and often contained the solved measurements. After seeing how often Ash searched the journal, we added Archive only as an exploratory fourth condition. It ran last. A separate exploratory vote supplied approximate survey size, repeated input, cache and rechecking tradeoffs, with no build results. [Reproduction commands](README.md#compare-a-discretionary-handoff-with-keeping-the-survey).
+
+**Results, 30 December 2026.** Exact means an exact world snapshot match after sorting instances and a clean independent scene check. Checked additionally requires support validation and both specified eye positions after the last edit, plus both worst counts in the proposal summary. That proxy does not establish that the agent understood the renders or correctly attributed each count. Seconds sum elapsed durations across concurrent jobs. Each row includes any required note and decision calls. The two policy rows select from the same 36 original builds. Across all four conditions and both sets of votes we recorded 557 model calls, 14,549,267 input tokens (1,298,963 uncached) and 399,509 output tokens, counting each shared note once.
+
+| Strategy | Fresh starts | Exact / 12 | Checked / 12 | Model calls | Total input | Uncached input | Output | Seconds |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Full journal | 0 | 12 | 11 | 127 | 4,632,663 | 360,919 | 117,847 | 508 |
+| Full + note | 0 | 12 | 12 | 113 | 3,791,389 | 234,397 | 83,534 | 373 |
+| Fresh + note | 12 | 12 | 11 | 142 | 2,361,724 | 207,484 | 83,617 | 379 |
+| Archive only | 12 | 11 | 10 | 163 | 3,518,823 | 301,927 | 124,676 | 574 |
+| As chosen | 0 | 12 | 11 | 139 | 4,876,419 | 556,163 | 119,332 | 525 |
+| Choice with cost information | 2 | 12 | 10 | 145 | 4,697,211 | 361,851 | 123,955 | 548 |
+
+**No observed advantage to delegation of this decision.** All twelve initial votes kept the journal. Several cited the extra call to write a note. With cost information, one short and one long case switched. One switch lost the correct camera pair. A dedicated vote increased work. Asking at a fixed point with ample context may itself bias the model toward keeping history.
+
+**Writing down the decision helped even with the whole journal present.** Full + note used 29% less output than Full, including note generation. It used less output in eight pairs and finished faster in nine. Almost all the aggregate output difference came from long surveys (69,674 → 36,565), including one 24,002-token Full trajectory. Dropping the journal after writing that same note cut total input another 38%, with nearly identical output and 29 more calls. Peak individual input including preparation fell from 56,678 to 32,744. A fresh start saves space. The note already did substantial reasoning.
+
+**Cache caveat.** Votes preceded note writing. Only 3,144 of the 243,528 note input tokens missed the cache. With a completely cold prefix the two fixed note strategies would each add 240,384 uncached tokens, erasing their observed uncached advantage if everything else held constant. Even the second vote had warmer input than the first. These figures describe observed usage and cannot establish savings on the bill.
+
+**What went wrong.** All 48 builds issued a successful shell command naming the archive file, including the 12 with the whole journal and note in context. The prompt explicitly told them where to search. In the long, similar, middle Archive only case (`run-myahid88-23a3`), Ash printed the journal through a 24,000-byte output cap. The target began at byte offset 38,715. The next extraction explicitly requested B1. The proposal named B1, swapped both placements and passed scene validation. The archive contained the right evidence. Its presence alone could not guarantee correct selection. We cannot infer a model attention failure from text that was clipped before delivery.
+
+Three otherwise exact drafts missed both eye positions by 35 cm, half the arcade depth. Only X was relative in the survey. One note introduced “Y measured from façade centre” and the fresh build used that offset. The full build with the same note used the intended eyes. Preserve world coordinates explicitly when handing off a camera.
+
+**Limits and decision.** One sample per cell, one layout, a synthetic journal and an explicit retrieval path. No geometry miss in any full-history condition, including both middle placements at both lengths. The archive error is consistent with confusion between episodes. This study cannot isolate a lost-in-the-middle effect. Keep normal context generous. Try a short, source-linked record of completed measurements at a natural transition, with a precise site ID and coordinate frame. Preserve access to the full survey. Hold off on adding a recurring decision call to Studio.

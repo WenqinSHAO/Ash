@@ -41,6 +41,21 @@ Open `review.html` in the chosen directory. Compare the drafts at matched camera
 
 The reference keeps its working transcript. Recovery starts fresh under context pressure. Handoff also lets the agent choose a boundary and pass a note. All three keep the same request, private draft, checkout, references and access to earlier tool exchanges within their own run. The renewal policy is experimental and applies only to this command. The artificial 32k window uses provider-reported input plus an estimate for new tool exchanges. The limit is approximate. No automatic retries spend credits after failure.
 
+## Compare a discretionary handoff with keeping the survey
+
+The [Quay 17 study](RETROSPECTIVE.md#when-should-ash-start-fresh) uses direct DeepSeek Flash and the same Linux Hybrid workspace. Use an unused directory for `run`. It makes 12 decisions, writes 12 independent notes and runs 36 paid builds, with up to six requests in flight. Two optional follow-ups reuse the directory. All tasks use synthetic data. Studio settings and player projects stay unchanged.
+
+```sh
+DEEPSEEK_API_KEY="$DS_API_KEY" ASH_TRIAL_ROOT=out/quays-a npm run choice -- run
+# Optional paid follow-ups, once each
+DEEPSEEK_API_KEY="$DS_API_KEY" ASH_TRIAL_ROOT=out/quays-a npm run choice -- meter
+DEEPSEEK_API_KEY="$DS_API_KEY" ASH_TRIAL_ROOT=out/quays-a npm run choice -- archive
+# Offline
+ASH_TRIAL_ROOT=out/quays-a npm run choice -- review
+```
+
+`meter` adds 12 decisions with cost information. `archive` adds 12 builds with just the goal and access to the survey. Open `review.html` in the output directory for matched results, decisions and notes. `metrics.json` includes breakdowns by journal length, site names and correction position. Review the saved runs for errors before interpreting the totals. The default directory is `out/choice-study`.
+
 ## Compare one turn with two automatically
 
 The [experiment guide](RETROSPECTIVE.md#how-to-read-the-harness-experiments) explains the four interfaces and the role of Codex. The automated comparison runs **Hybrid with direct DeepSeek Flash**. It uses the Linux coding workspace described below and sends only synthetic street tasks and their tool context to the official DeepSeek API. Each invocation of `turns` starts up to three paid agent turns, each of which can make many model calls. `turn-results` is offline.
