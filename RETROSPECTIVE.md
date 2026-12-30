@@ -237,3 +237,24 @@ Calls count recorded dispatches including errors. Runs count distinct runs touch
 **An accidental repeat tested restraint.** Between the two direct workspace dome requests, the player repeated prompt one. Ash rebuilt the same hash, left revision 3 and Git head `7eff949` unchanged and declined to submit an empty proposal. This cost 62 seconds and 27 calls. Count this separately when judging the cost of ordinary use.
 
 **Reading the numbers.** The [trial report](README.md#compare-the-coding-workspace) reads the original proposals. Local roots were `out/direct-control` and `out/coding-trials`. The table sums rounded times and usage over the four matched accepted requests per route. It excludes the repeat, three failed startup attempts on the older baseline dome and arcade, which lacked direct counterparts. One completed sequence per condition, different effort settings, earlier workspace tooling on the Codex route and a clean synthetic image limit the inference. The table supports an experiment with a smaller interface. It cannot establish a general model ranking or predict performance on the cathedral photographs.
+
+## Workspace and SDK on the same six requests
+
+**30 December 2026 · Direct DeepSeek Flash · `1c654ad`.** One two-turn sequence per project and interface under `out/sdk-comparison`. All 12 proposals were accepted with every identity retained and no reported geometry issues. No intervention or duplicate turn appears in this sample. The SDK condition combined fewer native tools, different instructions and local placement simulation. The comparison cannot isolate those effects.
+
+| Across six requests | Workspace | SDK |
+|---|---:|---:|
+| Initial dome instructions and tool schemas, plus one guide read (bytes) | 24,496 | 9,154 |
+| Elapsed seconds, tea / arcade / dome | 73 / 98 / 67 | 139 / 148 / 126 |
+| Total seconds / model seconds | 238 / 231 | 413 / 388 |
+| Model calls, initial / follow-up | 35 / 39 | 49 / 83 |
+| Tool calls / errors | 106 / 5 | 159 / 8 |
+| Cached input / uncached input / output tokens | 1,085,184 / 64,645 / 48,315 | 2,589,056 / 190,371 / 81,563 |
+
+Times sum rounded report rows. The [offline profile](README.md#compare-the-coding-workspace) measures a single initial exchange plus guide bytes. The SDK reduced that measure by 63% but accumulated 2.94 times the uncached input. Repeated context and cache misses matter. Three model requests in the SDK dome follow-up accounted for 54,104 of its 71,481 uncached input tokens. The records do not explain why those cache misses occurred. The earlier direct workspace dome alone took 160 seconds versus 67 here, a reminder to repeat matched runs.
+
+**The first bell matched exactly because of a circle convention.** Both recovered the same 20 widths. Workspace used radius D/2. SDK chose (D−1)/2 and reproduced all 5,816 target voxels. Redrawing both with the same radius rule tied the two builds. After stretching, only two of 25 widths differed between agents. Using the target's radius rule on both profiles narrowed the local overlap gap from 89.4% versus 97.1% to 95.7% versus 97.1%. Workspace tracked the accepted stretch slightly more closely (0.29 versus 0.32 voxel mean width error). A higher score against the hidden ideal can reward an assumption the front image leaves open.
+
+**Check whether extra work changes a decision.** SDK dome follow-up `run-mya6p44v-33c9` tested hash `b7b266171e241948` at tool call 15 and staged that same hash at call 36. Local camera target 3.75 and scale 76 were interpreted in world units and pixels per world unit. Three single-colour images led to debugging and eventual correction to millimetres. In the first arcade turn, a wildcard read pulled binary voxels into text. In tea, the agent repeatedly searched source for placement and contact conventions. It used previewEdits in all four placement turns and staged one batch each. Both interfaces achieved the same tea and arcade placements and voxel contents. Saving files in every SDK turn did not make the follow-ups cheaper.
+
+**The most useful discovery was absent from the score.** In SDK arcade follow-up `run-mya6t1hf-8799` call 21, the agent compared two layouts at four eye positions using 41 × 41 samples on each of four windows, or 53,792 probes in one command. Independent replay confirmed all four straight-on centre rays cleared the signs, yet only 30.8% of rays to either outer window avoided signs from eye [0, 6, 1.6] m. That rose to 60.3% at Y 8 and 81.6% at Y 12 for both layouts. The agent respected the requested mirrored placement and explained the limitation. This is a useful reason to let agents write code and show the player an extra view.
