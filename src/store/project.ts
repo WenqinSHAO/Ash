@@ -110,7 +110,7 @@ export interface ChatRecord {
 
 export interface RunRecord {
   baseSnapshot?:string;
-  codingWorkspace?:boolean | "sdk";
+  codingWorkspace?:boolean | "sdk" | "hybrid";
   gitBefore?:string;
   gitAfter?:string;
   diagnostics?:import("../agent/deepseek.ts").ProviderDiagnostics;

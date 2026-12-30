@@ -6372,23 +6372,39 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   function renderComposer() {
     renderDecisionDock();
     const trials = $("trialPrompts");
-    const prompts = state.data?.trialPrompts;
+    const guide = state.data?.trialGuide;
+    const prompts = guide?.prompts || state.data?.trialPrompts;
     trials.hidden = !prompts || state.chatTab !== "scene" || !!state.composerTarget;
     trials.replaceChildren();
     if (!trials.hidden) {
-      trials.append(state.data.codingWorkspace==="sdk" ? "SDK trial  " : state.data.codingWorkspace ? "Workspace trial  " : "Baseline trial  ");
+      trials.append(guide ? guide.label+" · " : state.data.codingWorkspace==="sdk" ? "SDK trial  " : state.data.codingWorkspace ? "Workspace trial  " : "Baseline trial  ");
+      let available = true;
+      if (guide) {
+        const revision = state.data.project.currentRevision;
+        const next = revision - 1;
+        const running = !!state.data.activeRun;
+        const pending = state.data.proposals.some(p=>p.status==="pending" || p.status==="partial");
+        const done = !state.data.chat.at(-1)?.error && state.data.chat.some(m=>m.role==="user" && m.text===prompts[next-1]);
+        if (running || pending || done || next<1 || next>2 || (guide.round!=="both" && next!==guide.round)) {
+          available = false;
+          trials.append(running ? "Working…" : pending ? "Review the proposal" : done ? "Request recorded" :
+            next===2 && guide.round===1 ? "Cap accepted · launch transfer next" : "Complete");
+        }
+      }
       prompts.forEach((text, i) => {
+        if (guide && (!available || state.data.project.currentRevision!==i+2)) return;
+        const ref = i ? guide?.followupRef : "ref-0001";
         const button = document.createElement("button");
         button.type = "button";
-        button.textContent = i ? "2 · Follow-up" : "1 · Load prompt + ref";
+        button.textContent = i ? (ref ? "2 · Load prompt + ref" : "2 · Follow-up") : "1 · Load prompt + ref";
         button.title = text;
         button.onclick = () => {
           if (state.data.activeRun) return;
           const input = $("chatInput");
           if (input.value.trim() || state.pendingRefs.length || state.selections.length || state.modelRefs.length || drawing)
             return toast("Clear your draft and attachments before loading a trial.", true);
-          if (!i) {
-            const meta = state.data.references.find(r=>r.id==="ref-0001");
+          if (ref) {
+            const meta = state.data.references.find(r=>r.id===ref);
             if (!meta) return toast("Trial reference missing.",true);
             state.pendingRefs.push({id:meta.id,meta});
           }

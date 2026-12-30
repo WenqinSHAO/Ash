@@ -27,6 +27,52 @@ npm run app -- --project projects/myworld --backend codex
 - Codex uses the local CLI login (`codex login`), `gpt-6.3-astra` and high reasoning effort. Override with `ASH_CODEX_BIN` or `ASH_CODEX_MODEL`. Each request starts a fresh thread. Both providers can use saved photos and cached maps. Codex lacks web search, URL import and new map downloads in Ash.
 - **Projects** creates and switches worlds. `--projects-root` changes the folder listed, `--port` changes the server port. Use one server per project. Back up the entire project folder, including its revisions, object blobs, references, chats, runs and workspace. `projects/` is ignored by Git. Treat projects and scripts as trusted local content.
 
+## Run the seven-turn study
+
+The [earlier SDK comparison](RETROSPECTIVE.md#workspace-and-sdk-on-the-same-six-requests) suggested two questions. Does local simulation help when the agent keeps its native tools? Do saved files help it measure a different shape? These trials use **DeepSeek direct** and the existing Linux workspace requirements below. Run one turn at a time. Both launchers use one terminal for two local Studios. Only sending a prompt uses provider credits.
+
+### 1. Compare interfaces and build the shared example
+
+Use a shell with `DEEPSEEK_API_KEY` set. Clear any earlier `ASH_TRIAL_ROOT` override to use `out/hybrid-study`.
+
+```sh
+unset ASH_TRIAL_ROOT
+npm run trials -- study
+```
+
+Open [Workspace](http://127.0.0.1:4414) and [Hybrid](http://127.0.0.1:4415). The Scene composer offers the current prompt with the correct attachments. Click once to load, then send. Keep the provider, camera and wording unchanged. Review each proposal and accept all if usable. No manual notes or corrections during the comparison.
+
+| Turn | Where | Scene button |
+|---|---|---|
+| 1 | Workspace · Street | Load prompt + ref |
+| 2 | Hybrid · Street | Load prompt + ref |
+| 3 | Hybrid · Street | Follow-up |
+| 4 | Workspace · Street | Follow-up |
+| 5 | In Hybrid, open Projects → Shapes | Load prompt + ref |
+
+The second street request checks visibility at eye level. Hybrid has the same native tools as Workspace plus access to local placement previews. Optional control for routine placement, adding four requests, is **Tea table** in both Studios. Do it before turn 5. After accepting the Shapes cap, stop the servers with **Ctrl+C**.
+
+### 2. Compare retained and fresh files
+
+```sh
+npm run trials -- transfer
+```
+
+The launcher adds the urn reference, copies the actual accepted Shapes project without the coding checkout, then opens both projects in Hybrid mode. It preserves the same scene, object scripts, references and conversation. The only intended difference is access to the agent's previous files and Git history. Use the same **2 · Load prompt + ref** button in each.
+
+| Turn | Where |
+|---|---|
+| 6 | [Fresh files](http://127.0.0.1:4416) · Shapes |
+| 7 | [Retained files](http://127.0.0.1:4417) · Shapes |
+
+Stop the servers with **Ctrl+C**. To get scores, commands, usage and the local side-by-side `out/hybrid-study/review.html`, run
+
+```sh
+npm run trials -- results
+```
+
+If a proposal is unusable, leave it for inspection and skip its dependent follow-up. The Shapes fork needs one fully accepted cap. Other projects can continue independently. Report any retries or interventions. Results include unsuccessful attempts and exclude copied history. Relaunching preserves existing runs. For an independent repeat set `ASH_TRIAL_ROOT` to an unused directory for all commands and reverse the order within each pair.
+
 ## Compare the coding workspace
 
 The [first comparison](RETROSPECTIVE.md#deepseek-flash-in-four-configurations) motivated a third interface. An arm is a separate set of projects with identical starter assets and prompts. Each arm can use DeepSeek directly (`deepseek`), DeepSeek through Codex (`codex-deepseek`) or Codex with its configured OpenAI model (`codex`, the default).

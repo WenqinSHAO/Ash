@@ -75,10 +75,16 @@ export class CodingWorkspace {
   private exported = new Map<string,string>();
   private session:TurnSession;
 
-  readonly sdk:boolean;
+  readonly mode:true | "sdk" | "hybrid";
+  get sdk() { return this.mode==="sdk"; }
+  get prompt() {
+    if(this.sdk)return sdkPrompt;
+    return this.mode==="hybrid" ? codingPrompt+
+      "\nFor placement experiments, import {world,previewEdits} from '/scene/ash.mjs'. previewEdits(world,ops) returns a local candidate world with edit_scene semantics. Compare candidates with measure, probe or validateScene in one script. Stage chosen ops with edit_scene." : codingPrompt;
+  }
 
-  constructor(session:TurnSession, sdk=false) {
-    this.sdk=sdk;
+  constructor(session:TurnSession, mode:true|"sdk"|"hybrid"=true) {
+    this.mode=mode;
     this.session=session;
     this.work=join(session.store.root,"coding");
     if(!existsSync(this.work))mkdirSync(this.work,{mode:0o700});
@@ -99,10 +105,10 @@ export class CodingWorkspace {
       mkdirSync(join(this.scene,"objects"));
       mkdirSync(join(this.scene,"refs"));
       mkdirSync(join(this.scene,"renders"));
-      if(this.sdk) {
+      if(this.sdk || this.mode==="hybrid") {
         writeFileSync(join(this.scene,"locks.json"),JSON.stringify([...this.session.locked.keys()]));
         copyFileSync(join(src,"agent/scene-sdk.mjs"),join(this.scene,"ash.mjs"));
-        copyFileSync(join(src,"agent/scene-sdk.md"),join(this.scene,"README.md"));
+        if(this.sdk)copyFileSync(join(src,"agent/scene-sdk.md"),join(this.scene,"README.md"));
       }
       const refs=store.listReferences();
       for(const meta of refs){

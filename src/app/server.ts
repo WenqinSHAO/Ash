@@ -71,8 +71,9 @@ export interface AppServerOptions {
   host?: string;
   /** Use the scripted mock agent instead of DeepSeek (keyless demo/tests). */
   mock?: boolean;
-  codingWorkspace?:boolean | "sdk";
+  codingWorkspace?:boolean | "sdk" | "hybrid";
   trialPrompts?:Record<string,[string,string]>;
+  trialGuide?:{label:string;projects:Record<string,{prompts:[string,string];followupRef?:string;round:1|2|"both"}>};
   backend?: Backend;
   /** Optional injected client factory (tests). */
   makeClient?: (backend:Backend) => AgentClient;
@@ -350,7 +351,9 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
     const objectEdits: Record<string, unknown> = {};
     for (const rec of store.listObjectEdits()) objectEdits[rec.objectId] = rec;
     const brief = store.loadBrief();
+    const trial=options.trialGuide?.projects[path.basename(projectDir)];
     return {
+      trialGuide:trial && {...trial,label:options.trialGuide!.label},
       views: store.listViews(),
       sceneLight:store.loadSceneLight(),
       brief: {

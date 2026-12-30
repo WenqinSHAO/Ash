@@ -8,20 +8,24 @@ import {renderWorld} from "../core/render.ts";
 import {validateScene} from "../core/validation.ts";
 import {toHex} from "../core/color.ts";
 import {probe} from "../core/spatial.ts";
-import type {Vec3} from "../core/camera.ts";
+import type {Vec3,PerspectiveCameraSpec} from "../core/camera.ts";
 import {runScript} from "../dsl/sandbox.ts";
 import {ProjectStore} from "../store/project.ts";
 import {buildPreviewWorld, type ProposalRecord} from "../agent/changes.ts";
 
 export const arms=["baseline","workspace","sdk"] as const;
 export type Round=0|1|2;
-type Trial={
+export type Trial={
   name:string;
   prompts:[string,string];
   camera:"front"|"top";
   center:Vec3;
   scale:number;
   world:(round:Round)=>World;
+  followup?:{ref:string;center:Vec3;scale:number;perspective?:PerspectiveCameraSpec};
+  evaluate?:(world:World,round:1|2,base:World)=>{
+    fixed:boolean;grid?:boolean;profileErrorVox?:number;worstClear?:string;rowMm?:number;optimal?:boolean;
+  };
 };
 
 function model(world:World,name:string,density:number,body:string) {
@@ -107,9 +111,12 @@ for(const x of [5,13,21]) s.box([x,29,18],[x+3,29,33],"#543949");`);
   },
 };
 
-function frame(t:Trial,w:World,oblique=false) {
+export function frame(t:Trial,w:World,oblique=false,round:1|2=1) {
+  if(round===2 && !oblique && t.followup?.perspective)
+    return renderWorld(w,{size:[480,360],perspective:t.followup.perspective});
+  const {center,scale}=round===2 && t.followup ? t.followup : t;
   return renderWorld(w,{size:[480,360],camera:{...(oblique?{yaw:32,elevation:32}:{preset:t.camera}),
-    scale:t.scale,target:t.center}});
+    scale,target:center}});
 }
 
 export function prepareTrials(root:string) {
@@ -130,11 +137,11 @@ export function prepareTrials(root:string) {
 
 // Only count pixels that differ from the seed in either result. Background
 // and unchanged scenery cannot award free points. Use a held-out angle too.
-export function scoreTrial(t:Trial,w:World,round:1|2) {
+export function scoreTrial(t:Trial,w:World,round:1|2,base?:World) {
   const seed=t.world(round===1?0:1), target=t.world(round);
   const score=(other:boolean)=>{
     if(!w.instances.length)return 0;
-    const start=frame(t,seed,other).pixels, want=frame(t,target,other).pixels, got=frame(t,w,other).pixels;
+    const start=frame(t,seed,other,round).pixels, want=frame(t,target,other,round).pixels, got=frame(t,w,other,round).pixels;
     let match=0, union=0;
     for(let i=0;i<start.length;i++) {
       if(want[i]===start[i] && got[i]===start[i])continue;
@@ -147,6 +154,7 @@ export function scoreTrial(t:Trial,w:World,round:1|2) {
   const preserved=seed.instances.filter(i=>w.instances.some(j=>j.id===i.id && j.objectId===i.objectId)).length;
   return {view:score(false),oblique:score(true),identities:preserved+"/"+seed.instances.length,
     issues:validation.complete ? validation.counts.existing+validation.counts.introduced : "incomplete",
+    ...(t.evaluate?.(w,round,base??seed)??{}),
     ...(t===trials.dome ? capScore(w,target) : {}),
     ...(t===trials.arcade ? {visible:bays.filter(x=>{
       const hit=probe(w,[x/1000,6,2],[0,-1,0],10);
@@ -180,13 +188,16 @@ function capScore(world:World,target:World):{idealWidthVox?:number;capIoUPct?:nu
 
 export function capWidths(world:World) {
   const cap=capModel(world);
-  if(!cap)return [];
+  return cap ? layerWidths(cap).map(n=>n*10/cap.density) : []; // original 10 cm voxels
+}
+
+export function layerWidths(cap:World["objects"][string]) {
   return Array.from({length:cap.h},(_,z)=>{
     let min=Infinity,max=-Infinity;
     for(let y=0;y<cap.d;y++)for(let x=0;x<cap.w;x++)if(cap.voxels[x+cap.w*(y+cap.d*z)]){
       min=Math.min(min,x);max=Math.max(max,x);
     }
-    return Math.max(0,max-min+1)*10/cap.density; // widths in original 10 cm voxels
+    return Math.max(0,max-min+1);
   });
 }
 
@@ -209,17 +220,21 @@ export interface DomeExample {
 }
 export function trialReport(root:string,examples?:DomeExample[]) {
   // Older roots contain the original two arms only.
-  return arms.filter(arm=>arm!=="sdk" || existsSync(join(root,arm))).flatMap(arm=>Object.entries(trials).flatMap(([id,t])=>{
-    const dir=join(root,arm,id);
+  return arms.filter(arm=>arm!=="sdk" || existsSync(join(root,arm))).flatMap(arm=>
+    Object.entries(trials).flatMap(([id,t])=>projectReport(join(root,arm,id),arm,id,t,{examples})));
+}
+
+export function projectReport(dir:string,arm:typeof arms[number]|"hybrid"|"cold",id:string,t:Trial,
+  options:{examples?:DomeExample[];onDraft?:(draft:World,round:1|2,turn:number)=>void;skipRuns?:Set<string>}={}) {
     if(!existsSync(join(dir,"project.json")))throw Error("Missing trial "+dir);
     const store=ProjectStore.readOnly(dir);
     const runs=readdirSync(join(dir,"runs")).filter(f=>f.endsWith(".json")).map(f=>store.getRun(f.slice(0,-5))!)
       .sort((a,b)=>a.createdAt.localeCompare(b.createdAt));
-    return runs.map((r,i)=>{
+    return runs.filter(r=>!options.skipRuns?.has(r.id)).map((r,i)=>{
       const calls=r.toolCalls, models=r.modelCalls??[];
       const proposal=r.proposalId && store.getProposal(r.proposalId) as unknown as ProposalRecord;
       const round=t.prompts.findIndex(p=>p===r.request.text)+1;
-      const ref=r.request.referenceIds.join(",")===(round===1?"ref-0001":"");
+      const ref=r.request.referenceIds.join(",")===(round===1?"ref-0001":t.followup?.ref??"");
       // Reconstruct from the original base even after later edits or rejection.
       const intact=proposal && proposal.baseRevision<=store.info().maxRevision &&
         store.getRevision(proposal.baseRevision).snapshotId===r.baseSnapshot;
@@ -227,17 +242,18 @@ export function trialReport(root:string,examples?:DomeExample[]) {
       const draft=proposal && base ? buildPreviewWorld(base,
         {changes:proposal.changes.map(c=>({...c,status:"pending"}))},
         meta=>store.loadObjectVersion(meta),true) : undefined;
-      const scores:Partial<ReturnType<typeof scoreTrial>>=draft ? scoreTrial(t,draft,round as 1|2) : {};
+      const scores:Partial<ReturnType<typeof scoreTrial>>=draft ? scoreTrial(t,draft,round as 1|2,base) : {};
+      if(draft)options.onDraft?.(draft,round as 1|2,i+1);
       let widthErrorVox:number|undefined;
       if(id==="dome" && draft && base) {
         const previous=capWidths(base),actual=capWidths(draft);
-        examples?.push({arm,turn:i+1,round,previous,actual});
+        if(arm!=="cold" && arm!=="hybrid")options.examples?.push({arm,turn:i+1,round,previous,actual});
         if(round===2)widthErrorVox=widthError(actual,stretchWidths(previous,25));
       }
       const usage=(key:string)=>models.some(m=>m.usage?.[key]!==undefined)
         ? models.reduce((n,m)=>n+(m.usage?.[key]??0),0):undefined;
       const input=usage("prompt_tokens"),cached=usage("prompt_cache_hit_tokens");
-      return {arm,id,turn:i+1,round:round||"custom",ref,mode:r.codingWorkspace==="sdk"?"sdk":r.codingWorkspace?"workspace":"baseline",
+      return {arm,id,turn:i+1,round:round||"custom",ref,mode:r.codingWorkspace===true?"workspace":r.codingWorkspace||"baseline",
         backend:r.backend,model:r.model,effort:r.effort,status:r.status,review:proposal?proposal.status+(intact?"":" (base lost)"):"none",
         modelSeconds:Math.round(models.reduce((n,m)=>n+m.ms,0)/1000),
         seconds:Math.round((Date.parse(r.finishedAt??r.createdAt)-Date.parse(r.createdAt))/1000),
@@ -253,5 +269,4 @@ export function trialReport(root:string,examples?:DomeExample[]) {
           return c.name+(detail?"("+String(detail).replace(/[\x00-\x1f\x7f-\x9f]/g," ")+")":"")+(c.error?"!":"");
         }).join(" → ")};
     });
-  }));
 }

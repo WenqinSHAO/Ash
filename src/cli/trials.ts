@@ -1,3 +1,6 @@
+import {studyReport} from "../eval/field-study.ts";
+import {studyReview} from "../eval/field-review.ts";
+import {fieldStudy} from "./field-study.ts";
 import {runAgentTurn} from "../agent/harness.ts";
 import {dynamicTools} from "../agent/codex.ts";
 import {ProjectStore} from "../store/project.ts";
@@ -10,9 +13,12 @@ import {domeComparison} from "../eval/dome-comparison.ts";
 import {arms,prepareTrials,trialReport,trials,type DomeExample} from "../eval/coding.ts";
 
 const [action="help",id="arcade",backend=process.env.ASH_BACKEND??"codex"]=process.argv.slice(2);
-const root=resolve(process.env.ASH_TRIAL_ROOT || "out/coding-trials");
+const study=["study","transfer","results","seed"].includes(action);
+const root=resolve(process.env.ASH_TRIAL_ROOT || (study?"out/hybrid-study":"out/coding-trials"));
 
-if(action==="profile") {
+if(action==="study" || action==="transfer" || action==="seed") {
+  await fieldStudy(root,action);
+} else if(action==="profile") {
   // Capture both tool protocols using fixture clients without an app server
   // or model request. Do not write synthetic turns into a player’s trials.
   const temp=mkdtempSync(join(tmpdir(),"ash-input-"));
@@ -48,14 +54,20 @@ if(action==="profile") {
   const output=join(root,"dome-comparison.html");
   writeFileSync(output,domeComparison(examples));
   console.log(output);
-} else if(action==="report") {
-  const rows=trialReport(root);
+} else if(action==="report" || action==="results") {
+  const images=new Map<string,string[]>();
+  const rows=study?studyReport(root,images):trialReport(root);
   if(!rows.length)console.log("No runs yet. Launch a trial and send the first prompt.");
   else {
     console.table(rows.map(({seconds,modelSeconds,tokens,cached,uncached,output,modelCalls,tools,errors,git,trajectory,...row})=>row));
     console.table(rows.map(({arm,id,turn,seconds,modelSeconds,tokens,cached,uncached,output,modelCalls,tools,errors,git})=>
       ({arm,id,turn,seconds,modelSeconds,tokens,cached,uncached,output,modelCalls,tools,errors,git})));
     for(const row of rows)console.log(row.arm,row.id,"turn",row.turn,row.trajectory);
+    if(study) {
+      const file=join(root,"review.html");
+      writeFileSync(file,studyReview(rows,images));
+      console.log("Visual comparison",file);
+    }
   }
 } else if(action==="baseline" || action==="workspace" || action==="sdk") {
   if(!isBackend(backend))throw Error("Choose codex, deepseek or codex-deepseek.");
@@ -75,6 +87,6 @@ if(action==="profile") {
   console.log("Real model usage starts when you send. Use the same provider for all arms.");
   for(const signal of ["SIGINT","SIGTERM"] as const)process.once(signal,()=>void app.close());
 } else {
-  console.log("npm run trials -- prepare | profile | visual | (baseline|workspace|sdk) [arcade|tea|dome] [codex|deepseek|codex-deepseek] | report");
+  console.log("npm run trials -- study | transfer | results | seed | prepare | profile | visual | (baseline|workspace|sdk) [arcade|tea|dome] [codex|deepseek|codex-deepseek] | report");
   if(action!=="help")process.exitCode=1;
 }
