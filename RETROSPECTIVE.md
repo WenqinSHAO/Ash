@@ -375,9 +375,11 @@ The artificial window targets 32k input tokens. We use the provider's previous p
 
 ## When should Ash start fresh?
 
-**Question.** Does a model know when dropping old evidence will help? A comparison of requests where it chose to restart with ones where it continued would confound task difficulty and policy. We asked for a choice before implementation and ran both paths for every survey, plus a third path with the same note in the full context. That third path separates the benefit of writing down a solution from the effect of removing history.
+**What we actually tested.** Given a completed survey, does a builder work more efficiently if a second model call first turns the measurements into a proposed solution? Must the original journal stay in the prompt? Separately, can the model predict which setup will work better? This was a controlled replay at a boundary chosen by the experiment. No builder initiated a handoff during this study.
 
-**Task.** In [Quay 17](src/eval/quays.ts), the player wants four signs and an urn repositioned at each of two arcades. Earlier settings have been superseded. The signed amendment specifies different pedestrian viewpoints and urn offsets. Find the furthest surveyed row that lets at least 252 of 336 rays reach each pane. At the west arcade the answer is 1.1 m with 260 clear rays and the urn at 1.4 m. At the east it is 1.5 m, 258 rays and 1.3 m. Moving another 10 cm fails on both sides. Ash has to place the objects, check the scene and show the result from both eyes.
+**What was already computed.** The player wants four signs and an urn repositioned at each of two arcades. Earlier settings have been superseded. The [fixture generator](src/eval/quays.ts) cast rays in the voxel scene and wrote the results into a synthetic field journal before any model calls. Neither building the fixture nor measuring the windows was charged to any strategy. There was no preceding agent conversation to summarize.
+
+**What remained to solve.** Find the signed amendment for exactly `Quay 17 / B`, choose the largest surveyed Y at which every pane clears at least 252 of 336 rays and apply each signed urn offset. For example, the west table gives 260, 336, 336 and 260 clear rays at 1.1 m. At 1.2 m the worst count drops to 239. The agent can select 1.1 m and add 0.3 m for the urn without tracing a single ray. It still has to place ten objects, validate the scene, render both views and submit one proposal.
 
 **Twelve matched cases.** We varied three things independently while keeping the correct draft fixed.
 
@@ -385,24 +387,65 @@ The artificial window targets 32k input tokens. We use the provider's previous p
 - Neighbours with distinct names or near matches like Quay 17 / B1. Several records swap the two sets of site measurements.
 - The target amendment around 10%, 50% or 90% through the records. The request always comes last.
 
-**Choice.** Direct DeepSeek Flash had ample room. We explicitly offered Full or Fresh + note once at the survey → construction boundary and alternated which option appeared first. A separate call wrote a working note without seeing the choice. This tests a decision at a suggested boundary. It leaves open whether the model would initiate one spontaneously or choose better timing itself.
+### What each model call saw
 
-**Builds.** All Hybrid builds had the original goal, the same initial world, a pointer to the full journal in `/scene/history/000.json`, and limits of 22 replies, 30 tools and 6 renders. Each ran independently in a new project. We rotated the order of the three original conditions. The note was identical within a case and often contained the solved measurements. After seeing how often Ash searched the journal, we added Archive only as an exploratory fourth condition. It ran last. A separate exploratory vote supplied approximate survey size, repeated input, cache and rechecking tradeoffs, with no build results. [Reproduction commands](README.md#compare-a-discretionary-handoff-with-keeping-the-survey).
+1. **Vote once before construction.** A standalone DeepSeek Flash call saw the entire journal, the archive location, the player request and a statement that it had a 1M window with no memory pressure. It chose between keeping the journal and paying for a note to start fresh. We alternated option order and asked for a short reason. The experiment ran both paths regardless of the choice, so each vote can be scored against its alternative.
+2. **Solve the survey separately.** A new call saw the same source material, with no vote, tools, draft or answer key. The instruction began “Prepare a concise working note for the agent implementing this request. Preserve the relevant decisions, numbers, evidence and checks.” It targeted 200 words. All twelve notes supplied the selected rows, worst counts and urn positions. The writer had done the selection and arithmetic. Calling this just a summary obscures the work it did.
+3. **Start independent Hybrid builds.** Each builder got the same initial world, request, arcade X coordinates and a searchable copy of the complete journal at `/scene/history/000.json`. Hybrid offered Ash scene tools and a private Bash workspace. Just before the first builder call, the runner prepended the blocks below to the first user message, ahead of the common archive hint and scene request. The blocks stayed in that build's conversation. No later note was inserted.
+
+| Strategy | Extra text in the builder's first message, in order | What the comparison tests |
+|---|---|---|
+| Full | Entire field journal | Builder selects and applies the measurements itself |
+| Full + note | Entire journal, then the writer's note | Does a separate solution pass help while retaining every record? |
+| Fresh + note | The exact same note alone | What changes if we remove the journal after solving it? |
+| Archive only | None | Can the builder recover the solution from the file alone? |
+
+“Full” refers to the survey text. “Fresh” means that text is absent from the prompt. The archive is the same read-only file in **every** condition. We rotated the original three builds. We added Archive only later after observing repeated file access. Only Full and Fresh + note were options on the ballot. The vote rows below reuse the selected builds and add the cost of the vote. Each fixed strategy pays for its own note when applicable. [Runner and exact prompts](src/eval/choice.ts) · [Reproduction commands](README.md#compare-a-discretionary-handoff-with-keeping-the-survey)
+
+**Example note content, condensed from the long survey with similar names and an early correction.** The writer identified the signed amendment, rejected the provisional settings, recorded the following decisions and requested support validation, both renders and one proposal. Expand a case in the generated report to read the actual note.
+
+| Arcade | World eye, metres | Selected sign Y | Worst clear | Next Y and worst clear | Urn Y |
+|---|---|---:|---:|---|---:|
+| West | [−10, 5, 1.6] | 1.1 | 260 | 1.2 fails at 239 | 1.1 + 0.3 = 1.4 |
+| East | [10, 7, 1.6] | 1.5 | 258 | 1.6 fails at 239 | 1.5 − 0.2 = 1.3 |
+
+### When the model could choose and what was updated
+
+- **Quay 17 vote.** The original vote saw no usage figures beyond the window description. The exploratory second vote got a one-time estimate of about 8k or 33k tokens, from the first vote's reported prompt size rounded to the nearest thousand. It also read that context is resent, cached prefixes are possible and writing a note or retrieving evidence costs work. It saw no build outcomes. There was no live context meter or quota-based trigger here.
+- **Quay 17 build.** Before each reply Ash appended a temporary text hint to the latest message, initially `Global budget remaining: 22 replies, 30 tools.` After one reply requesting three ordinary tools the next hint would say 21 and 27. The current reply counts in the displayed allowance. Tool attempts count even on error. One final submission attempt can be reserved. The six-minute and six-render limits were enforced separately. The generic tool description still advertised 12 renders, a discrepancy in the trial. No render-budget error occurred. The vote and writer had separate calls outside the builder's allowances. Builders had no handoff tool.
+- **Earlier [market square study](#one-draft-across-fresh-contexts).** Only its Handoff condition offered a handoff tool during normal work. From the second model call Ash estimated projected input using the previous prompt token count plus the serialized new exchange in bytes divided by 2.6, substituting 3,000 spaces per image payload. A temporary hint showed the projection against 32k. At 22k it warned, at 28k it normally offered only the handoff tool. The next context received the original request and the continuation message, with the same draft, files and remaining budgets. All recorded handoffs there followed pressure. [Window logic](src/agent/session-window.ts) · [Reply and tool counters](src/agent/harness.ts)
+
+### What the note cost
+
+The 12 writer calls were independent of implementation. These are separate stages, before adding the writer to either build that used its note.
+
+| Stage across 12 cases | Calls | Input | Uncached input | Output | Seconds |
+|---|---:|---:|---:|---:|---:|
+| Full build, solving and implementing together | 127 | 4,632,663 | 360,919 | 117,847 | 508 |
+| Writer alone | 12 | 243,528 | 3,144 | 14,850 | 60 |
+| Full + note, implementation only | 101 | 3,547,861 | 231,253 | 68,684 | 313 |
+| Fresh + note, implementation only | 130 | 2,118,196 | 204,340 | 68,767 | 319 |
+
+**The break-even question.** With the journal retained, the builds used 49,163 fewer output tokens. After spending 14,850 on the writer, the observed difference was 34,313. This measures the whole workflow. Full mixed calculation with tool selection, debugging and verification, so we cannot price its calculation alone. The Full builders made 97 Bash calls versus 60 with the note. All still consulted the archive. We cannot tell how much of the difference came from the solved numbers, the checklist, the separate focused call or run variation.
+
+**A cheaper source of results.** In an offline check, a small script selected the exact site heading, filtered rows by minimum clear count, chose the largest passing Y and added the signed offset. It reproduced all 24 row and urn pairs from the saved tables without a model call. This depends on the known table format and selection rule. It says nothing about extracting measurements from an unfamiliar photograph. In a real survey the lowest extra cost may come from saving the result when the original measuring program runs, with its source, coordinate frame and revision. Reuse pays when saving, retrieving and validating it costs less than repeating the work or correcting an error. For a cheap one-off calculation, rerun the program.
+
+### Results and limitations
 
 **Results, 30 December 2026.** Exact means an exact world snapshot match after sorting instances and a clean independent scene check. Checked additionally requires support validation and both specified eye positions after the last edit, plus both worst counts in the proposal summary. That proxy does not establish that the agent understood the renders or correctly attributed each count. Seconds sum elapsed durations across concurrent jobs. Each row includes any required note and decision calls. The two policy rows select from the same 36 original builds. Across all four conditions and both sets of votes we recorded 557 model calls, 14,549,267 input tokens (1,298,963 uncached) and 399,509 output tokens, counting each shared note once.
 
-| Strategy | Fresh starts | Exact / 12 | Checked / 12 | Model calls | Total input | Uncached input | Output | Seconds |
+| Strategy | Journal omitted | Exact / 12 | Checked / 12 | Model calls | Total input | Uncached input | Output | Seconds |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | Full journal | 0 | 12 | 11 | 127 | 4,632,663 | 360,919 | 117,847 | 508 |
 | Full + note | 0 | 12 | 12 | 113 | 3,791,389 | 234,397 | 83,534 | 373 |
 | Fresh + note | 12 | 12 | 11 | 142 | 2,361,724 | 207,484 | 83,617 | 379 |
 | Archive only | 12 | 11 | 10 | 163 | 3,518,823 | 301,927 | 124,676 | 574 |
 | As chosen | 0 | 12 | 11 | 139 | 4,876,419 | 556,163 | 119,332 | 525 |
-| Choice with cost information | 2 | 12 | 10 | 145 | 4,697,211 | 361,851 | 123,955 | 548 |
+| One-time cost estimate | 2 | 12 | 10 | 145 | 4,697,211 | 361,851 | 123,955 | 548 |
 
 **No observed advantage to delegation of this decision.** All twelve initial votes kept the journal. Several cited the extra call to write a note. With cost information, one short and one long case switched. One switch lost the correct camera pair. A dedicated vote increased work. Asking at a fixed point with ample context may itself bias the model toward keeping history.
 
-**Writing down the decision helped even with the whole journal present.** Full + note used 29% less output than Full, including note generation. It used less output in eight pairs and finished faster in nine. Almost all the aggregate output difference came from long surveys (69,674 → 36,565), including one 24,002-token Full trajectory. Dropping the journal after writing that same note cut total input another 38%, with nearly identical output and 29 more calls. Peak individual input including preparation fell from 56,678 to 32,744. A fresh start saves space. The note already did substantial reasoning.
+**A separate solution pass used less output in this sample.** Full + note used 29% less output than Full, including note generation. It used less output in eight pairs and finished faster in nine. Almost all the aggregate output difference came from long surveys (69,674 → 36,565), including one 24,002-token Full trajectory. Dropping the journal after writing that same note cut total input another 38%, with nearly identical output and 29 more calls. Peak individual input including preparation fell from 56,678 to 32,744. A fresh start saves space. The note already did substantial reasoning.
 
 **Cache caveat.** Votes preceded note writing. Only 3,144 of the 243,528 note input tokens missed the cache. With a completely cold prefix the two fixed note strategies would each add 240,384 uncached tokens, erasing their observed uncached advantage if everything else held constant. Even the second vote had warmer input than the first. These figures describe observed usage and cannot establish savings on the bill.
 

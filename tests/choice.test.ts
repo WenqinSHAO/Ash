@@ -83,7 +83,7 @@ for(const arm of [...treatments,"archive"] as const)test("survey "+arm+" preserv
 });
 
 test("policy accounting includes a vote every time and a note only when used",async()=>{
-  const {account}=await import("../src/eval/choice-review.ts");
+  const {account,stageCosts}=await import("../src/eval/choice-review.ts");
   const reply={text:"fixture",ms:3,usage:{prompt_tokens:120,prompt_cache_miss_tokens:14,completion_tokens:10}};
   const sample={arm:"keep" as const,id:"r",proposal:undefined,score:undefined,error:undefined,
     eyes:0,validated:false,counts:false,complete:false,ms:20,calls:2,tools:1,archiveCommands:0,
@@ -98,6 +98,11 @@ test("policy accounting includes a vote every time and a note only when used",as
   assert.equal(account(c,"meter").output,45);
   assert.equal(account(c,"meter").uncached,68);
   assert.equal(account(c,"meter").calls,4);
+  const costs=stageCosts([c,c]);
+  assert.deepEqual(costs.writer,{calls:2,input:240,uncached:28,output:20,ms:6});
+  assert.equal(costs.fullBuild.input,400);
+  assert.equal(costs.fullWithNoteBuild.output+costs.writer.output,2*account(c,"annotated").output);
+  assert.equal(costs.freshWithNoteBuild.calls+costs.writer.calls,2*account(c,"fresh").calls);
 });
 
 test("the complete target with urns reproduces the survey at both world eyes",()=>{

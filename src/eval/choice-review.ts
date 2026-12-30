@@ -48,7 +48,25 @@ export function account(c:Case,policy:Policy){
 
 const fmt=(n:number)=>n.toLocaleString("en-US");
 const esc=(s:string)=>s.replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;");
-const label={keep:"Full",annotated:"Full + note",fresh:"Fresh + note",archive:"Archive only",choice:"As chosen",meter:"With meter"};
+const label={keep:"Full",annotated:"Full + note",fresh:"Fresh + note",archive:"Archive only",choice:"As chosen",meter:"One-time estimate"};
+// The same writer response serves both note conditions. Show its cost once
+// here, then count it in each strategy that would have needed it.
+export function stageCosts(cases:Case[]){
+  const stages=cases.map(({decision:{note}})=>({
+    calls:1,input:note.usage.prompt_tokens,uncached:note.usage.prompt_cache_miss_tokens,
+    output:note.usage.completion_tokens,ms:note.ms
+  }));
+  const total=(rows:typeof stages)=>rows.reduce((a,b)=>({
+    calls:a.calls+b.calls,input:a.input+b.input,uncached:a.uncached+b.uncached,
+    output:a.output+b.output,ms:a.ms+b.ms
+  }),{calls:0,input:0,uncached:0,output:0,ms:0});
+  return {
+    fullBuild:total(cases.map(c=>c.builds.keep)),
+    writer:total(stages),
+    fullWithNoteBuild:total(cases.map(c=>c.builds.annotated)),
+    freshWithNoteBuild:total(cases.map(c=>c.builds.fresh))
+  };
+}
 function summarize(cases:Case[],policy:Policy){
   const rows=cases.map(c=>account(c,policy));
   const sum=(f:(b:Build)=>number)=>rows.reduce((n,r)=>n+f(r),0);
@@ -77,8 +95,8 @@ export function choiceReview(root:string){
   if(cases.every(c=>c.meter))policies.push("meter");
   const totals=(group:Case[])=>policies.map(p=>summarize(group,p));
   const groups=["short","long","early","middle","late","distinct","similar"];
-  const noteInput=cases.reduce((n,c)=>n+c.decision.note.usage.prompt_tokens,0);
-  const noteMiss=cases.reduce((n,c)=>n+c.decision.note.usage.prompt_cache_miss_tokens,0);
+  const costs=stageCosts(cases);
+  const {input:noteInput,uncached:noteMiss}=costs.writer;
   const diagnostic=arms.map(arm=>{
     const paired=cases.map(c=>account(c,arm));
     const wins=(metric:"input"|"output"|"calls"|"ms")=>paired.filter((b,i)=>b[metric]<cases[i].builds.keep[metric]).length;
@@ -89,11 +107,13 @@ export function choiceReview(root:string){
     }).length;
     return {arm,journalAccess,lessInput:wins("input"),lessOutput:wins("output"),fewerCalls:wins("calls"),faster:wins("ms")};
   });
-  const metrics={all:totals(cases),noteInput,noteMiss,diagnostic,...Object.fromEntries(groups.map(g=>[g,totals(cases.filter(c=>c.id.split("-").includes(g)))]))};
+  const metrics={all:totals(cases),noteInput,noteMiss,costs,diagnostic,...Object.fromEntries(groups.map(g=>[g,totals(cases.filter(c=>c.id.split("-").includes(g)))]))};
   writeFileSync(join(root,"metrics.json"),JSON.stringify(metrics,null,2));
   console.table(metrics.all);
   const headers=["Strategy","Fresh","Exact","Checked","Calls","Input","Uncached","Output","Seconds","Peak"];
   const rows=metrics.all.map(t=>`<tr><th>${t.policy}</th>${[t.fresh,t.exact,t.checked,t.calls,t.input,t.uncached,t.output,t.seconds,t.peak].map(n=>"<td>"+fmt(n)+"</td>").join("")}</tr>`).join("");
+  const stage=(name:string,t:typeof costs.writer)=>`<tr><th>${name}</th>${[t.calls,t.input,t.uncached,t.output,Math.round(t.ms/1000)].map(n=>"<td>"+fmt(n)+"</td>").join("")}</tr>`;
+  const saved=costs.fullBuild.output-costs.fullWithNoteBuild.output;
   const largest=Math.max(...cases.flatMap(c=>arms.map(arm=>account(c,arm).input)));
   const cards=cases.map(c=>{
     const bars=arms.map(arm=>{
@@ -113,9 +133,10 @@ export function choiceReview(root:string){
         <details><summary>Proposal summary</summary><pre>${esc(summary?.summary??b.error??"No submission")}</pre></details>`;
     }).join("");
     return `<article><h3>${c.id.replaceAll("-"," · ")}</h3>
-      <p>Choice <b>${c.decision.choice}</b>${c.meter?" · Meter <b>"+c.meter.choice+"</b>":""}</p>
+      <p>Choice <b>${c.decision.choice}</b>${c.meter?" · With cost estimate <b>"+c.meter.choice+"</b>":""}</p>
       ${bars}<details><summary>Decision, shared note and build checks</summary>
-      <p>${esc(c.decision.vote.text)}</p>${c.meter?"<p>Meter · "+esc(c.meter.vote.text)+"</p>":""}
+      <p>${esc(c.decision.vote.text)}</p>${c.meter?"<p>With estimate · "+esc(c.meter.vote.text)+"</p>":""}
+      <b>Note writer</b> · ${fmt(c.decision.note.usage.prompt_tokens)} input · ${fmt(c.decision.note.usage.completion_tokens)} output
       <pre>${esc(c.decision.note.text)}</pre>${detail}</details></article>`;
   }).join("");
   const checks=diagnostic.map(d=>`<tr><th>${label[d.arm]}</th><td>${d.journalAccess}</td>${
@@ -134,9 +155,20 @@ table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;back
 </style><b>ASH / HYBRID + DEEPSEEK FLASH</b><h1>When should Ash start fresh?</h1>
 <p>12 surveys × ${arms.length} builds · Quay 17, block B. Each survey has a provisional rule, a signed correction and 8 or 38 neighbouring sites. The correct placement stays the same. These are the evaluator’s target views.</p>
 <section>${targetViews()}</section>
+<h2>What did the builder receive?</h2>
+<p>Every builder started a new project with the same goal, scene and searchable journal. Ash had already computed the ray counts. A separate model call read those tables and wrote a proposed solution before construction.</p>
+<ul><li><b>Full</b> includes the journal in the first message.</li>
+<li><b>Full + note</b> adds the writer’s solution after the journal.</li>
+<li><b>Fresh + note</b> includes only that same solution alongside the common inputs.</li>
+${arms.includes("archive")?"<li><b>Archive only</b> leaves the journal on disk and omits the note.</li>":""}</ul>
+<p>The experiment asked once before construction whether to keep Full or use Fresh + note. The optional second vote added a rounded input estimate and cache guidance. Neither vote controlled a running build. Each build saw updated reply and tool counts, with no mid-build handoff option.</p>
+<h2>What did the note cost?</h2>
+<div style="overflow:auto"><table><tr><th>Stage across 12 cases</th><th>Calls</th><th>Input</th><th>Uncached</th><th>Output</th><th>Seconds</th></tr>
+${stage("Full · build",costs.fullBuild)}${stage("Writer · shared note",costs.writer)}${stage("Full + note · build only",costs.fullWithNoteBuild)}${stage("Fresh + note · build only",costs.freshWithNoteBuild)}</table></div>
+<p>Full build output minus Full + note build output was ${fmt(saved)} tokens. Subtract the writer’s ${fmt(costs.writer.output)} for a net difference of ${fmt(saved-costs.writer.output)}. This includes all implementation and verification work. The logs do not isolate the cost of the calculation itself.</p>
 <h2>Policies across 12 cases</h2><div style="overflow:auto"><table><tr>${headers.map(h=>"<th>"+h+"</th>").join("")}</tr>${rows}</table></div>
 <p>Exact requires a matching, valid draft. Checked also requires both eye coordinates, support validation and both counts in the summary. Choice rows reuse the selected builds. They include voting and any note used. Input includes cache hits. Peak is the largest individual prompt. Seconds add up concurrent runs. The recorded note calls had ${fmt(noteMiss)} uncached tokens out of ${fmt(noteInput)} when they followed voting on the same surveys. A cold note would add up to ${fmt(noteInput-noteMiss)} uncached tokens across 12 cases. Cache state also varies between builds.</p>
-<p>The three original builds rotated order. The optional archive-only control ran later. Each build had the goal and a pointer to the full survey. Keeping the full text and including the working note were independent options. The vote compared Full with Fresh + note only.</p>
+<p>The three original builds rotated order. The optional archive-only control ran later.</p>
 <h2>Matched cases</h2><p>Journal access counts cases with a successful shell command naming 000.json. Each remaining column counts cases that improved on Full, out of 12.</p>
 <div style="overflow:auto"><table><tr><th>Strategy</th><th>Journal access</th><th>Less input</th><th>Less output</th><th>Fewer calls</th><th>Faster</th></tr>${checks}</table></div>
 <h2>Total input by case</h2><p>All bars share one scale and include the note when used. Expand a card for build-only checks and model responses. History commands count mentions of the archive path, including listings.</p>
