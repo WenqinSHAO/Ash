@@ -7,11 +7,13 @@ import {mkdtempSync, rm} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import type {AgentClient, ModelMessage, ModelReply, ProviderDiagnostics} from "./deepseek.ts";
+import {deepSeekKeyProblem} from "./deepseek.ts";
+import {CODEX_DEEPSEEK_MODEL,deepSeekHome,deepSeekProviderError} from "./codex-deepseek.ts";
 import type {OpenAITool} from "./tools.ts";
 
 type Id=string|number;
 type Event={id?:Id;method?:string;params?:Record<string,unknown>;result?:Record<string,unknown>;error?:{message?:string}};
-type Options={model?:string;executable?:string;idleMs?:number;totalMs?:number};
+type Options={deepseek?:boolean;model?:string;executable?:string;idleMs?:number;totalMs?:number};
 export const CODEX_EFFORT="high";
 export function configuredCodexModel() {
   return process.env.ASH_CODEX_MODEL?.trim() || "gpt-6.3-astra";
@@ -71,12 +73,18 @@ class AppServer {
   private serial=0;
   bytes=0;
 
+  private readonly deepseek:boolean;
   constructor(options:Options,diagnostics:ProviderDiagnostics) {
+    this.deepseek=!!options.deepseek;
+    if(this.deepseek) {
+      const problem=deepSeekKeyProblem();
+      if(problem)throw Error(problem);
+    }
     this.diagnostics=diagnostics;
     this.idleMs=options.idleMs??300_000;
     this.cwd=mkdtempSync(join(tmpdir(),"ash-codex-"));
-    const env:NodeJS.ProcessEnv={...process.env,CODEX_SQLITE_HOME:this.cwd};
-    delete env.DEEPSEEK_API_KEY;
+    const env:NodeJS.ProcessEnv=this.deepseek?deepSeekHome(this.cwd):{...process.env,CODEX_SQLITE_HOME:this.cwd};
+    if(!this.deepseek)delete env.DEEPSEEK_API_KEY;
     this.child=spawn(options.executable || process.env.ASH_CODEX_BIN || "codex",["app-server","--stdio"],{
       cwd:this.cwd,env,stdio:"pipe",windowsHide:true
     });
@@ -156,13 +164,14 @@ class AppServer {
     const id=++this.serial;
     this.send({id,method,params});
     const response=await this.next(id);
+    if(response.error && this.deepseek)throw deepSeekProviderError(response.error,method);
     if(response.error)throw Error("Codex "+method+": "+String(response.error.message??"request failed").slice(0,350));
     return response.result??{};
   }
 }
 
 export class CodexClient implements AgentClient {
-  readonly backend="codex-app-server";
+  readonly backend:string;
   readonly diagnostics:ProviderDiagnostics={};
   readonly nativeTools=true;
   readonly effort=CODEX_EFFORT;
@@ -177,7 +186,8 @@ export class CodexClient implements AgentClient {
 
   constructor(options:Options={}) {
     this.options=options;
-    this.model=options.model || configuredCodexModel();
+    this.backend=options.deepseek?"codex-deepseek":"codex-app-server";
+    this.model=options.deepseek?CODEX_DEEPSEEK_MODEL:options.model || configuredCodexModel();
   }
 
   close() {
@@ -191,7 +201,7 @@ export class CodexClient implements AgentClient {
     const rpc=this.rpc=new AppServer(this.options,this.diagnostics);
     await rpc.request("initialize",{clientInfo:{name:"ash_studio",title:"Ash Studio",version:"0.1.0"},capabilities:{experimentalApi:true}});
     rpc.send({method:"initialized"});
-    const account=await rpc.request("account/read",{refreshToken:false});
+    const account=this.options.deepseek?{requiresOpenaiAuth:false,account:null}:await rpc.request("account/read",{refreshToken:false});
     if(!account.account && account.requiresOpenaiAuth!==false) {
       this.diagnostics.failure="authorization";
       throw Error("Run codex login before using Codex in Ash.");
@@ -201,6 +211,7 @@ export class CodexClient implements AgentClient {
     const started=await rpc.request("thread/start",{
       cwd:rpc.cwd,ephemeral:true,isolatedDynamicTools:true,environments:[],sandbox:"read-only",approvalPolicy:"never",
       model:this.model,allowProviderModelFallback:false,
+      ...(this.options.deepseek?{modelProvider:"deepseek"}:{}),
       // Isolated app-server threads require both instruction fields.
       baseInstructions:this.registered.has("bash")
         ? "You are a coding agent building voxel scenes in Ash. Work in the supplied Bash environment and return your answer to the user in the final message."
@@ -210,6 +221,8 @@ export class CodexClient implements AgentClient {
     if(started.isolatedDynamicTools!==true)throw Error("Codex did not enable isolated Ash tools. Update the Codex CLI.");
     this.threadId=(started.thread as {id:string})?.id;
     if(!this.threadId)throw Error("Missing Codex thread ID.");
+    if(this.options.deepseek && (started.modelProvider!=="deepseek" || started.model!==this.model))
+      throw Error("Codex did not select DeepSeek Flash. No request sent.");
     if(started.model!==this.model)throw Error("Codex selected an unexpected model. Check ASH_CODEX_MODEL and your account access.");
   }
 
@@ -261,6 +274,7 @@ export class CodexClient implements AgentClient {
           const code=errorCode(turn.error);
           this.diagnostics.failure="provider";
           this.diagnostics.providerCode=code;
+          if(this.options.deepseek)throw deepSeekProviderError(turn.error,code);
           throw Error("Codex: "+(code==="unknown" ? (turn.error?.message??turn.status).slice(0,400) : code));
         }
         if(!answer?.trim())throw Error("Codex completed without a final answer.");
@@ -276,6 +290,7 @@ export class CodexClient implements AgentClient {
         }
         this.diagnostics.failure="provider";
         this.diagnostics.providerCode=code;
+        if(this.options.deepseek)throw deepSeekProviderError(p.error,code);
         throw Error("Codex reported a turn error: "+code);
       }
       if(method==="item/completed") {

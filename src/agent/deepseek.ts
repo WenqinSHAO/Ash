@@ -92,6 +92,16 @@ export interface DeepSeekOptions {
   totalMs?: number;
 }
 
+export function deepSeekKeyProblem(value=process.env.DEEPSEEK_API_KEY):string|undefined {
+  const key=value?.trim();
+  if(!key)return "Set DEEPSEEK_API_KEY in the shell launching Ash, then restart the server.";
+  if(/^(?:sk-)?(?:your[-_ ]?)?(?:deepseek[-_ ]?)?(?:api[-_ ]?)?key$/i.test(key.replace(/[<>"'${}]/g,"")) ||
+    /^(?:bearer\s|\$|\*{3}|<)/i.test(key))
+    return "DEEPSEEK_API_KEY looks like a placeholder or variable name. Export the actual API key without a Bearer prefix and restart Ash.";
+}
+
+export const deepSeekAuthError="DeepSeek rejected DEEPSEEK_API_KEY (401). Check the API key in the shell launching Ash and restart the server.";
+
 function abortMessage(controller: AbortController, fallback: string): string {
   const reason: unknown = controller.signal.reason;
   if (reason instanceof Error && reason.message) return reason.message;
@@ -118,7 +128,8 @@ export class DeepSeekClient implements AgentClient {
   }
 
   private async postJson(path: string, payload: unknown, timeoutMs = 60_000): Promise<unknown> {
-    if (!this.apiKey) throw new Error("Set DEEPSEEK_API_KEY, then try again.");
+    const problem=deepSeekKeyProblem(this.apiKey);
+    if(problem)throw Error(problem);
     let res: Response;
     try {
       res = await fetch(this.base + path, {
@@ -136,6 +147,10 @@ export class DeepSeekClient implements AgentClient {
         throw new Error("DeepSeek did not finish responding. Try again.");
       }
       throw new Error("Could not reach DeepSeek. Check your connection and retry.");
+    }
+    if(res.status===401) {
+      await res.body?.cancel().catch(()=>{});
+      throw Error(deepSeekAuthError);
     }
     const raw = await res.text().catch(() => "");
     if (!res.ok) {
@@ -156,7 +171,8 @@ export class DeepSeekClient implements AgentClient {
   }
 
   async chat(messages: ModelMessage[], tools: unknown[]): Promise<ModelReply> {
-    if (!this.apiKey) throw new Error("Set DEEPSEEK_API_KEY, then try again.");
+    const problem=deepSeekKeyProblem(this.apiKey);
+    if(problem)throw Error(problem);
     const controller = new AbortController();
     let idleTimer: ReturnType<typeof setTimeout> | undefined;
     const armIdle = (): void => {
@@ -189,6 +205,10 @@ export class DeepSeekClient implements AgentClient {
       } catch (e) {
         if (controller.signal.aborted) throw new Error(abortMessage(controller, "DeepSeek request timed out."));
         throw new Error("Could not reach DeepSeek. Check your connection and retry.");
+      }
+      if(res.status===401) {
+        await res.body?.cancel().catch(()=>{});
+        throw Error(deepSeekAuthError);
       }
       if (!res.ok) {
         const raw = await res.text().catch(() => "");

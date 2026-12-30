@@ -37,6 +37,11 @@ async function startFakeDeepSeek(): Promise<FakeServer> {
         body = {};
       }
       requests.push({ path: req.url ?? "", body });
+      if (req.headers.authorization==="Bearer rejected-fixture") {
+        res.writeHead(401);
+        res.end(JSON.stringify({error:{message:"Invalid key rejected-fixture"}}));
+        return;
+      }
       if (req.url === "/api") {
         res.writeHead(200, { "Content-Type": "text/plain" });
         res.end("ok");
@@ -234,4 +239,18 @@ test("DeepSeek thin harness: full fake-API turn builds a proposal with real stre
   } finally {
     await fake.close();
   }
+});
+
+test("direct DeepSeek detects placeholders before sending and hides rejected keys",async()=>{
+  const fake=await startFakeDeepSeek();
+  try {
+    for(const apiKey of ["DEEPSEEK_API_KEY","YOUR_API_KEY","$DEEPSEEK_API_KEY","<your DeepSeek API Key>"]) {
+      const client=new DeepSeekClient({apiKey,baseUrl:fake.baseUrl});
+      await assert.rejects(client.chat([],[]),/placeholder/);
+    }
+    assert.equal(fake.requests.length,0);
+    const client=new DeepSeekClient({apiKey:"rejected-fixture",baseUrl:fake.baseUrl});
+    for(const action of [()=>client.chat([],[]),()=>client.search("street",1)])
+      await assert.rejects(action(),(e:Error)=>e.message.includes("401") && !e.message.includes("rejected-fixture"));
+  } finally {await fake.close()}
 });

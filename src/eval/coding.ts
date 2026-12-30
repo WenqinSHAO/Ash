@@ -155,7 +155,39 @@ export function scoreTrial(t:Trial,w:World,round:1|2) {
     }).length} : {})};
 }
 
-export function trialReport(root:string) {
+// Measure the instruction "stretch the profile I accepted" independently
+// of the withheld ideal. Width spans the occupied X projection of each layer.
+export function capWidths(world:World) {
+  const instance=world.instances.find(i=>i.id==="cap-1");
+  const cap=instance && world.objects[instance.objectId];
+  if(!cap)return [];
+  return Array.from({length:cap.h},(_,z)=>{
+    let min=Infinity,max=-Infinity;
+    for(let y=0;y<cap.d;y++)for(let x=0;x<cap.w;x++)if(cap.voxels[x+cap.w*(y+cap.d*z)]){
+      min=Math.min(min,x);max=Math.max(max,x);
+    }
+    return Math.max(0,max-min+1)*10/cap.density; // widths in original 10 cm voxels
+  });
+}
+
+export function stretchWidths(profile:number[],layers:number) {
+  if(!profile.length || layers<2)return [];
+  return Array.from({length:layers},(_,i)=>{
+    const x=i*(profile.length-1)/(layers-1);
+    const lo=Math.floor(x);
+    return profile[lo]+(x-lo)*(profile[Math.ceil(x)]-profile[lo]);
+  });
+}
+
+export function widthError(actual:number[],goal:number[]) {
+  if(!actual.length || actual.length!==goal.length)return undefined;
+  return Number((actual.reduce((n,w,i)=>n+Math.abs(w-goal[i]),0)/actual.length).toFixed(2));
+}
+
+export interface DomeExample {
+  arm:typeof arms[number];turn:number;round:number;previous:number[];actual:number[];
+}
+export function trialReport(root:string,examples?:DomeExample[]) {
   return arms.flatMap(arm=>Object.entries(trials).flatMap(([id,t])=>{
     const dir=join(root,arm,id);
     if(!existsSync(join(dir,"project.json")))throw Error("Missing trial "+dir);
@@ -170,17 +202,28 @@ export function trialReport(root:string) {
       // Reconstruct from the original base even after later edits or rejection.
       const intact=proposal && proposal.baseRevision<=store.info().maxRevision &&
         store.getRevision(proposal.baseRevision).snapshotId===r.baseSnapshot;
-      const draft=proposal && intact && round ? buildPreviewWorld(store.loadWorldAtRevision(proposal.baseRevision),
+      const base=proposal && intact && round ? store.loadWorldAtRevision(proposal.baseRevision):undefined;
+      const draft=proposal && base ? buildPreviewWorld(base,
         {changes:proposal.changes.map(c=>({...c,status:"pending"}))},
         meta=>store.loadObjectVersion(meta),true) : undefined;
       const scores:Partial<ReturnType<typeof scoreTrial>>=draft ? scoreTrial(t,draft,round as 1|2) : {};
+      let widthErrorVox:number|undefined;
+      if(id==="dome" && draft && base) {
+        const previous=capWidths(base),actual=capWidths(draft);
+        examples?.push({arm,turn:i+1,round,previous,actual});
+        if(round===2)widthErrorVox=widthError(actual,stretchWidths(previous,25));
+      }
+      const usage=(key:string)=>models.some(m=>m.usage?.[key]!==undefined)
+        ? models.reduce((n,m)=>n+(m.usage?.[key]??0),0):undefined;
+      const input=usage("prompt_tokens"),cached=usage("prompt_cache_hit_tokens");
       return {arm,id,turn:i+1,round:round||"custom",ref,mode:r.codingWorkspace?"workspace":"baseline",
-        model:r.model,effort:r.effort,status:r.status,review:proposal?proposal.status+(intact?"":" (base lost)"):"none",
+        backend:r.backend,model:r.model,effort:r.effort,status:r.status,review:proposal?proposal.status+(intact?"":" (base lost)"):"none",
         modelSeconds:Math.round(models.reduce((n,m)=>n+m.ms,0)/1000),
         seconds:Math.round((Date.parse(r.finishedAt??r.createdAt)-Date.parse(r.createdAt))/1000),
         git:r.codingWorkspace ? [r.gitBefore,r.gitAfter].map(h=>h?.slice(0,7)??"-").join("→"):undefined,
         tools:calls.length,errors:calls.filter(c=>c.error).length,
-        tokens:models.some(m=>m.usage?.total_tokens!==undefined)?models.reduce((n,m)=>n+(m.usage?.total_tokens??0),0):undefined,
+        tokens:usage("total_tokens"),cached,uncached:input!==undefined && cached!==undefined ? input-cached:undefined,
+        output:usage("completion_tokens"),widthErrorVox,
         ...scores,
         trajectory:calls.map(c=>{
           const args=c.arguments as Record<string,unknown>|null;

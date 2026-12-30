@@ -6,7 +6,7 @@ import test,{type TestContext} from "node:test";
 import {runAgentTurn} from "../src/agent/harness.ts";
 import {acceptAllRemaining} from "../src/agent/review.ts";
 import {startAppServer} from "../src/app/server.ts";
-import {trials,prepareTrials,scoreTrial,trialReport} from "../src/eval/coding.ts";
+import {capWidths,stretchWidths,widthError,trials,prepareTrials,scoreTrial,trialReport} from "../src/eval/coding.ts";
 import {ProjectStore} from "../src/store/project.ts";
 
 function fixture(t:TestContext) {
@@ -80,4 +80,13 @@ test("workspace launcher serves only local Studio requests and switches trial pr
       headers:{origin:url.origin,"content-type":"application/json"},body:JSON.stringify({id:"tea"})})).status,200);
     assert.deepEqual((await (await fetch(url)).json()).trialPrompts,trials.tea.prompts);
   } finally {await app.close()}
+});
+
+test("dome follow-up compares layer widths against the accepted shape independently of the ideal",()=>{
+  const profile=capWidths(trials.dome.world(1));
+  assert.equal(profile.length,20);
+  assert.equal(profile[0],31);
+  assert.equal(widthError(capWidths(trials.dome.world(2)),stretchWidths(profile,25)),0.44);
+  assert.equal(widthError([1,2],stretchWidths([1,2],3)),undefined);
+  assert.equal(widthError([1,2,3],stretchWidths([1,3],3)),0);
 });

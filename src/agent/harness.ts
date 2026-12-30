@@ -1136,6 +1136,7 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
         } else if (name === "read_history") result = readHistory(history,proposalsBefore,argsObj);
         else if (name === "render_view") {
           result = session.renderViewTool(argsObj,lightPreview ?? opts.lighting);
+          coding?.rememberRender(result);
         } else if (name === "scene_lighting") {
           if (session.submitted) throw Error("Finish the turn after submission");
           const update = sceneLighting(session.currentWorld(),lightPreview ?? opts.lighting ?? store.loadSceneLight().lighting ?? daylight,argsObj);

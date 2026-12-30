@@ -71,15 +71,19 @@ writeFileSync("test.png",encodePng(renderWorld(world)));
 console.log(world.objects.blue.voxels.length,world.instances[0].origin,measure(world,world.instances[0].id),encodePng(renderWorld(world)).length);
 JS`}],
     ["view_image",{file:"test.png"}],
+    ["render_view",{of:"draft",view:"front"}],
+    ["bash",{command:"test -s /scene/renders/render-1.png && ! touch /scene/renders/bad"}],
+    ["view_image",{file:"/scene/renders/render-1.png"}],
     ["submit_proposal",{summary:"Blue cube"}],
   ]);
   assert.equal(error,undefined);
   assert.equal(run.codingWorkspace,true);
   const errors=run.toolCalls.map(c=>c.error);
-  assert.deepEqual(errors.map(Boolean),[false,true,true,false,false,false,false,false],JSON.stringify(errors));
+  assert.deepEqual(errors.map(Boolean),[false,true,true,false,false,false,false,false,false,false,false],JSON.stringify(errors));
   assert.match(run.toolCalls[0].resultText!,/cube/);
   assert.match(run.toolCalls[5].resultText!,/8 \[ 900, 1900, 0 \]/);
-  assert.equal(run.modelCalls?.at(-2)?.images,1);
+  assert.equal(JSON.parse(run.toolCalls[7].resultText!).shellPath,"/scene/renders/render-1.png");
+  assert.equal(run.modelCalls?.[7]?.images,1);
   assert.equal(store.loadCurrentWorld().instances.length,0);
   assert(acceptAllRemaining(store,proposalId!).ok);
   const next=await turn(store,[["bash",{command:"git log -1 --oneline && cmp src/model.js /scene/objects/blue.js && grep blue /scene/scene.json"}]]);

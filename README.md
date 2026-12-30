@@ -22,7 +22,8 @@ npm run app -- --project projects/myworld --backend codex
 ```
 
 - **Assistant** chooses the provider for the next request. Reloading restores the launch default (`--backend` or `ASH_BACKEND`). Hover to check the model. The selected provider receives request context, images and tool results. Real requests consume provider usage.
-- DeepSeek defaults to `deepseek-flash`. Set `DEEPSEEK_MODEL` or `DEEPSEEK_BASE_URL` to override it. Use a vision model for images. `DEEPSEEK_WEB_TOOLS=0` disables search and fetch.
+- **DeepSeek direct** uses Ash's conversation loop with Chat Completions. It defaults to `deepseek-flash`. Set `DEEPSEEK_MODEL` or `DEEPSEEK_BASE_URL` to override it. Use a vision model for images. `DEEPSEEK_WEB_TOOLS=0` disables search and fetch.
+- **DeepSeek via Codex** (`--backend codex-deepseek`) uses the Codex app-server with DeepSeek Flash, high effort and the DeepSeek Responses endpoint. Each request uses a temporary Codex home with no OpenAI login. Ash passes the key to the provider process by environment variable and keeps it out of the coding sandbox. Both DeepSeek routes need the actual `DEEPSEEK_API_KEY` exported before starting Ash. Restart after changing it.
 - Codex uses the local CLI login (`codex login`), `gpt-6.3-astra` and high reasoning effort. Override with `ASH_CODEX_BIN` or `ASH_CODEX_MODEL`. Each request starts a fresh thread. Both providers can use saved photos and cached maps. Codex lacks web search, URL import and new map downloads in Ash.
 - **Projects** creates and switches worlds. `--projects-root` changes the folder listed, `--port` changes the server port. Use one server per project. Back up the entire project folder, including its revisions, object blobs, references, chats, runs and workspace. `projects/` is ignored by Git. Treat projects and scripts as trusted local content.
 
@@ -30,7 +31,7 @@ npm run app -- --project projects/myworld --backend codex
 
 The experimental Scene workspace gives the selected assistant a persistent Git checkout, Bash, Node, Python and read-only access to the current draft, reference images and Ash engine. Codex owns the app-server thread. Ash supplies the sandboxed terminal as a dynamic tool and still owns review. A commit saves the agent’s work. Only accepting a proposal changes the scene. Undo and rejection leave the checkout alone.
 
-Run these in **two terminals**. Both default to Codex with the same model and effort. The launchers prepare six small projects under `out/coding-trials` on first use and preserve existing trials.
+Run these in **two terminals**. Both default to Codex with the same model and effort. To choose another route append `codex-deepseek` or `deepseek` after the case name in both commands. The launchers prepare six small projects under `out/coding-trials` on first use and preserve existing trials.
 
 ```sh
 npm run trials -- baseline dome
@@ -42,7 +43,11 @@ npm run trials -- workspace dome
 3. Use **Projects** to repeat with **Tea table** (support, spacing and rotation) and **Arcade** (window sightlines). **Bell tower** tests a profile inferred from one image, then stretched. Keep provider, camera and user guidance matched. The files `prompts.txt` sit beside the project metadata.
 4. Run `npm run trials -- report` to see the submitted drafts, review outcomes, tool sequences, errors, model and total time, reported tokens and Git heads. Compare second-turn reuse by reading the actual commands and results in each project's `runs/`. A commit alone tells you little about reuse.
 
-The two view scores are percentages of exact target pixels among pixels changed by either the draft or the target. Each round uses the previous ideal scene as its starting image. One angle is held out. The report also checks identity retention, geometry issues and visible blue windows. These are diagnostics. Judge the design yourself, especially the bell curve. `npm run trials -- profile` measures initial Ash developer instructions and tool schemas offline, excluding user context, images and subsequent exchanges. To repeat from scratch, set `ASH_TRIAL_ROOT` to the same unused directory for both launches and the report.
+The two view scores are percentages of exact target pixels among pixels changed by either the draft or the target. Each round uses the previous ideal scene as its starting image. One angle is held out. The report also checks identity retention, geometry issues and visible blue window centres. Token totals include repeated context. The usage table shows cache hits, uncached input and output where reported.
+
+Run `npm run trials -- visual` to write a local `dome-comparison.html` in the trials directory. Compare round two with the accepted cap stretched to 25 layers or with the ideal target. `widthErrorVox` measures mean absolute front width error against the stretched base, in 10 cm voxels. It interpolates linearly between the original layers with the ends aligned. Check the actual geometry separately for shape in depth, holes, colour and placement.
+
+`npm run trials -- profile` measures initial Ash developer instructions and tool schemas offline, excluding user context, images and subsequent exchanges. To repeat from scratch, set `ASH_TRIAL_ROOT` to the same unused directory for both launches and the report.
 
 For another project add `--workspace` to the normal app command. This experiment requires Linux, Bubblewrap with user namespaces, Git, Bash, Python 3 and Node 24+. Startup checks the runtime. Commands have no network, run for up to 25 seconds and can persist files only in the project's `coding/` checkout. Work there can pass between Codex and DeepSeek by switching **Assistant** between turns. Each selected provider may see workspace data through tool calls. Keep secrets out of it. Use trusted local projects and monitor disk usage. The sandbox limits individual files and commands, with no total disk or memory quota. Planning-only turns, reference inspection and the single-model editor retain their existing specialized tools. Web tools are disabled for the workspace launch.
 

@@ -905,7 +905,8 @@
       <div class="chat-head">
         <strong>Assistant</strong>
         <select id="agentBackend" aria-label="Assistant backend for this tab" hidden>
-          <option value="deepseek">DeepSeek</option>
+          <option value="deepseek">DeepSeek direct</option>
+          <option value="codex-deepseek">DeepSeek via Codex</option>
           <option value="codex">Codex</option>
         </select>
         <span class="status" id="chatStatus"></span>
@@ -1569,7 +1570,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   $("agentBackend").addEventListener("change", renderHeader);
 
   function providerBadge({provider}) {
-    const name = {"deepseek-thin":"DeepSeek", "codex-app-server":"Codex"}[provider?.backend];
+    const name = {"deepseek-thin":"DeepSeek", "codex-deepseek":"DeepSeek via Codex", "codex-app-server":"Codex"}[provider?.backend];
     if (!name) return "";
     const title = [provider.model, provider.effort].filter(Boolean).join(" · ");
     return '<span class="provider" title="' + esc(title) + '">' + name + '</span>';

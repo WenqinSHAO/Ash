@@ -2,12 +2,14 @@ import {runAgentTurn} from "../agent/harness.ts";
 import {dynamicTools} from "../agent/codex.ts";
 import {ProjectStore} from "../store/project.ts";
 import {tmpdir} from "node:os";
-import {existsSync,mkdtempSync,rmSync} from "node:fs";
+import {existsSync,mkdtempSync,rmSync,writeFileSync} from "node:fs";
 import {join,resolve} from "node:path";
-import {startAppServer} from "../app/server.ts";
-import {prepareTrials,trialReport,trials} from "../eval/coding.ts";
+import {deepSeekKeyProblem} from "../agent/deepseek.ts";
+import {startAppServer,isBackend} from "../app/server.ts";
+import {domeComparison} from "../eval/dome-comparison.ts";
+import {prepareTrials,trialReport,trials,type DomeExample} from "../eval/coding.ts";
 
-const [action="help",id="arcade"]=process.argv.slice(2);
+const [action="help",id="arcade",backend=process.env.ASH_BACKEND??"codex"]=process.argv.slice(2);
 const root=resolve(process.env.ASH_TRIAL_ROOT || "out/coding-trials");
 
 if(action==="profile") {
@@ -36,30 +38,40 @@ if(action==="profile") {
 } else if(action==="prepare") {
   prepareTrials(root);
   console.log("Created matched projects in",root);
+} else if(action==="visual") {
+  const examples:DomeExample[]=[];
+  trialReport(root,examples);
+  if(!examples.length)throw Error("No matching dome proposals yet.");
+  const output=join(root,"dome-comparison.html");
+  writeFileSync(output,domeComparison(examples));
+  console.log(output);
 } else if(action==="report") {
   const rows=trialReport(root);
   if(!rows.length)console.log("No runs yet. Launch a trial and send the first prompt.");
   else {
-    console.table(rows.map(({seconds,modelSeconds,tokens,tools,errors,git,trajectory,...row})=>row));
-    console.table(rows.map(({arm,id,turn,seconds,modelSeconds,tokens,tools,errors,git})=>
-      ({arm,id,turn,seconds,modelSeconds,tokens,tools,errors,git})));
+    console.table(rows.map(({seconds,modelSeconds,tokens,cached,uncached,output,tools,errors,git,trajectory,...row})=>row));
+    console.table(rows.map(({arm,id,turn,seconds,modelSeconds,tokens,cached,uncached,output,tools,errors,git})=>
+      ({arm,id,turn,seconds,modelSeconds,tokens,cached,uncached,output,tools,errors,git})));
     for(const row of rows)console.log(row.arm,row.id,"turn",row.turn,row.trajectory);
   }
 } else if(action==="baseline" || action==="workspace") {
+  if(!isBackend(backend))throw Error("Choose codex, deepseek or codex-deepseek.");
+  const problem=deepSeekKeyProblem();
+  if(backend!=="codex" && problem)throw Error(problem);
   if(!Object.hasOwn(trials,id))throw Error("Choose arcade, tea or dome.");
   if(!existsSync(root))prepareTrials(root);
   const projectsRoot=join(root,action);
   const projectDir=join(projectsRoot,id);
   if(!existsSync(join(projectDir,"project.json")))throw Error("Missing trial project "+projectDir);
   const app=await startAppServer({projectsRoot,projectDir,port:action==="baseline"?4411:4412,
-    backend:"codex",codingWorkspace:action==="workspace",
+    backend,codingWorkspace:action==="workspace",
     trialPrompts:Object.fromEntries(Object.entries(trials).map(([id,t])=>[id,t.prompts])),
   });
-  console.log(action,trials[id].name,app.url);
+  console.log(action,trials[id].name,backend,app.url);
   console.log("Use Projects to switch cases. Load prompt 1, send, inspect and accept before prompt 2.");
   console.log("Real model usage starts when you send. Use the same provider for both arms.");
   for(const signal of ["SIGINT","SIGTERM"] as const)process.once(signal,()=>void app.close());
 } else {
-  console.log("npm run trials -- prepare | profile | baseline [arcade|tea|dome] | workspace [arcade|tea|dome] | report");
+  console.log("npm run trials -- prepare | profile | visual | baseline [arcade|tea|dome] | workspace [arcade|tea|dome] [codex|deepseek|codex-deepseek] | report");
   if(action!=="help")process.exitCode=1;
 }

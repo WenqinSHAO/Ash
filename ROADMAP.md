@@ -15,6 +15,12 @@
 
 ## 2. Start with one visible decision
 
+**Next experiment after the paired trials.** Use the same casual request in two conditions, ordinary chat and a visual interpretation shown in the existing review surface. Start with “make the dome taller but keep that bell shape.” Show the accepted outline and proposed profile at the same scale. Let the player point to a difference, draw a correction, or pick between stretching the accepted profile and returning to the photograph. Offer a single useful term such as *shoulder* next to the relevant feature. Skip this step when a choice has little visible consequence. Compare time to a satisfactory result, corrections, unintended changes and whether the player still wants revisions after seeing an independent angle.
+
+Treat acceptance as permission to keep building. Preserve explicit “keep this”, “close enough for now” and “revisit here” separately from scene history. Store any unresolved concern against a visible part, camera or stroke, with its source snapshot. Surface it on the next relevant task. Avoid inferring that acceptance endorses every design choice.
+
+Keep the provider thread alive through a bounded piece of work, including tool calls and repairs. Ash owns the request, review boundary, current scene, locks and the next handoff. The coding agent owns scratch work and reusable files. Measure whether a fresh thread can recover the user's intention after partial acceptance or rejection. [FreeHand](https://microsoft.github.io/FreeHand/) motivates varying the amount of procedural guidance by measured outcome. [Chateau](https://cs.brown.edu/people/jhughes/papers/Igarashi-ASI-2001/main.htm) demonstrates how thumbnail alternatives can express a spatial choice.
+
 A player says “It looks like a castle” or draws a bell-shaped curve. Ash should be able to show a cheap alternative before working on brickwork. Use the existing comparison and proposal surfaces.
 
 1. **Find the uncertainty.** Is the camera too low, is the lens different, or is the shoulder actually square? Reuse the confirmed eye when available. Keep the original pin and explain any proposed change. Fit using separated landmarks and check an unused landmark or second view.

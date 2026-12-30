@@ -26,6 +26,7 @@ import { readStepDraft } from "../agent/recovery.ts";
 import { changeBrief } from "../agent/context.ts";
 import { runAgentTurn, type ActivityEntry } from "../agent/harness.ts";
 import { canSplit, installRefinement, isResolvedStepStatus, planBlocker, planView, type PlanRecord, type PlanStepState } from "../agent/plan.ts";
+import {CODEX_DEEPSEEK_MODEL} from "../agent/codex-deepseek.ts";
 import { CodexClient, configuredCodexModel, CODEX_EFFORT } from "../agent/codex.ts";
 import { MockDeepSeekClient } from "../agent/mock.ts";
 import {
@@ -57,6 +58,11 @@ import { ProjectStore, newId, objectMeta, sameObjectMeta, sniffImageMime, type R
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const INDEX_HTML_PATH = path.join(HERE, "index.html");
 
+export type Backend="deepseek"|"codex"|"codex-deepseek";
+export function isBackend(value:unknown):value is Backend {
+  return value==="deepseek" || value==="codex" || value==="codex-deepseek";
+}
+
 export interface AppServerOptions {
   projectDir: string;
   /** Folder that contains project folders for the UI Open/Create menu (default: parent of projectDir). */
@@ -67,9 +73,9 @@ export interface AppServerOptions {
   mock?: boolean;
   codingWorkspace?:boolean;
   trialPrompts?:Record<string,[string,string]>;
-  backend?: "deepseek"|"codex";
+  backend?: Backend;
   /** Optional injected client factory (tests). */
-  makeClient?: (backend:"deepseek"|"codex") => AgentClient;
+  makeClient?: (backend:Backend) => AgentClient;
 }
 
 export interface AppServerHandle {
@@ -217,9 +223,9 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
   const projectsRoot = path.resolve(options.projectsRoot ?? path.dirname(projectDir));
   const mock = options.mock === true;
   const backend=options.backend ?? process.env.ASH_BACKEND ?? "deepseek";
-  if(backend!=="deepseek" && backend!=="codex")throw Error("ASH_BACKEND must be deepseek or codex.");
+  if(!isBackend(backend))throw Error("ASH_BACKEND must be deepseek, codex or codex-deepseek.");
   const codexModel=configuredCodexModel(),deepseekModel=configuredDeepSeekModel();
-  const model = mock ? "mock-apartment" : backend==="codex" ? codexModel : deepseekModel;
+  const model = mock ? "mock-apartment" : backend==="codex" ? codexModel : backend==="codex-deepseek" ? CODEX_DEEPSEEK_MODEL : deepseekModel;
   const visionCapable = mock ? true : modelSupportsVision(model);
   const webEnabled = !codingWorkspace && webToolsEnabledFromEnv();
   const environmentModule = stripTypeScriptTypes(fs.readFileSync(path.join(HERE, "../core/environment.ts"), "utf8"));
@@ -237,9 +243,10 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
   let codex:CodexClient|undefined;
   function makeClient(req:http.IncomingMessage):AgentClient {
     const selected=req.headers["x-ash-backend"] ?? backend;
-    if(selected!=="deepseek" && selected!=="codex")throw new HttpError(400,"Unknown Ash backend.");
+    if(!isBackend(selected))throw new HttpError(400,"Unknown Ash backend.");
     if(options.makeClient)return options.makeClient(selected);
     if(mock)return new MockDeepSeekClient();
+    if(selected==="codex-deepseek")return codex=new CodexClient({deepseek:true});
     if(selected==="codex")return codex=new CodexClient({model:codexModel});
     return new DeepSeekClient({model:deepseekModel});
   }
@@ -373,6 +380,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       backend:mock?"mock":backend,
       providers:mock?undefined:{
         deepseek:{model:deepseekModel,vision:modelSupportsVision(deepseekModel),web:webEnabled},
+        "codex-deepseek":{model:CODEX_DEEPSEEK_MODEL,effort:CODEX_EFFORT,vision:true,web:false},
         codex:{model:codexModel,effort:CODEX_EFFORT,vision:true,web:false}
       },
       defaultModel: DEFAULT_DEEPSEEK_MODEL,

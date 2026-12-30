@@ -15,13 +15,22 @@ function fixture(t:TestContext,mode="ok") {
   const executable=join(dir,"fake.mjs");
   writeFileSync(executable,`#!/usr/bin/env node
 import {createInterface} from "node:readline";
+import {readFileSync} from "node:fs";
 import assert from "node:assert/strict";
 const mode=${JSON.stringify(mode)};
 const send=data=>console.log(JSON.stringify(data));
 const ids={threadId:"thread",turnId:"turn"};
 const notify=(method,p)=>send({method,params:{...ids,...p}});
 assert.deepEqual(process.argv.slice(2),["app-server","--stdio"]);
-assert.equal(process.env.DEEPSEEK_API_KEY,undefined);
+if(mode.startsWith("ds-")){
+  assert.equal(process.env.DEEPSEEK_API_KEY,"sk-local-fixture");
+  assert.equal(process.env.OPENAI_API_KEY,undefined);
+  assert.equal(process.env.CODEX_HOME,process.cwd());
+  const config=readFileSync("config.toml","utf8");
+  assert(config.includes('env_key = "DEEPSEEK_API_KEY"') && !config.includes("sk-local-fixture"));
+  assert(config.includes('base_url = "https://api.deepseek.com/"'));
+  assert(JSON.parse(readFileSync("models.json","utf8")).models[0].input_modalities.includes("image"));
+} else assert.equal(process.env.DEEPSEEK_API_KEY,undefined);
 let ref, reminded=false;
 for await(const line of createInterface({input:process.stdin})) {
   const {id,method,params:p,result:r}=JSON.parse(line);
@@ -39,6 +48,12 @@ for await(const line of createInterface({input:process.stdin})) {
     assert.equal(p.sandbox,"read-only");
     assert.equal(p.cwd,process.cwd());
     assert.equal(p.allowProviderModelFallback,false);
+    if(mode.startsWith("ds-")){
+      assert.equal(p.model,"deepseek-flash");
+      assert.equal(p.modelProvider,"deepseek");
+      reply({thread:{id:"thread"},isolatedDynamicTools:true,model:p.model,modelProvider:mode==="ds-wrong"?"openai":"deepseek"});
+      continue;
+    }
     assert.equal(p.model,"gpt-6.3-astra");
     assert(!p.dynamicTools.some(t=>["web_search","web_fetch","load_map","add_reference"].includes(t.name)));
     assert.equal(p.dynamicTools.some(t=>t.name==="bash"),mode==="coding");
@@ -52,6 +67,11 @@ for await(const line of createInterface({input:process.stdin})) {
   } else if(method==="turn/start") {
     assert.equal(p.effort,"high");
     assert.equal(p.threadId,"thread");
+    if(mode==="ds-401"){
+      reply({turn:{id:"turn"}});
+      notify("error",{error:{message:"401 sk-local-fixture"},willRetry:false});
+      continue;
+    }
     if(mode==="plan"){
       assert.equal(p.input.length,1);
       if(!reminded){
@@ -111,7 +131,7 @@ for await(const line of createInterface({input:process.stdin})) {
   } else throw Error("Unexpected RPC");
 }
 `,{mode:0o755});
-  const client=new CodexClient({executable,model:"gpt-6.3-astra",idleMs:mode==="hang"?100:mode==="retry"?800:5000});
+  const client=new CodexClient({executable,deepseek:mode.startsWith("ds-"),model:"gpt-6.3-astra",idleMs:mode==="hang"?100:mode==="retry"?800:5000});
   t.after(()=>client.close());
   return {client,dir};
 }
@@ -177,4 +197,21 @@ test("Codex terminal limit event fails immediately with a distinct error",async 
   await assert.rejects(client.chat([{role:"system",content:"Ash"},{role:"user",content:"Inspect."}],[]),/usageLimitExceeded/);
   assert.equal(client.diagnostics.failure,"provider");
   assert.equal(client.diagnostics.providerCode,"usageLimitExceeded");
+});
+
+test("DeepSeek via Codex isolates API credentials, rejects fallback and sanitizes provider auth failures",async t=>{
+  const saved=process.env.DEEPSEEK_API_KEY;
+  try {
+    process.env.DEEPSEEK_API_KEY="sk-local-fixture";
+    for(const mode of ["ds-wrong","ds-401"]) {
+      const {client}=fixture(t,mode);
+      assert.equal(client.backend,"codex-deepseek");
+      await assert.rejects(client.chat([{role:"system",content:"Ash"},{role:"user",content:"Inspect."}],[]),
+        (error:Error)=>!error.message.includes("sk-local-fixture") &&
+          error.message.includes(mode==="ds-wrong"?"did not select DeepSeek":"(401)"));
+    }
+  } finally {
+    if(saved===undefined)delete process.env.DEEPSEEK_API_KEY;
+    else process.env.DEEPSEEK_API_KEY=saved;
+  }
 });
