@@ -27,6 +27,20 @@ npm run app -- --project projects/myworld --backend codex
 - Codex uses the local CLI login (`codex login`), `gpt-6.3-astra` and high reasoning effort. Override with `ASH_CODEX_BIN` or `ASH_CODEX_MODEL`. Each request starts a fresh thread. Both providers can use saved photos and cached maps. Codex lacks web search, URL import and new map downloads in Ash.
 - **Projects** creates and switches worlds. `--projects-root` changes the folder listed, `--port` changes the server port. Use one server per project. Back up the entire project folder, including its revisions, object blobs, references, chats, runs and workspace. `projects/` is ignored by Git. Treat projects and scripts as trusted local content.
 
+## Compare context renewal inside one draft
+
+The [market square study](RETROSPECTIVE.md#one-draft-across-fresh-contexts) uses the Linux coding workspace below. It runs **three paid DeepSeek Flash builds concurrently**, on identical synthetic projects. Use a new directory each time. If you already export `DEEPSEEK_API_KEY`, omit the inline assignment.
+
+```sh
+DEEPSEEK_API_KEY="$DS_API_KEY" ASH_TRIAL_ROOT=out/plaza-a npm run sessions -- run
+# Offline, after all three runs have finished
+ASH_TRIAL_ROOT=out/plaza-a npm run sessions -- review
+```
+
+Open `review.html` in the chosen directory. Compare the drafts at matched cameras, inspect the prompt size at each model call and expand the handoff notes. Each condition writes a JSON summary and a project with the original run log. No proposals are accepted. The default root is `out/session-study`. To repeat only the handoff condition, use `sessions -- handoff` with a fresh root and the same key assignment. To include it as a fourth column, pass that directory after `sessions -- review` with the original root selected.
+
+The reference keeps its working transcript. Recovery starts fresh under context pressure. Handoff also lets the agent choose a boundary and pass a note. All three keep the same request, private draft, checkout, references and access to earlier tool exchanges within their own run. The renewal policy is experimental and applies only to this command. The artificial 32k window uses provider-reported input plus an estimate for new tool exchanges. The limit is approximate. No automatic retries spend credits after failure.
+
 ## Compare one turn with two automatically
 
 The [experiment guide](RETROSPECTIVE.md#how-to-read-the-harness-experiments) explains the four interfaces and the role of Codex. The automated comparison runs **Hybrid with direct DeepSeek Flash**. It uses the Linux coding workspace described below and sends only synthetic street tasks and their tool context to the official DeepSeek API. Each invocation of `turns` starts up to three paid agent turns, each of which can make many model calls. `turn-results` is offline.

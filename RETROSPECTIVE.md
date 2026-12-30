@@ -341,3 +341,36 @@ The first straight-on placement left only 112/336 rays clear on each outer pane 
 **Interpretation.** Splitting reduced the peak prompt by 23% and 37%. Time tied in A and fell by 26 seconds in B. Uncached input rose by 32% in A and fell by 4% in B. B's combined run also spent time debugging an independent check. Two pairs on a short synthetic task cannot establish a cost advantage. Splitting gives a fresh per-turn budget, an extra final answer and a chance to start over. This comparison measures that whole workflow. It does not isolate a memory algorithm or test a persistent Codex thread.
 
 **Design implication.** Keep one reviewable goal intact while allowing a fresh model context at a decision point. Preserve evidence the scene cannot encode, such as the tested eye, threshold, nearest failure and executable check. Reuse an unchanged survey when its assumptions still hold. Verify the staged edit every time. The next comparison needs both an unchanged scene and a changed blocker, so blindly trusting the last answer can fail.
+
+## One draft across fresh contexts
+
+**30 December 2026 · Direct DeepSeek Flash · Hybrid.** Can the agent finish one request and preserve one proposal when it repeatedly loses its working transcript? How much does an outgoing message help when an incoming agent can already search previous work?
+
+The [market square runner](README.md#compare-context-renewal-inside-one-draft) combines the street problem with two reference reconstructions. Move the signs to the largest passing Y, align the urn with that row, replace the tower cap and urn with editable solids, verify five views and submit one proposal. The hidden evaluator checks the row, locked geometry, all 49 layers, colour, density, support and intersections. Either circle convention described above passes. We inspect visual verification separately.
+
+**What changes.** Each condition starts with the same project, prompt and two images. Ash preserves the user's goal, draft, rendered images, private checkout and a read-only archive of this request's tool exchanges. The archive is searchable in Bash. Incoming contexts get the original request and references again. They must check the actual draft for changes to the initial scene.
+
+- **Reference** keeps the existing Hybrid transcript with ordinary image deduplication and no experimental reset.
+- **Recovery** gets a short interruption notice and reconstructs progress from the environment.
+- **Handoff** can request a fresh context early. Under pressure it gets a dedicated model call to prepare a continuation. Ordinary coding tools remain available before closure in every condition.
+
+The artificial window targets 32k input tokens. We use the provider's previous prompt count plus an estimate of the new exchange. Around 22k Ash warns the agent. At a projected 28k it begins renewal, leaving headroom for estimation and the outgoing note. The provider still has its normal window. One shared budget per condition allows 72 model replies, 90 regular tool calls, 18 renders and 12 minutes. Handoffs cost calls. Token usage is measured, not capped cumulatively. The first three builds ran concurrently in separate projects under `out/session-study`.
+
+**A flaw in the first handoff trial.** Ash rejected 6,107- and 4,639-character messages at calls 10 and 28 because we limited notes to 3,200 characters. Those two boundaries fell back to recovery. Three other notes reached the next context. We retained this mixed result. The revised tool asks for about 1,200 characters, passes up to 3,200 directly and links to the full archived message for longer notes. We repeated only Handoff in `out/session-note-retest`.
+
+| Condition | Sessions | Model calls | Seconds | Peak input | Total input | Uncached input | Output | Successful renders |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Reference | 1 | 29 | 127 | 59,540 | 1,126,477 | 66,381 | 28,206 | 6 |
+| Recovery | 11 | 72 | 315 | 31,632 | 1,155,393 | 211,905 | 74,096 | 1 |
+| Handoff, two rejected notes | 6 | 56 | 206 | 31,151 | 945,592 | 211,640 | 51,126 | 5 |
+| Handoff, revised retest | 4 | 42 | 164 | 30,227 | 747,518 | 126,846 | 36,831 | 9 |
+
+**Outcome.** All four submitted one pending proposal with zero geometry issues, the correct layer widths and a row at 1.3 m. They all reported the worst outer pane at 258/336 and failure at 239/336 one step farther. Recovery reached the 72-call ceiling. Its proposal summary carried the findings, but it rendered just the pedestrian view. The others also rendered the front and oblique views of both objects. Render requests alone cannot establish what the model inspected visually.
+
+**Recovery could find the evidence and still lost track of progress.** In `run-myagevel-4892`, tool calls 50–51 used Python to extract earlier image measurements and commands from the archive. Calls 55–56 staged correct cap and urn models. Three context renewals later, calls 80–81 staged both again with identical voxel hashes. The agent ran 78 Bash commands. Of these, 26 mentioned the archive and 11 mentioned the SDK guide, including directory listings. Our coding instructions themselves encourage reading the guide and Git history. Repeating those instructions on every restart may explain part of the overhead.
+
+**The revised handoff preserved useful programs.** In `run-myagketb-3f1d`, session one saved `refpng.py` and `ray_y.mjs`. Later sessions imported the image reader and reran the sightline search. Session three staged all seven changes and wrote `verify_draft.mjs`. Session four ran the verifier against the preserved draft. Only one command mentioned the archive, to list files. The first two notes exceeded the inline allowance, and the incoming agents did not request the archived tails. The third note left rendering on the to-do list. Two front views were rendered again at different resolutions. The pedestrian call repeated an invalid combination of lens and orbit-width parameters before succeeding. All nine successful images differed.
+
+**What the experiment establishes.** Smaller sessions can complete one request without fragmenting the player's review. In both handoff runs every note was prompted by window pressure. We observed no voluntary early boundary, so this provides evidence for model-written continuation under pressure only. The revised handoff used about half the peak input of Reference but 91% more uncached input and 31% more output. Total input alone would favour the retest because it includes cache hits. The observations are single trajectories, with a sequential retest, different cache conditions and stochastic tool choices. They cannot establish a typical cost, the causal effect of the fix or a production threshold.
+
+**Next test.** Keep ample context for routine work. First compare voluntary and forced renewal on a project with an obvious transition from measurement to construction and enough room to choose. Give both the same searchable evidence and global budgets. Log completed draft actions and recent successful and failed checks outside the agent's message so the next context can cheaply tell what remains. Separate verification against the actual draft from repeating a completed search or restaging identical geometry.

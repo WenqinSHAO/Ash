@@ -79,6 +79,7 @@ export interface ActivityEntry {
 }
 
 export interface RunAgentTurnOptions {
+  studyWindow?: import("./session-window.ts").SessionWindow;
   codingWorkspace?: boolean | "sdk" | "hybrid";
   alignment?:AlignmentFeedback;
   /** Inline editor request. Preview only, no messages in scene chat. */
@@ -941,6 +942,12 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
     if(!Object.keys(initialWorld.objects).length)tools=tools.filter(t=>t.function.name!=="inspect_object");
   }
 
+  const window=opts.studyWindow;
+  if(window){
+    if(!coding || coding.mode!=="hybrid" || client.nativeTools || !skipPlan)throw Error("Session study requires a direct Hybrid task with no plan.");
+    window.start(messages,tools);
+  }
+
   function switchToSplit() {
     // Drop large scripts, tool transcripts and images. A failed completion
     // must not be replayed. Keep the scope and access to durable evidence.
@@ -1096,7 +1103,9 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
       try {
         argsObj = parseArgs(rawArgs);
         recordArgs = argsObj;
-        if (coding && name==="bash") {
+        if (window && name==="handoff" && !session.submitted) {
+          result=window.handoff(argsObj.note,batchSize);
+        } else if (coding && name==="bash") {
           result=await coding.shell(argsObj.command);
         } else if (coding && name==="view_image") {
           result=await coding.preview(argsObj.file);
@@ -1282,7 +1291,13 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
     const atToolLimit = toolCallCount >= maxToolCalls;
     let reply: ModelReply;
     try {
-      const remainingTools=atToolLimit ? reserveOptions() : undefined;
+      if(window && coding) {
+        const meter=window.before(messages,coding,modelCalls,session.hasNewEdits(),
+          "Global budget remaining: "+(maxSteps-steps+1)+" replies, "+(maxToolCalls-toolCallCount)+" tools.",
+          !!session.submitted || atToolLimit || steps>=maxSteps);
+        budgetHint=[budgetHint,meter].filter(Boolean).join(" ");
+      }
+      const remainingTools=atToolLimit ? reserveOptions() : window?.closing ? ["handoff"] : undefined;
       const offered = planReason ? planningTools : remainingTools ? tools.filter(t=>remainingTools.includes(t.function.name)) : tools;
       reply = await chatStep(client, messages, client.nativeTools || session.seenReferences.size ? offered :
         offered.filter(t=>!["suggest_marks","reference_geometry","compare_reference","present_alignment"].includes(t.function.name)), modelCalls, budgetHint);
@@ -1316,6 +1331,10 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
       break;
     }
     const calls = Array.isArray(reply?.toolCalls) ? reply.toolCalls : [];
+    if(window?.closing && !calls.length){
+      if(reply.content?.trim())window.handoff(reply.content,1);
+      continue;
+    }
     if (calls.length === 0) {
       if (splitMode || (stepPlan && recordedCalls.at(-1)?.name==="refine_step")) {
         error = "No valid split returned. The original step remains available.";

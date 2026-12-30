@@ -148,6 +148,22 @@ export class CodingWorkspace {
     return undefined;
   }
 
+  // Trial-only archive inside the host-owned read-only scene mount. Never
+  // follow workspace paths or expose unrelated project records.
+  archiveExchange(index:number,messages:unknown[]) {
+    const dir=join(this.snapshot(),"history");
+    mkdirSync(dir,{recursive:true});
+    const id=String(index).padStart(3,"0");
+    let image=0;
+    const text=JSON.stringify(messages,(key,value)=>{
+      if(key!=="url" || typeof value!=="string" || !value.startsWith("data:image/png;base64,"))return value;
+      const name=id+"-"+(++image)+".png";
+      writeFileSync(join(dir,name),Buffer.from(value.slice(22),"base64"));
+      return "/scene/history/"+name;
+    },2);
+    writeFileSync(join(dir,id+".json"),text);
+  }
+
   async shell(command:unknown):Promise<ToolResult> {
     if(typeof command!=="string" || !command.trim() || Buffer.byteLength(command)>65536)
       throw Error("Provide a Bash command of up to 64 KiB.");
