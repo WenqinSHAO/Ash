@@ -2,7 +2,7 @@
 
 **The hardest step was often deciding which shape to change.** DeepSeek invented a way to calculate hundreds of heights before Ash offered scratch programs. Later, with hundreds of calculations at its disposal, it still needed a few strokes from the player to understand the curve of a dome. These are different problems. A good studio gives the agent precise geometry and gives the player a cheap way to say what looks wrong.
 
-This is a fixed review of the local records through `2657f12`. [How to reproduce the counts](#reading-the-records) · [Tool inventory](#tool-inventory) · [Next experiments](ROADMAP.md)
+The historical counts stop at `2657f12`. Later [controlled experiments](#how-to-read-the-harness-experiments) use separate synthetic projects. [How to reproduce the counts](#reading-the-records) · [Tool inventory](#tool-inventory) · [Next experiments](ROADMAP.md)
 
 ## How the design changed
 
@@ -219,6 +219,39 @@ Calls count recorded dispatches including errors. Runs count distinct runs touch
 | `revise_mark` | 0 | 0 | 0 | — |
 | `scene_lighting` | 0 | 0 | 0 | — |
 
+## How to read the harness experiments
+
+A **model** interprets images and text and proposes actions. A **harness** decides what context and tools the model receives, executes its requests and returns the results until the work stops. Ash runs the studio, owns the scene and enforces review in every experiment. Two choices vary independently.
+
+### What can the model use?
+
+| Scene interface | How the agent works | What the comparison asks |
+|---|---|---|
+| **Native** (`baseline`) | Ash exposes scene operations as named tools such as `measure`, `probe` and `edit_scene`. The agent can write JavaScript voxel builders, run bounded calculations and save procedures. It has no shell or Git checkout. | How far can tailored tools and short scripts take us? |
+| **Workspace** | A smaller set of Ash tools plus isolated Bash, Python, Node and a persistent Git checkout. Code can read the scene, references and object sources and import Ash geometry functions from `/ash/sdk`. The agent can stage placements directly or from a file. | Can a familiar coding environment help the agent invent a method and reuse it? |
+| **SDK** | The same programming environment with fewer named tools to choose from. A short guide points to `/scene/ash.mjs`, which also provides placement previews and checked file export. The agent measures, validates and simulates in code. Placement edits go through a JSON file. | How much of the tool interface can become ordinary library calls? |
+| **Hybrid** | Workspace's tool menu plus the SDK placement functions and a short prompt hint. The agent can make a simple move directly, or test many candidates locally and stage the chosen one. | Can we keep direct actions convenient while making complex searches cheap to express? |
+
+All three coding modes have built-in functions. The SDK experiment also changed the instructions and reduced the native menu. It kept a bridge for reading references, showing renders, staging changes and submitting proposals. A preview is private to the script. Staging changes the draft. Accepting changes updates the scene. A Git commit preserves files independently of all three.
+
+### Who manages the conversation?
+
+- **Direct DeepSeek** (`deepseek-thin`). Ash builds the messages, calls DeepSeek Flash, runs tools and sends their results back. It bounds repeated images and manages the turn budget. This is the route used in the SDK, Hybrid and turn experiments below.
+- **DeepSeek through Codex** (`codex-deepseek`). The same model works through a Codex app-server thread. Codex manages the conversation within the thread and calls the tools Ash supplies. Ash still owns tool execution, the draft and what reaches the next request.
+- **Codex with an OpenAI model** (`codex-app-server`) is also available. Switching to it changes the model as well as the route relative to direct DeepSeek. The four-way comparison below held the model family fixed and crossed the first two routes with Native and Workspace.
+
+### What ends a turn?
+
+An **Ash turn** is one invocation of the scene agent, typically a player request, a proposal revision or one approved plan step. A turn can contain many model calls and even more tool calls. It may finish with an answer, a plan, a pending proposal or an error. Accepting a proposal is a separate studio action. One modelling goal can span several turns.
+
+Each new turn starts from the relevant scene snapshot and selected evidence. Ash can include a brief, plan progress, proposal targets, references and marks. In an ordinary untargeted follow-up it includes up to two recent messages, clipped to 400 characters each. Targeted requests, attached images and plan steps can suppress this excerpt. More history is queryable where the tool is available. The coding checkout survives. Shell state, the full working transcript and the ephemeral Codex thread do not automatically carry over. A new turn therefore trades working context for a fresh start.
+
+### What did the agents build?
+
+The image trials start with editable voxel assets and a front or top reference generated from a hidden target. The turn experiment starts from an already aligned street without a reference. The **tea** task places four cups on a table, then rotates the table and changes the spacing. **Arcade** moves four signs between window bays and reverses the arrangement. **Dome** reconstructs a stepped bell silhouette, then stretches the accepted object. **Street** adds a pedestrian visibility constraint to the arcade. **Shapes** asks whether the agent can transfer what it learned on the bell to a different object, a garden urn.
+
+For each proposal the evaluator reconstructs the draft and compares the pixels affected by the requested change or by the agent, from the reference angle and a second angle the agent was never shown as a target. Higher percentages mean more exact matches. Identity, support, layer widths and sightlines check constraints that an image can miss. Acceptance records a review decision. It does not certify geometric accuracy.
+
 ## DeepSeek Flash in four configurations
 
 **30 December 2026 follow-up, separate from the historical counts above.** We compared two tea-table requests and two bell-tower requests in each configuration. The same model worked through the direct client or the Codex app server. The baseline offered native Ash tools. The workspace added sandboxed programming and Git, replacing the calculator and some native tools. All four routes scored 100 from both tea-table angles in both rounds.
@@ -279,3 +312,32 @@ The first straight-on placement left only 112/336 rays clear on each outer pane 
 **Both urns were identical** (hash `2181b6801700467d`). Both recovered all 29 diameters and scored 100 front and 91 oblique. Computing circle membership independently with radius D/2 reproduced every cell. The hidden target used (D−1)/2, giving 6,241 voxels. All 884 extra cells follow from that convention. A front silhouette cannot settle it.
 
 **Limits.** One pair per question. Street follow-ups had different starting cameras and part annotations. Hybrid took 91 versus 81 seconds on the actual search. Its total uncached input over both turns was 30% higher. The retained urn used 34% fewer output tokens but performed different checks, with the same number of model calls. Repeat in reversed order with matched cameras and verification criteria before claiming savings.
+
+## One turn or two
+
+**30 December 2026 · Direct DeepSeek Flash · Hybrid.** Does a fresh turn after a survey save context without losing the decision? The previous checkout experiment changed access to files at a fixed boundary. Here we moved the boundary itself.
+
+**Design.** The [automated runner](README.md#compare-one-turn-with-two-automatically) created fresh projects with the same four signs at Y 2.0 m and identical windows. No prior messages, reference, camera selection, human feedback or accepted edits. Both conditions had the same tools, underlying model and per-turn budgets.
+
+- **Combined** received the survey and edit instructions together. Find the largest Y passing the pedestrian test, explain why the next row fails, move the signs and verify the draft.
+- **Split** received the same survey with a stop instruction. After the answer a fresh invocation received only the edit instruction, including “the Y you found” and “that eye”. It could retrieve prior messages and use its own files. The runner supplied no result or hint.
+
+**Scoring.** Reconstruct the pending proposal and check the largest passing row, all four window counts and protected geometry first. Check the actual responses for the nearest failure. Sum both split turns for time, calls and usage. Take the maximum individual prompt size across them to measure context pressure. Prefix cache hits reduce uncached input even when context is large. Output and uncached input are separate usage measures with different prices.
+
+| Run order | Condition | Seconds | Model calls | Peak prompt tokens | Uncached input | Output |
+|---|---|---:|---:|---:|---:|---:|
+| A · first | Combined | 85 | 18 | 43,788 | 20,808 | 18,966 |
+| A · second | Split | 55 + 30 | 9 + 11 | 33,806 | 27,522 | 18,162 |
+| B · first | Split | 52 + 24 | 11 + 9 | 27,927 | 18,399 | 15,589 |
+| B · second | Combined | 102 | 26 | 44,247 | 19,121 | 21,283 |
+
+**All four drafts passed.** Replaying the drafts gave [258, 336, 336, 258] clear rays at Y 1.3 m. All four agents correctly reported 239/336 at the next grid point (1.4 m), rendered from the required eye and preserved protected geometry. Both scored angles matched the target exactly. No proposal was accepted. Times sum rounded run durations. A used `out/turn-study` and B used `out/turn-study-reverse`.
+
+**The answer survived through history.** “Move the whole sign row” contains the model ID `sign`. Ash treated this as a targeted request and included zero recent chat bytes, even though “the Y you found” depends on prior work. Both split agents called `read_history` successfully. The mechanism worked here because the decision was recent and concise.
+
+- A · Survey code existed only in shell commands. After retrieving the answer, `run-myae5xlw-97be` wrote a new script and repeated all twelve candidates before checking the staged draft.
+- B · The first turn left an uncommitted `survey.mjs`. In `run-myae88a5-114c` Ash read it, then wrote inline checks for the winner and its neighbour. It checked the staged draft separately. The saved program ran a full sweep and exposed no exported function for a single row. Counting only Git commits would miss the transfer. Counting a file read as execution would overstate it.
+
+**Interpretation.** Splitting reduced the peak prompt by 23% and 37%. Time tied in A and fell by 26 seconds in B. Uncached input rose by 32% in A and fell by 4% in B. B's combined run also spent time debugging an independent check. Two pairs on a short synthetic task cannot establish a cost advantage. Splitting gives a fresh per-turn budget, an extra final answer and a chance to start over. This comparison measures that whole workflow. It does not isolate a memory algorithm or test a persistent Codex thread.
+
+**Design implication.** Keep one reviewable goal intact while allowing a fresh model context at a decision point. Preserve evidence the scene cannot encode, such as the tested eye, threshold, nearest failure and executable check. Reuse an unchanged survey when its assumptions still hold. Verify the staged edit every time. The next comparison needs both an unchanged scene and a changed blocker, so blindly trusting the last answer can fail.

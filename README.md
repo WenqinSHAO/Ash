@@ -27,6 +27,22 @@ npm run app -- --project projects/myworld --backend codex
 - Codex uses the local CLI login (`codex login`), `gpt-6.3-astra` and high reasoning effort. Override with `ASH_CODEX_BIN` or `ASH_CODEX_MODEL`. Each request starts a fresh thread. Both providers can use saved photos and cached maps. Codex lacks web search, URL import and new map downloads in Ash.
 - **Projects** creates and switches worlds. `--projects-root` changes the folder listed, `--port` changes the server port. Use one server per project. Back up the entire project folder, including its revisions, object blobs, references, chats, runs and workspace. `projects/` is ignored by Git. Treat projects and scripts as trusted local content.
 
+## Compare one turn with two automatically
+
+The [experiment guide](RETROSPECTIVE.md#how-to-read-the-harness-experiments) explains the four interfaces and the role of Codex. The automated comparison runs **Hybrid with direct DeepSeek Flash**. It uses the Linux coding workspace described below and sends only synthetic street tasks and their tool context to the official DeepSeek API. Each invocation of `turns` starts up to three paid agent turns, each of which can make many model calls. `turn-results` is offline.
+
+```sh
+# With DS_API_KEY available in your shell, use a fresh directory per repeat.
+DEEPSEEK_API_KEY="$DS_API_KEY" ASH_TRIAL_ROOT=out/turns-a npm run trials -- turns
+DEEPSEEK_API_KEY="$DS_API_KEY" ASH_TRIAL_ROOT=out/turns-b npm run trials -- turns --reverse
+ASH_TRIAL_ROOT=out/turns-a npm run trials -- turn-results
+ASH_TRIAL_ROOT=out/turns-b npm run trials -- turn-results
+```
+
+The runner creates identical initial scenes, leaves proposals pending and refuses to reuse a directory. The combined task asks for a survey and an edit together. The split task stops after the survey, then asks Ash to apply the result in a new turn without supplying the answer. Reversing swaps which condition runs first. No user actions or app servers are needed. The default root is `out/turn-study`. After interruption use `turn-results` on that root to inspect completed turns.
+
+Check the final row and geometry issues first. Compare the **sum** of both split turns with the combined task. Peak prompt tokens measure the largest single model input. Cumulative uncached input counts cache misses across all calls. A smaller peak can coexist with more overall work. Check `runs/` for the actual calculations, history lookups and evidence behind the answer.
+
 ## Run the seven-turn study
 
 The [earlier SDK comparison](RETROSPECTIVE.md#workspace-and-sdk-on-the-same-six-requests) suggested two questions. Does local simulation help when the agent keeps its native tools? Do saved files help it measure a different shape? These trials use **DeepSeek direct** and the existing Linux workspace requirements below. Run one turn at a time. Both launchers use one terminal for two local Studios. Only sending a prompt uses provider credits.

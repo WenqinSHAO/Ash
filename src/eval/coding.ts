@@ -224,7 +224,7 @@ export function trialReport(root:string,examples?:DomeExample[]) {
     Object.entries(trials).flatMap(([id,t])=>projectReport(join(root,arm,id),arm,id,t,{examples})));
 }
 
-export function projectReport(dir:string,arm:typeof arms[number]|"hybrid"|"cold",id:string,t:Trial,
+export function projectReport(dir:string,arm:typeof arms[number]|"hybrid"|"cold"|"combined"|"split",id:string,t:Trial,
   options:{examples?:DomeExample[];onDraft?:(draft:World,round:1|2,turn:number)=>void;skipRuns?:Set<string>}={}) {
     if(!existsSync(join(dir,"project.json")))throw Error("Missing trial "+dir);
     const store=ProjectStore.readOnly(dir);
@@ -247,13 +247,13 @@ export function projectReport(dir:string,arm:typeof arms[number]|"hybrid"|"cold"
       let widthErrorVox:number|undefined;
       if(id==="dome" && draft && base) {
         const previous=capWidths(base),actual=capWidths(draft);
-        if(arm!=="cold" && arm!=="hybrid")options.examples?.push({arm,turn:i+1,round,previous,actual});
+        if(arm==="baseline" || arm==="workspace" || arm==="sdk")options.examples?.push({arm,turn:i+1,round,previous,actual});
         if(round===2)widthErrorVox=widthError(actual,stretchWidths(previous,25));
       }
       const usage=(key:string)=>models.some(m=>m.usage?.[key]!==undefined)
         ? models.reduce((n,m)=>n+(m.usage?.[key]??0),0):undefined;
       const input=usage("prompt_tokens"),cached=usage("prompt_cache_hit_tokens");
-      return {arm,id,turn:i+1,round:round||"custom",ref,mode:r.codingWorkspace===true?"workspace":r.codingWorkspace||"baseline",
+      return {arm,id,runId:r.id,turn:i+1,round:round||"custom",ref,mode:r.codingWorkspace===true?"workspace":r.codingWorkspace||"baseline",
         backend:r.backend,model:r.model,effort:r.effort,status:r.status,review:proposal?proposal.status+(intact?"":" (base lost)"):"none",
         modelSeconds:Math.round(models.reduce((n,m)=>n+m.ms,0)/1000),
         seconds:Math.round((Date.parse(r.finishedAt??r.createdAt)-Date.parse(r.createdAt))/1000),

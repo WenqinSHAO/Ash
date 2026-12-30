@@ -5,18 +5,39 @@ import {runAgentTurn} from "../agent/harness.ts";
 import {dynamicTools} from "../agent/codex.ts";
 import {ProjectStore} from "../store/project.ts";
 import {tmpdir} from "node:os";
-import {existsSync,mkdtempSync,rmSync,statSync,writeFileSync} from "node:fs";
-import {join,resolve} from "node:path";
-import {deepSeekKeyProblem} from "../agent/deepseek.ts";
+import {existsSync,mkdirSync,mkdtempSync,rmSync,statSync,writeFileSync} from "node:fs";
+import {dirname,join,resolve} from "node:path";
+import {checkCodingRuntime} from "../agent/coding-workspace.ts";
+import {runTurnStudy,turnReport,turnTotals} from "../eval/turn-study.ts";
+import {DeepSeekClient,deepSeekKeyProblem} from "../agent/deepseek.ts";
 import {startAppServer,isBackend} from "../app/server.ts";
 import {domeComparison} from "../eval/dome-comparison.ts";
 import {arms,prepareTrials,trialReport,trials,type DomeExample} from "../eval/coding.ts";
 
 const [action="help",id="arcade",backend=process.env.ASH_BACKEND??"codex"]=process.argv.slice(2);
 const study=["study","transfer","results","seed"].includes(action);
-const root=resolve(process.env.ASH_TRIAL_ROOT || (study?"out/hybrid-study":"out/coding-trials"));
+const turns=action==="turns" || action==="turn-results";
+const root=resolve(process.env.ASH_TRIAL_ROOT || (turns?"out/turn-study":study?"out/hybrid-study":"out/coding-trials"));
 
-if(action==="study" || action==="transfer" || action==="seed") {
+if(turns) {
+  let rows;
+  if(action==="turns") {
+    if(process.argv.length>4 || (process.argv[3] && process.argv[3]!=="--reverse"))throw Error("Use turns [--reverse].");
+    const apiKey=process.env.DEEPSEEK_API_KEY?.trim() || process.env.DS_API_KEY;
+    const problem=deepSeekKeyProblem(apiKey);
+    if(problem)throw Error(problem);
+    if(existsSync(root))throw Error("Choose an unused ASH_TRIAL_ROOT or run turn-results.");
+    await checkCodingRuntime();
+    mkdirSync(dirname(root),{recursive:true});
+    console.log("Up to three paid DeepSeek Flash turns. Drafts remain pending.",root);
+    rows=await runTurnStudy(root,()=>new DeepSeekClient({apiKey,model:"deepseek-flash",baseUrl:"https://api.deepseek.com"}),
+      process.argv[3]==="--reverse",console.log);
+  }
+  rows??=turnReport(root);
+  console.table(rows.map(({arm,phase,status,review,historyBytes,historyReads,peakPromptTokens,seconds,modelCalls,uncached,output,errors,optimal,worstClear})=>
+    ({arm,phase,status,review,historyBytes,historyReads,peakPromptTokens,seconds,modelCalls,uncached,output,errors,optimal,worstClear})));
+  console.table(turnTotals(rows));
+} else if(action==="study" || action==="transfer" || action==="seed") {
   await fieldStudy(root,action);
 } else if(action==="profile") {
   // Capture both tool protocols using fixture clients without an app server
@@ -87,6 +108,6 @@ if(action==="study" || action==="transfer" || action==="seed") {
   console.log("Real model usage starts when you send. Use the same provider for all arms.");
   for(const signal of ["SIGINT","SIGTERM"] as const)process.once(signal,()=>void app.close());
 } else {
-  console.log("npm run trials -- study | transfer | results | seed | prepare | profile | visual | (baseline|workspace|sdk) [arcade|tea|dome] [codex|deepseek|codex-deepseek] | report");
+  console.log("npm run trials -- turns [--reverse] | turn-results | study | transfer | results | seed | prepare | profile | visual | (baseline|workspace|sdk) [arcade|tea|dome] [codex|deepseek|codex-deepseek] | report");
   if(action!=="help")process.exitCode=1;
 }
