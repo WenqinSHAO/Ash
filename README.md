@@ -27,9 +27,9 @@ npm run app -- --project projects/myworld --backend codex
 - Codex uses the local CLI login (`codex login`), `gpt-6.3-astra` and high reasoning effort. Override with `ASH_CODEX_BIN` or `ASH_CODEX_MODEL`. Each request starts a fresh thread. Both providers can use saved photos and cached maps. Codex lacks web search, URL import and new map downloads in Ash.
 - **Projects** creates and switches worlds. `--projects-root` changes the folder listed, `--port` changes the server port. Use one server per project. Back up the entire project folder, including its revisions, object blobs, references, chats, runs and workspace. `projects/` is ignored by Git. Treat projects and scripts as trusted local content.
 
-## Compare context renewal inside one draft
+## Compare recovery and prepared handoffs under context pressure
 
-The [market square study](RETROSPECTIVE.md#one-draft-across-fresh-contexts) uses the Linux coding workspace below. It runs **three paid DeepSeek Flash builds concurrently**, on identical synthetic projects. Use a new directory each time. If you already export `DEEPSEEK_API_KEY`, omit the inline assignment.
+The [market square study](RETROSPECTIVE.md#prepare-a-continuation-when-a-restart-is-unavoidable) uses the Linux coding workspace below. It runs **three paid DeepSeek Flash builds concurrently**, on identical synthetic projects. Use a new directory each time. If you already export `DEEPSEEK_API_KEY`, omit the inline assignment.
 
 ```sh
 DEEPSEEK_API_KEY="$DS_API_KEY" ASH_TRIAL_ROOT=out/plaza-a npm run sessions -- run
@@ -41,9 +41,9 @@ Open `review.html` in the chosen directory. Compare the drafts at matched camera
 
 The reference keeps its working transcript. Recovery starts fresh under context pressure. Handoff also lets the agent choose a boundary and pass a note. All three keep the same request, private draft, checkout, references and access to earlier tool exchanges within their own run. The renewal policy is experimental and applies only to this command. The artificial 32k window uses provider-reported input plus an estimate for new tool exchanges. The limit is approximate. No automatic retries spend credits after failure.
 
-## Compare a discretionary handoff with keeping the survey
+## Compare a solved survey with and without the original journal
 
-The [Quay 17 study](RETROSPECTIVE.md#when-should-ash-start-fresh) uses direct DeepSeek Flash and the same Linux Hybrid workspace. Use an unused directory for `run`. It makes 12 decisions, writes 12 independent notes and runs 36 paid builds, with up to six requests in flight. Two optional follow-ups reuse the directory. All tasks use synthetic data. Studio settings and player projects stay unchanged.
+The [Quay 17 study](RETROSPECTIVE.md#can-the-model-choose-a-useful-restart) uses direct DeepSeek Flash and the same Linux Hybrid workspace. Use an unused directory for `run`. It makes 12 decisions, writes 12 independent notes and runs 36 paid builds, with up to six requests in flight. Two optional follow-ups reuse the directory. All tasks use synthetic data. Studio settings and player projects stay unchanged.
 
 ```sh
 DEEPSEEK_API_KEY="$DS_API_KEY" ASH_TRIAL_ROOT=out/quays-a npm run choice -- run
@@ -56,9 +56,9 @@ ASH_TRIAL_ROOT=out/quays-a npm run choice -- review
 
 `meter` adds 12 decisions with cost information. `archive` adds 12 builds with just the goal and access to the survey. Open `review.html` in the output directory for matched results, decisions and notes. `metrics.json` includes breakdowns by journal length, site names and correction position. Review the saved runs for errors before interpreting the totals. The default directory is `out/choice-study`.
 
-## Compare one turn with two automatically
+## Compare survey and edit together or in separate requests
 
-The [experiment guide](RETROSPECTIVE.md#how-to-read-the-harness-experiments) explains the four interfaces and the role of Codex. The automated comparison runs **Hybrid with direct DeepSeek Flash**. It uses the Linux coding workspace described below and sends only synthetic street tasks and their tool context to the official DeepSeek API. Each invocation of `turns` starts up to three paid agent turns, each of which can make many model calls. `turn-results` is offline.
+The [survey retrieval comparison](RETROSPECTIVE.md#make-evidence-retrievable-and-identifiable) tests whether Ash can recover an earlier decision when chat is absent from the prompt. The automated comparison runs **Hybrid with direct DeepSeek Flash**. It uses the Linux coding workspace described below and sends only synthetic street tasks and their tool context to the official DeepSeek API. Each invocation of `turns` starts up to three paid agent turns, each of which can make many model calls. `turn-results` is offline.
 
 ```sh
 # With DS_API_KEY available in your shell, use a fresh directory per repeat.
@@ -72,9 +72,9 @@ The runner creates identical initial scenes, leaves proposals pending and refuse
 
 Check the final row and geometry issues first. Compare the **sum** of both split turns with the combined task. Peak prompt tokens measure the largest single model input. Cumulative uncached input counts cache misses across all calls. A smaller peak can coexist with more overall work. Check `runs/` for the actual calculations, history lookups and evidence behind the answer.
 
-## Run the seven-turn study
+## Test placement previews and reuse of saved code
 
-The [earlier SDK comparison](RETROSPECTIVE.md#workspace-and-sdk-on-the-same-six-requests) suggested two questions. Does local simulation help when the agent keeps its native tools? Do saved files help it measure a different shape? These trials use **DeepSeek direct** and the existing Linux workspace requirements below. Run one turn at a time. Both launchers use one terminal for two local Studios. Only sending a prompt uses provider credits.
+The [earlier SDK comparison](RETROSPECTIVE.md#give-the-model-a-programming-environment-and-keep-direct-actions) suggested two questions. Does local simulation help when the agent keeps its native tools? Do saved files help it measure a different shape? These trials use **DeepSeek direct** and the existing Linux workspace requirements below. Run one turn at a time. Both launchers use one terminal for two local Studios. Only sending a prompt uses provider credits.
 
 ### 1. Compare interfaces and build the shared example
 
@@ -120,7 +120,7 @@ If a proposal is unusable, leave it for inspection and skip its dependent follow
 
 ## Compare the coding workspace
 
-The [first comparison](RETROSPECTIVE.md#deepseek-flash-in-four-configurations) motivated a third interface. An arm is a separate set of projects with identical starter assets and prompts. Each arm can use DeepSeek directly (`deepseek`), DeepSeek through Codex (`codex-deepseek`) or Codex with its configured OpenAI model (`codex`, the default).
+The [bell comparison](RETROSPECTIVE.md#keep-the-model-and-the-conversation-loop-separate) tests the effects of adding a coding workspace and changing the conversation loop. An arm is a separate set of projects with identical starter assets and prompts. Each arm can use DeepSeek directly (`deepseek`), DeepSeek through Codex (`codex-deepseek`) or Codex with its configured OpenAI model (`codex`, the default).
 
 | Arm | How the agent works | Local Studio |
 |---|---|---|
@@ -184,7 +184,8 @@ Choose the action again to commit. A copy shares its model. **Delete** removes t
 
 | If you want to… | Start here |
 | --- | --- |
-| Understand what worked across the first projects | [Retrospective and tool audit](RETROSPECTIVE.md) |
+| Understand the harness decisions and compare experiments | [Harness retrospective](RETROSPECTIVE.md) |
+| Explore the first projects and tool usage | [First worlds and tool audit](FIRST_WORLDS.md) |
 | Discuss the next experiment | [Roadmap](ROADMAP.md) |
 | Adapt a detailed comparison and modelling prompt | [Cathedral case study](CATHEDRAL.md) |
 | Develop, test or benchmark Ash | [Core contract](CORE_CONTRACT.md) |

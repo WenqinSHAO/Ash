@@ -1,6 +1,6 @@
 # Saint-Louis · a worked example of visual review
 
-This is the historical r80 test behind the [two-backend comparison](RETROSPECTIVE.md#3-two-observers-saw-different-cathedrals). The project subsequently reached r90. Keep the current scene and check its pending reviews before starting anything new. For a controlled replay, use an isolated copy of the old snapshot. For a new build, substitute your own reference IDs, dimensions, cameras, visible checks and scope.
+This is the historical r80 test behind the [two-backend comparison](FIRST_WORLDS.md#3-two-observers-saw-different-cathedrals). The project subsequently reached r90. Keep the current scene and check its pending reviews before starting anything new. For a controlled replay, use an isolated copy of the old snapshot. For a new build, substitute your own reference IDs, dimensions, cameras, visible checks and scope.
 
 The original east-wing plan had reached a failed survey. Finishing its local patches would have left the street silhouette unresolved. The player chose a separate comparison and a new modelling plan. The prompts below illustrate the level of specificity that helped. The number of steps and the order of work are examples.
 
