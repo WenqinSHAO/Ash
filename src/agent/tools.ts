@@ -624,32 +624,32 @@ export function planTools(splittable:boolean) {
 }
 
 export function procedureTools(plan:boolean,inspection=false) {
-  const ref = {type:"string",description:"Exact name@version."};
-  const topic={type:"string",description:"Method name for an example, e.g. profile."};
-  const scratch={code:{type:"string",maxLength:12000},params:{type:"object"},compact:{type:"boolean"},
-    models:{type:"array",items:{type:"string"}}};
-  const guide="Synchronous JS body. Return finite JSON (64 KB, 5 KB inline). World metres, Z up. First surface: scene.probe(origin,dir,maxMetres,modelIds?), check hit before position. All intervals: scene.profile(from,to,modelIds?).runs along one axis. Local voxel plane: scene.slice(modelId,axis,index).rows (# solid). scene.instances(modelId?) gives id,objectId,yaw,min,max,center. placements holds instances for models. Also measure,contacts,models,groups,parts,sample,fitLens,mark,result. Call procedures({action:'api',topic:'probe'}) for an example or omit topic for signatures. Check scene.remaining() per row (1,024 queries, 12 contacts). Return a cursor before exhaustion. Reuse compact:true via scene.result(resultId) this turn.";
+  const str={type:"string"};
+  const scratch={code:{...str,maxLength:12000},params:{type:"object"},compact:{type:"boolean"},
+    models:{type:"array",items:str}};
+  const guide="Sync JS body, return finite JSON (64 KB, 5 KB inline). Metres, Z up. First surface scene.probe(origin,dir,maxMetres,modelIds?), check hit before position. Axis intervals scene.profile(from,to,modelIds?).runs. Local plane scene.slice(modelId,axis,index).rows (# solid). scene.instances(modelId?) gives id,objectId,yaw,min,max,center. placements holds instances for models. Also measure,contacts,models,groups,parts,sample,fitLens,mark,result. procedures({action:'api',topic:'probe'}) for example, omit topic for index. Check scene.remaining() per row (1,024 queries, 12 contacts). Return a cursor early. Reuse compact:true via scene.result(resultId) this turn.";
   if(inspection)return [
     fn("calculate",guide,{type:"object",additionalProperties:false,required:["code"],properties:scratch}),
     fn("procedures","Read calculation help only.",{type:"object",additionalProperties:false,required:["action"],
-      properties:{action:{type:"string",enum:["api"]},topic}})
+      properties:{action:{type:"string",enum:["api"]},topic:str}})
   ];
   return [
-    fn("calculate",guide+" Declare uses for scene.call(version,params). batch simulates edit_scene ops (512 max), check returns issue strings ([] passes). saveAs stores code with summary in this "+(plan ? "plan. input loads artifact data into rows. Use id + summary to save keyed rows before edits (5 KB each, 48 KB total)." : "project."),{
+    fn("calculate",guide+" use calls name@version. Declare uses for scene.call(id,params). batch simulates ≤512 edit_scene ops. check returns issue strings ([] passes). saveAs + summary stores in "+(plan ? "plan. input loads rows. id + summary saves keyed rows before edits (5 KB each, 48 KB total)." : "project."),{
       type:"object",additionalProperties:false,properties:{
-        ...scratch,use:ref,uses:{type:"array",items:ref},kind:{type:"string",enum:["value","batch","check"]},
-        saveAs:{type:"string"},summary:{type:"string",maxLength:plan ? artifactSummaryLimit : 240,description:plan ? "Procedure max 240 chars. Scratch summary flags a method for the next step (160 chars)." : "Procedure max 240 chars."},
+        ...scratch,use:str,uses:{type:"array",items:str},kind:{type:"string",enum:["value","batch","check"]},
+        saveAs:str,summary:plan ? {...str,maxLength:artifactSummaryLimit,description:"Procedure 240 chars. Scratch 160 flags method for next step."} : {...str,maxLength:240},
         ...(plan ? {id:{type:"string"},input:{type:"string"},inputKeys:{type:"array",items:{type:"string"},
-          description:"Select fresh rows from input when others are stale."}} : {})
+          description:"Select fresh rows if mixed."}} : {})
       }
     }),
-    fn("procedures","api lists scene methods. Add topic for details. list with topic finds helpers and prior examples. Read by id. Promote plan helpers to project. Watch checks for relevant proposals.",{
+    fn("procedures","api for help. list by method topic for helpers/examples. read name@version or repeat ID. refine by unique find/replace or code. Defaults + cases (up to 3 extra params objects, replaces inherited set). Equal saves new version. Review changes before save_revision. test reruns vs parent. Promote to project. Watch checks.",{
       type:"object",additionalProperties:false,properties:{
-        action:{type:"string",enum:["api","list","read","promote","watch","unwatch"]},
-        topic,id:{type:"string",description:"name@version or offered repeat ID for read."},offset:{type:"integer",minimum:0}
+        action:{type:"string",enum:["api","list","read","dependencies","refine","test","save_revision","promote","watch","unwatch"]},
+        topic:str,id:str,offset:{type:"integer",minimum:0},find:str,replace:str,code:str,summary:str,uses:{type:"array",items:str},
+        cases:{type:"array",items:{type:"object"},maxItems:3}
       }
     }),
-    fn("apply_batch","Stage the last simulated batch by ID only if the draft is unchanged. Review with validate_scene and submit_proposal.",{
+    fn("apply_batch","Stage last simulation on unchanged draft. Validate and submit_proposal.",{
       type:"object",additionalProperties:false,required:["batchId"],properties:{batchId:{type:"string"}}
     })
   ];

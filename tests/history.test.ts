@@ -52,6 +52,19 @@ test("count a method lookup once per run and distinguish early inspection from l
   assert.deepEqual(data.reuse,{starts:2,readAtStart:1,readLater:1,scratchReads:2,saves:2,savesAfterRead:1});
 });
 
+test("refinement metrics separate regression checks, explicit decisions and real reuse",()=>{
+  const tool=(action:string,resultText="",error?:string)=>({name:"procedures",index:0,ms:0,
+    arguments:{action,id:"survey@1"},resultText,error});
+  const data=auditHistory([{name:"a",proposals:[],procedures:[{id:"survey@2",kind:"value",parent:"survey@1",
+    cases:[{secret:123}],runId:"r"}],runs:[{id:"r",createdAt:"now",model:"m",backend:"b",status:"ok",
+    toolCalls:[tool("refine",'{"revisionId":"pending"}'),tool("save_revision"),tool("test"),
+      tool("refine","","invalid"),tool("refine",'{"procedure":{"id":"survey@3"}}')]}]}]);
+  assert.deepEqual(data.calculator.refinement,{patches:3,rewrites:0,tests:1,errors:1,changedPreviews:1,explicitSaves:1,matchingSaves:1});
+  assert.equal(data.procedures[0].testCount,2);
+  assert.equal(data.procedures[0].successfulReferences,0);
+  assert.doesNotMatch(JSON.stringify(data),/secret/);
+});
+
 test("history audit does not initialise projects or disclose prompts or bodies",()=>{
   const root=mkdtempSync(join(tmpdir(),"ash-history-"));
   try {

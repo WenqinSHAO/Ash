@@ -151,7 +151,7 @@ The [calculation benchmark](tests/calculation-guide-bench.mjs) uses a later cuto
 
 For example, Ash treated a profile as an array and tried to filter it directly. The array lives in `.runs`. The initial tool description now includes common return fields. Failed calculations can show signatures for the last two distinct scene queries. The [examples](src/agent/calculation-guide.ts) load individually and all 16 run in the test fixture.
 
-Including the method lookup below, the three calculation tool schemas went from 2,531 to 2,439 JSON bytes in ordinary turns and 2,836 to 2,783 in plans. API help went from 2,464 bytes to 1,280, or 1,379 with map queries. A single example costs 191–466 bytes and can be requested directly. These measurements exclude provider wrappers, tokenization and the model turn needed to ask for help. Measure failures on future work before attributing any improvement in modelling to the guide.
+Including refinement, the three calculation tool schemas went from 2,531 to 2,510 JSON bytes in ordinary turns and 2,836 to 2,820 in plans. API help went from 2,464 bytes to 1,280, or 1,379 with map queries. A single example costs 191–466 bytes and can be requested directly. These measurements exclude provider wrappers, tokenization and the model turn needed to ask for help. Measure failures on future work before attributing any improvement in modelling to the guide.
 
 ### Carrying methods between steps · 30 December
 
@@ -160,6 +160,12 @@ The cathedral visibility work shows why a list of saved names falls short. `slcl
 An early experiment picked a particular past program before the next step. In 21 of 30 cases the next turn used the same method. None met the threshold for similar code with the chosen example. We dropped automatic selection of a specific implementation. Ash can flag one deliberately.
 
 The [chronological replay](tests/repetition-bench.mjs) through the same December cutoff instead offers a short count when three substantial programs use a method across at least two turns, including the latest. Across the four projects it would have shown 38 reminders, at most 142 bytes each. A subsequent successful calculation mentioned that method in 25 of 33 Saint-Louis turns, one of four figure turns and one of one Babel Tower turns. No apartment turn qualified. Just one of the 38 had a close structural match among the offered examples. Method counts indicate where to look. They cannot establish that a previous helper fits, or that a reminder saves a model call.
+
+### Refining a helper · 30 December
+
+The [refinement benchmark](tests/refinement-bench.mjs) compares two authored surveys on Saint-Louis r29. The first measures each of 131 street lamps after listing placements. The revision takes height directly from the returned bounds. Outputs matched for all three inputs. Query count fell from 132 to one per survey. The patch request took 209 JSON bytes versus 509 for a full rewrite with the same cases. Comparing six executions took about 0.3 seconds locally. This example tests a known optimization. Live runs still need to demonstrate that Ash discovers it.
+
+Paging large dependency lists reduced reads of `slomit@1` from 2,919 to 1,267 bytes and `slclear@1` from 2,376 to 789. The benchmark only reads those historical programs as text.
 
 ## Tool inventory
 

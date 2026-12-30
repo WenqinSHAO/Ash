@@ -45,6 +45,14 @@ Before writing a survey loop, check `procedures({action:"list",topic:"probe"})` 
 - [Recurrence detection](src/agent/repetition.ts) looks back up to six turns and 48 eligible programs in the same scope. An intentional handoff takes precedence over a single method count. Similar code can also prompt a comparison while working. A lexical match cannot establish that two tasks share a solution.
 - For recurring work, extract a helper with explicit `params`, `saveAs` and units in its summary. Test a different input with `calculate({use:"name@1",params})` on current geometry. Promote beyond the plan only after checking what assumptions still hold.
 
+### Refine a saved procedure
+
+`procedures({action:"refine",id:"span@1",find:"params.x",replace:"Math.abs(params.x)",cases:[{x:-2}]})` replaces one unique literal. Use `read` with `find` to locate source, `dependencies` to page long model lists, or supply `code` instead of a patch for a rewrite. A revision inherits the kind, default inputs, preset models and pinned helpers. Supply `uses` to change helper versions and `summary` to explain the new contract.
+
+The [comparison](src/agent/procedure-tests.ts) runs both versions on the same draft. Case 0 uses defaults. Up to three extra complete parameter objects fit in 2 KB total. Omit `cases` to inherit them, or supply a replacement set. Equal JSON outputs save an immutable child in the current scope. A difference or baseline error returns a preview. Review the first difference per case before `procedures({action:"save_revision",id:revisionId})`. Only the latest preview in the same turn and draft can be saved. Candidate errors block saving. Existing callers and watches keep their versions. Batch comparisons only simulate.
+
+`procedures({action:"test",id:"span@2"})` reruns the comparison against the parent on the current draft. Without a visible parent it runs the cases alone. Test overrides are temporary. An intentional difference from the parent will still appear on a retest. Check the actual geometry separately.
+
 ## What the camera proves
 
 - [Viewport](src/app/viewport.ts), [renderer](src/core/render.ts) and [selection](src/agent/selection.ts) must agree on camera, projection, clipping, resolution, snapshot and displayed review side. Discard out-of-order frames. Hold the camera fixed for a comparison. Diff describes visible pixels. Check the operation list for hidden changes.

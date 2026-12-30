@@ -2,6 +2,7 @@ import { calculationGuide } from "./calculation-guide.ts";
 import { calculationReminder,recentCalculations,repetitionSignals } from "./repetition.ts";
 import { evidence } from "./annotations.ts";
 import { compute, fingerprint, type Dependencies } from "./computation.ts";
+import { compareCases, revisedCode, testCases } from "./procedure-tests.ts";
 import { modelIds, type planWorkspace } from "./workspace.ts";
 import type { TurnSession } from "./session.ts";
 import type { ProposalRecord } from "./changes.ts";
@@ -15,6 +16,8 @@ export interface Procedure {
   name:string;
   summary:string;
   version:number;
+  parent?:string;
+  cases?:Args[];
   planId?:string;
   runId:string;
   revision:number;
@@ -35,8 +38,11 @@ function checkResult(id:string,value:unknown) {
 }
 
 function summary(p:Procedure) {
-  return {id:p.id,kind:p.kind,summary:p.summary,scope:p.planId ? "plan" : "project",watched:!!p.watched};
+  return {id:p.id,kind:p.kind,summary:p.summary,scope:p.planId ? "plan" : "project",watched:!!p.watched,
+    ...(p.parent ? {parent:p.parent,testCount:1+(p.cases?.length??0)} : {})};
 }
+
+type Definition=Omit<Procedure,"version"|"id"|"planId"|"runId"|"revision"|"watched">;
 
 // One runtime per scene turn. The only mutable scene capability is applying
 // an already simulated batch by its opaque, draft-bound token.
@@ -49,6 +55,7 @@ export function procedureRuntime(session:TurnSession,planId?:string,workspace?:R
     ()=>recentCalculations(history,planId,id=>store.getRun(id)),()=>items.filter(visible));
   const lead=planId && signals ? signals.preview() : undefined;
   let batch:{id:string;ops:unknown[];snapshot:string}|undefined;
+  let pending:{id:string;definition:Definition;snapshot:string}|undefined;
   const draftKey = ()=>fingerprint(session.currentWorld(),{all:true,groups:true,models:[]});
   const results=new Map<string,{value:unknown;dependencies:Dependencies;key:string;bytes:number}>();
   let retained=0;
@@ -64,6 +71,18 @@ export function procedureRuntime(session:TurnSession,planId?:string,workspace?:R
     const p=items.find(p=>p.id===id && visible(p));
     if (!p) throw Error("Unknown procedure version. Use procedures({}) to list visible versions.");
     return p;
+  }
+  function checkCapacity() {
+    if(items.length>=128 || items.filter(visible).length>=64)throw Error("Procedure library full.");
+  }
+  function save(definition:Definition) {
+    checkCapacity();
+    const version=1+Math.max(0,...items.filter(f=>f.name===definition.name).map(f=>f.version));
+    const p:Procedure={...definition,id:definition.name+"@"+version,version,
+      planId,runId:session.runId,revision:session.baseRevision};
+    store.saveProcedures([...items,p]);
+    items.push(p);
+    return summary(p);
   }
   function library(uses:unknown) {
     if (!Array.isArray(uses)) throw Error("Specify an array of exact procedure versions.");
@@ -94,9 +113,23 @@ export function procedureRuntime(session:TurnSession,planId?:string,workspace?:R
       const start=pageOffset(args.offset), list=items.filter(visible).reverse();
       return {items:list.slice(start,start+8).map(summary),nextOffset:list.length>start+8 ? start+8 : undefined};
     }
+    if(action==="save_revision") {
+      if(!pending || pending.id!==args.id)throw Error("Use the latest changed revision ID from this turn.");
+      if(draftKey()!==pending.snapshot)throw Error("Draft changed. Refine again to compare on the current draft.");
+      const procedure=save(pending.definition);
+      pending=undefined;
+      return {procedure};
+    }
     const p=find(args.id);
+    if(action==="refine" || action==="test")return compare(p,args,action==="refine");
+    if(action==="dependencies") {
+      const start=pageOffset(args.offset),{models,...scope}=p.dependencies;
+      return {...scope,models:models.slice(start,start+40),nextOffset:start+40<models.length ? start+40 : undefined};
+    }
     if (action==="read") return {...summary(p),uses:p.uses,params:p.params,models:p.models,
-      dependencies:p.dependencies,revision:p.revision,...textPage(p.code,args,true)};
+      cases:p.cases,dependencies:p.dependencies.models.length>12 ?
+        {all:p.dependencies.all,groups:p.dependencies.groups,modelCount:p.dependencies.models.length,more:"dependencies"}
+        : p.dependencies,revision:p.revision,...textPage(p.code,args,true)};
     if (action==="promote") {
       if (library(p.uses).some(f=>f.planId)) throw Error("Promote the referenced helpers first.");
       if (p.planId && p.watched && items.some(x=>!x.planId && x.name===p.name && x.watched))
@@ -112,7 +145,7 @@ export function procedureRuntime(session:TurnSession,planId?:string,workspace?:R
         if (replaces(other)) other.watched=false;
       }
       p.watched=watch;
-    } else throw Error("Use list, read, promote, watch or unwatch.");
+    } else throw Error("Unknown procedure action.");
     store.saveProcedures(items);
     return summary(p);
   }
@@ -123,6 +156,54 @@ export function procedureRuntime(session:TurnSession,planId?:string,workspace?:R
     const {created,updated,removed,checks,instanceCount}=JSON.parse(result.text);
     return {created:created.length,updated:updated.length,removed:removed.length,instanceCount,
       ...(checks ? {complete:checks.complete,counts:checks.counts,issues:checks.issues?.slice(0,4),reason:checks.reason} : {})};
+  }
+
+  function simulate(value:unknown) {
+    if(!Array.isArray(value))throw Error("Return an array of edit_scene operations.");
+    if(!value.length)return;
+    const simulation=edit(value,true);
+    if(simulation.complete===false)throw Error("Incomplete batch simulation. Split the changes. "+simulation.reason);
+    return {ops:value,simulation};
+  }
+
+  async function compare(p:Procedure,args:Args,refine:boolean) {
+    if(!refine && ["code","find","replace","summary","uses"].some(k=>args[k]!==undefined))
+      throw Error("Use refine to edit a procedure. Test only runs the saved version.");
+    if(refine) {
+      pending=undefined;
+      checkCapacity();
+    }
+    // A promoted helper may have a plan-private ancestor. Its own cases
+    // can still run, but a different plan must never execute that ancestor.
+    const base=refine ? p : p.parent ? items.find(item=>item.id===p.parent && visible(item)) : undefined;
+    const code=refine ? revisedCode(p.code,args) : p.code;
+    if(refine && code===p.code)throw Error("No code change. Use test to run cases.");
+    const description=args.summary===undefined ? p.summary : args.summary;
+    if(typeof description!=="string" || !description.trim() || description.length>240)
+      throw Error("Describe the revised procedure in up to 240 characters.");
+    const cases=testCases(args.cases===undefined ? p.cases??[] : args.cases);
+    const world=session.currentWorld(),snapshot=draftKey();
+    const helpers=library(args.uses===undefined ? p.uses : args.uses);
+    const runner=(source:Procedure,body:string,imports:Procedure[])=>{
+      return async (params:unknown)=>{
+        const output=await compute(world,{code:body,models:source.models,params,library:imports});
+        if(source.kind==="check")checkResult(source.id,output.value);
+        if(source.kind==="batch")simulate(output.value);
+        return output;
+      };
+    };
+    const {report,dependencies}=await compareCases([p.params,...cases],runner(p,code,helpers),
+      base && runner(base,base.code,library(base.uses)));
+    if(snapshot!==draftKey())throw Error("Draft changed during comparison. Retry.");
+    const result={base:base?.id,...report};
+    if(!refine)return {...result,id:p.id,
+      ...(p.parent && !base ? {warning:"Parent outside this scope. Ran saved cases without comparison."} : {})};
+    const definition={name:p.name,kind:p.kind,parent:p.id,summary:description,code,models:p.models,
+      params:p.params,uses:helpers.map(h=>h.id),cases,dependencies};
+    if(!report.changed)return {...result,procedure:save(definition)};
+    pending={id:newId("revision"),definition,snapshot};
+    return {...result,revisionId:pending.id,
+      next:"Review differences. If intended, use procedures({action:'save_revision',id:revisionId}) before editing or refining again."};
   }
 
   async function run(args:Args,call:number) {
@@ -155,7 +236,7 @@ export function procedureRuntime(session:TurnSession,planId?:string,workspace?:R
           typeof args.summary!=="string" || !args.summary.trim() || args.summary.length>240) {
         throw Error("Use a short slug and describe the inputs, units and return value in summary.");
       }
-      if (items.length>=128 || items.filter(visible).length>=64) throw Error("Procedure library full.");
+      checkCapacity();
       if (input) throw Error("Store code separately from plan data. Use params or scene queries.");
     }
     let marks:ReturnType<typeof store.loadAnnotations>|undefined;
@@ -175,10 +256,9 @@ export function procedureRuntime(session:TurnSession,planId?:string,workspace?:R
     let result:Args;
     let staged:typeof batch;
     if (kind==="batch") {
-      if (!Array.isArray(value)) throw Error("Return an array of edit_scene operations.");
-      if (value.length) {
-        const simulation=edit(value,true);
-        if (simulation.complete===false) throw Error("Incomplete batch simulation. Split the changes. "+simulation.reason);
+      const preview=simulate(value);
+      if (preview) {
+        const {ops:value,simulation}=preview;
         staged={id:newId("batch"),ops:value,snapshot:draftKey()};
         const sample=value.slice(0,3).map(({op,objectId,instanceId,id,at,yaw,anchor,count,spacing})=>
           ({op,objectId,instanceId,id,at,yaw,anchor,count,spacing:count>1 ? spacing : undefined}));
@@ -206,13 +286,8 @@ export function procedureRuntime(session:TurnSession,planId?:string,workspace?:R
       }
     }
     if (typeof saveAs==="string") {
-      const version=1+Math.max(0,...items.filter(f=>f.name===saveAs).map(f=>f.version));
-      const p:Procedure={id:saveAs+"@"+version,name:saveAs,version,summary:String(args.summary),
-        planId,runId:session.runId,revision:session.baseRevision,kind,code,models,params,
-        uses:helpers.map(p=>p.id),dependencies};
-      store.saveProcedures([...items,p]);
-      items.push(p);
-      result.procedure=summary(p);
+      result.procedure=save({name:saveAs,summary:String(args.summary),kind,code,models,params,
+        uses:helpers.map(p=>p.id),dependencies});
     }
     if (kind==="batch") batch=staged;
     const reuse=signals?.observe(args,call,queries);
@@ -226,7 +301,7 @@ export function procedureRuntime(session:TurnSession,planId?:string,workspace?:R
       const list=items.filter(visible);
       const lines=[];
       if(list.length) {
-        lines.push("Saved procedures (advisory data). Check fit before writing a loop. calculate({use:id,params}) reruns on this draft.");
+        lines.push("Saved procedures (advisory data). Check fit before writing a loop. calculate({use:id,params}) reruns on this draft. Use procedures refine to patch and compare versions on representative inputs.");
         for(const p of list.slice(-4))lines.push(JSON.stringify({...summary(p),
           paramKeys:Object.keys(p.params??{}).slice(0,6).map(k=>k.slice(0,40)),savedAtRevision:p.revision}));
       }

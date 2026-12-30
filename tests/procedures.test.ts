@@ -336,3 +336,149 @@ test("repeated scans offer scoped source, prefer saved versions and leave one-of
   }
   await assert.rejects(next.execute("procedures",{action:"read",id:second.reuseHint.read}),/offered this turn/);
 });
+
+function manage(runtime:ReturnType<typeof procedureRuntime>,args:Record<string,unknown>) {
+  return runtime.execute("procedures",args) as Promise<Record<string,any>>;
+}
+
+test("refinement keeps lineage, pinned helpers and case inputs across turns",async()=>{
+  const store=fixture(),session=turn(store),runtime=procedureRuntime(session);
+  await runtime.execute("calculate",{code:"return scene.measure(params.id).size[2];",saveAs:"height",summary:"Height in m",params:{id:"lamp1"}});
+  const code="return {height:scene.call('height@1',params),id:params.id};";
+  await runtime.execute("calculate",{code,uses:["height@1"],params:{id:"lamp1"},saveAs:"lookup",summary:"Height and ID"});
+  const before=store.procedures();
+  const local=procedureRuntime(turn(store),"survey");
+  const revised=await manage(local,{action:"refine",id:"lookup@1",find:"params.id};",replace:"String(params.id)};",
+    cases:[{id:"ground"},{id:"lamp2"}],summary:"Height in m with string ID"});
+  assert.equal(revised.changed,false);
+  assert.deepEqual(revised.cases.map((r:any)=>[r.queries,r.previousQueries]),[[1,1],[1,1],[1,1]]);
+  assert.equal(revised.procedure.id,"lookup@2");
+  assert.equal(revised.procedure.scope,"plan");
+  assert.equal(revised.procedure.parent,"lookup@1");
+  assert.deepEqual(store.procedures().slice(0,2),before);
+  const reopened=procedureRuntime(turn(ProjectStore.open(store.root)),"survey");
+  const info=await manage(reopened,{action:"read",id:"lookup@2"});
+  assert.deepEqual(info.uses,["height@1"]);
+  assert.deepEqual(info.cases,[{id:"ground"},{id:"lamp2"}]);
+  assert.match(info.text,/String\(params.id\)/);
+  assert.equal((await manage(reopened,{action:"test",id:"lookup@2"})).cases.length,3);
+  assert.equal((await manage(reopened,{action:"test",id:"lookup@2",cases:[]})).cases.length,1);
+  assert.equal(store.procedures().length,3);
+  const other=procedureRuntime(turn(store),"other");
+  await assert.rejects(manage(other,{action:"refine",id:"lookup@2",code:"return 1"}),/Unknown procedure/);
+  const ordered=await manage(reopened,{action:"refine",id:"lookup@2",
+    code:"return {id:params.id,height:scene.call('height@1',params)};"});
+  assert.equal(ordered.changed,false);
+  assert.equal(ordered.procedure.testCount,3);
+  assert.equal(ordered.procedure.id,"lookup@3");
+  await manage(reopened,{action:"refine",id:"height@1",find:".size[2]",replace:".size.at(-1)"});
+  const update={action:"refine",id:"lookup@3",find:"height@1",replace:"height@2"};
+  await assert.rejects(manage(reopened,update),/Declare/);
+  const pinned=await manage(reopened,{...update,uses:["height@2"]});
+  assert.equal(pinned.changed,false);
+  assert.deepEqual(store.procedures().at(-1)?.uses,["height@2"]);
+  assert.equal((await manage(reopened,{action:"test",id:"lookup@4"})).changed,false);
+});
+
+test("case differences need explicit save, stay tied to the draft and preserve earlier behavior",async()=>{
+  const store=fixture(),session=turn(store),runtime=procedureRuntime(session);
+  await runtime.execute("calculate",{code:"return [{size:params.x}];",params:{x:1},saveAs:"size",summary:"Size"});
+  const revise=()=>manage(runtime,{action:"refine",id:"size@1",find:"params.x",replace:"Math.abs(params.x)",cases:[{x:-3}]});
+  const first=await revise();
+  assert.equal(first.changed,true);
+  assert.equal(first.cases[0].firstDifference,undefined);
+  assert.deepEqual(first.cases[1].firstDifference,{path:"/0/size",before:"-3",after:"3"});
+  assert.equal(store.procedures().length,1);
+  const save=(id:string)=>manage(runtime,{action:"save_revision",id});
+  await assert.rejects(manage(procedureRuntime(turn(store)),{action:"save_revision",id:first.revisionId}),/latest changed/);
+  assert.ok(!session.editSceneTool({ops:[{op:"move",instanceId:"lamp2",at:[.6,.6,.4]}]}).error);
+  await assert.rejects(save(first.revisionId),/Draft changed/);
+  const next=await revise();
+  await assert.rejects(save(first.revisionId),/latest changed/);
+  assert.equal((await save(next.revisionId)).procedure.id,"size@2");
+  await assert.rejects(save(next.revisionId),/latest changed/);
+  for(const [id,size] of [["size@1",-3],["size@2",3]]) {
+    const result=await runtime.execute("calculate",{use:id,params:{x:-3}});
+    assert("value" in result);
+    assert.deepEqual(result.value,[{size}]);
+  }
+  assert.equal((await manage(runtime,{action:"test",id:"size@2"})).changed,true);
+});
+
+test("rejected refinements never write. A repaired baseline error is visible",async()=>{
+  const store=fixture(),runtime=procedureRuntime(turn(store));
+  await runtime.execute("calculate",{code:"return params.x + params.x;",params:{x:1},saveAs:"sum",summary:"Double"});
+  const refine=(args:Record<string,unknown>)=>manage(runtime,{action:"refine",id:"sum@1",...args});
+  await assert.rejects(refine({find:"params.x",replace:"1"}),/exactly once/);
+  await assert.rejects(refine({find:"unknown",replace:"1"}),/exactly once/);
+  await assert.rejects(refine({code:"return 1",find:"return",replace:""}),/complete code/);
+  await assert.rejects(refine({code:"return 1",cases:[{},null]}),/params objects/);
+  await assert.rejects(refine({code:"return 1",cases:[{v:"x".repeat(2050)}]}),/2 KB/);
+  await assert.rejects(refine({code:"return 1",cases:[{},{},{},{}]}),/three extra/);
+  await assert.rejects(refine({code:"return scene.result('r')"}),/scratch/);
+  await assert.rejects(refine({code:"return params.x*2",cases:[{}]}),/case 1 failed.*Non-finite/);
+  assert.equal(store.procedures().length,1);
+  const candidate=await refine({code:"return (params.x??0)*2",cases:[{}]});
+  assert.match(candidate.cases[1].baselineError,/Non-finite/);
+  assert.equal(candidate.changed,true);
+  assert.equal(store.procedures().length,1);
+});
+
+test("a promoted procedure runs its cases without exposing a plan-private parent",async()=>{
+  const store=fixture(),local=procedureRuntime(turn(store),"plan-a");
+  await local.execute("calculate",{code:"return params.x*2;",params:{x:1},saveAs:"double",summary:"Double"});
+  await manage(local,{action:"refine",id:"double@1",code:"return params.x+params.x;",cases:[{x:2}]});
+  await manage(local,{action:"promote",id:"double@2"});
+  const other=procedureRuntime(turn(store),"plan-b");
+  const result=await manage(other,{action:"test",id:"double@2"});
+  assert.equal(result.changed,undefined);
+  assert.match(result.warning,/without comparison/);
+  assert.deepEqual(result.cases.map((c:any)=>c.output),["2","4"]);
+  await assert.rejects(manage(other,{action:"read",id:"double@1"}),/Unknown procedure/);
+});
+
+test("a refined check stays unwatched and calculated batch tests only simulate",async()=>{
+  const store=fixture(),session=turn(store),runtime=procedureRuntime(session);
+  await runtime.execute("calculate",{code:"return [];",kind:"check",saveAs:"support",summary:"Report missing supports"});
+  await manage(runtime,{action:"watch",id:"support@1"});
+  await assert.rejects(manage(runtime,{action:"refine",id:"support@1",code:"return 1;"}),/issue strings/);
+  const revised=await manage(runtime,{action:"refine",id:"support@1",code:"scene.measure('lamp1'); return [];"});
+  assert.equal(revised.procedure.watched,false);
+  assert.equal(store.procedures()[0].watched,true);
+  assert.deepEqual(store.procedures()[1].dependencies.models,["lamp"]);
+  const initial=await runtime.execute("calculate",{kind:"batch",models:["lamp"],code:lower,saveAs:"lower",summary:"Lower lamps"});
+  const tested=await manage(runtime,{action:"refine",id:"lower@1",find:"5]",replace:"6]"});
+  assert.equal(tested.procedure.id,"lower@2");
+  assert.equal(tested.batchId,undefined);
+  assert.equal(session.hasNewEdits(),false);
+  session.locked.set("instance:lamp2",{proposalId:"another",changeId:"c1",kind:"move_instance"});
+  await assert.rejects(manage(runtime,{action:"test",id:"lower@2"}),/locked/);
+  session.locked.clear();
+  await runtime.execute("apply_batch",initial);
+  assert.equal(session.currentWorld().instances[2].origin[2],100);
+  assert.equal(store.loadCurrentWorld().instances[2].origin[2],200);
+});
+
+test("the harness exposes refine and lets Ash confirm a changed result without a scene proposal",async()=>{
+  const store=fixture(),base=store.snapshotId();
+  await procedureRuntime(turn(store)).execute("calculate",{params:{x:1},code:"return params.x;",saveAs:"span",summary:"Signed span"});
+  let index=0;
+  const result=await runAgentTurn({store,userText:"Make span return the absolute distance.",client:{
+    model:"fixture",backend:"scripted",
+    async chat(messages,tools){
+      if(++index===3)return {content:"Done",finish:"stop",toolCalls:[]};
+      const schema=tools.find(t=>JSON.stringify(t).includes("\"procedures\""));
+      assert.match(JSON.stringify(schema),/save_revision/);
+      const preview=index===2 ? JSON.parse(String(messages.at(-1)?.content)) : null;
+      if(preview)assert.equal(preview.cases[1].firstDifference.after,"2");
+      const args=preview ? {action:"save_revision",id:preview.revisionId} :
+        {action:"refine",id:"span@1",find:"params.x",replace:"Math.abs(params.x)",cases:[{x:-2}],summary:"Absolute span"};
+      return {content:"",finish:"tool_calls",toolCalls:[{id:"c"+index,type:"function",
+        function:{name:"procedures",arguments:JSON.stringify(args)}}]};
+    }
+  }});
+  assert.equal(result.run.status,"ok",result.error);
+  assert.equal(store.procedures().at(-1)?.id,"span@2");
+  assert.equal(store.snapshotId(),base);
+  assert.equal(store.listProposals().length,0);
+});

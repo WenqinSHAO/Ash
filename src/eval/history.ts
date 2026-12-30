@@ -14,7 +14,7 @@ const stackMethods = ["set","get","clear","fillLayer","box","sphere","ellipsoid"
 
 const emptyCount=()=>({calls:0,errors:0,runs:0,runsWithError:0,runsWithLaterSuccess:0});
 type Run = Pick<RunRecord,"id"|"backend"|"model"|"status"|"createdAt"|"toolCalls"|"sceneContext">;
-type Saved = Pick<Procedure,"id"|"planId"|"runId"|"watched"|"kind">;
+type Saved = Pick<Procedure,"id"|"planId"|"runId"|"watched"|"kind"|"parent"|"cases">;
 type Project = {name:string; runs:Run[]; procedures:Saved[]; proposals:Pick<ProposalRecord,"status"|"supersededBy">[]};
 
 function read(dir:string,file:string) {
@@ -49,6 +49,7 @@ function calculatorHistory(runs:Run[]) {
   const categories={missingField:counts(),nonFinite:counts(),queryLimit:counts(),legacyAmbiguous:counts()};
   const help={index:0,example:0,failed:0,followingCalculations:0,followingErrors:0};
   const reuse={starts:0,readAtStart:0,readLater:0,scratchReads:0,saves:0,savesAfterRead:0};
+  const refinement={patches:0,rewrites:0,tests:0,errors:0,matchingSaves:0,changedPreviews:0,explicitSaves:0};
   let calls=0,errors=0;
   for(const run of runs) {
     const lead=run.sceneContext?.calculationLead;
@@ -56,7 +57,23 @@ function calculatorHistory(runs:Run[]) {
     let readLead=false,readScratch=false,calculated=false;
     let previous:ReturnType<typeof counts>|undefined, pendingHelp=false;
     for(const t of run.toolCalls) {
-      const args=t.arguments as {action?:unknown;topic?:unknown;id?:unknown;saveAs?:unknown}|null;
+      const args=t.arguments as {action?:unknown;topic?:unknown;id?:unknown;saveAs?:unknown;code?:unknown}|null;
+      if(t.name==="procedures" && args && (args.action==="refine" || args.action==="test" || args.action==="save_revision")) {
+        if(args.action==="test")refinement.tests++;
+        if(args.action==="refine") {
+          if(args.code===undefined)refinement.patches++;
+          else refinement.rewrites++;
+        }
+        if(t.error)refinement.errors++;
+        else if(args.action==="save_revision")refinement.explicitSaves++;
+        else if(args.action==="refine") {
+          try {
+            const result=JSON.parse(t.resultText??"");
+            if(result.procedure?.id)refinement.matchingSaves++;
+            else if(result.revisionId)refinement.changedPreviews++;
+          } catch { /* Clipped result. Do not infer the decision. */ }
+        }
+      }
       if(t.name==="procedures" && !t.error && args) {
         if(lead && !readLead && (args.action==="read" && args.id===lead || args.action==="list" && args.topic===lead)) {
           if(calculated)reuse.readLater++;
@@ -102,7 +119,7 @@ function calculatorHistory(runs:Run[]) {
       previous=category;
     }
   }
-  return {calls,errors,help,categories,reuse};
+  return {calls,errors,help,categories,reuse,refinement};
 }
 
 export function auditHistory(projects:Project[]) {
@@ -176,6 +193,7 @@ export function auditHistory(projects:Project[]) {
       return a?.use===proc.id || (Array.isArray(a?.uses) && a.uses.includes(proc.id));
     }).map(()=>r.id));
     return {project:p.name,id:proc.id,kind:proc.kind,scope:proc.planId?"plan":"project",watched:!!proc.watched,
+      ...(proc.parent ? {parent:proc.parent,testCount:1+(proc.cases?.length??0)} : {}),
       successfulReferences:uses.length,otherRuns:new Set(uses.filter(id=>id!==proc.runId)).size};
   }));
   const proposals=projects.flatMap(p=>p.proposals);
