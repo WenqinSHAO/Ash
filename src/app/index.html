@@ -536,6 +536,13 @@
   #briefList .modal-head { margin-bottom:6px; gap:5px; }
   #briefList strong { color:var(--accent); font:12px var(--mono); margin-right:auto; }
   #briefText { width:100%; margin:8px 0; resize:vertical; background:var(--bg); border:1px solid var(--line); padding:9px; }
+  #briefList h4 { margin:8px 0; font:12px var(--mono); color:var(--muted); }
+  #briefList article[data-suggestion] { border-left:3px solid var(--amber); padding-left:10px; }
+  #briefList details { margin-top:5px; }
+  #briefList .prior { display:block; margin-top:6px; color:var(--muted); }
+  #briefScope { max-width:76%; }
+  #briefBtn[data-review] { color:var(--amber); border-color:currentColor; }
+  .brief-review { color:var(--amber); margin-top:6px; }
   #briefError { color:var(--red); }
   #lightTools { color:var(--muted); font-size:12px; padding:12px; }
   #lightTools .hist-section { color:var(--accent); margin:0 0 9px; }
@@ -933,7 +940,7 @@
 </div>
 <dialog id="briefDialog" aria-labelledby="briefTitle">
   <div class="modal-head"><strong id="briefTitle">Project brief</strong><button id="briefClose" aria-label="Close brief">×</button></div>
-  <p>Project rules go to Ash every turn. Model and group rules appear when you target them. Ash can save standing instructions from your scene messages.</p>
+  <p>Project instructions apply across the scene. Model and group instructions apply when targeted. Your current request takes priority. Suggestions stay inactive until you keep them.</p>
   <div id="briefList"></div>
   <form id="briefForm">
     <label>Apply to <select id="briefScope"></select></label>
@@ -1273,12 +1280,13 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   // Keep the project and version that were actually displayed. Polling should
   // never replace an in-progress edit or silently rebase it onto another brief.
   let briefTarget, editingRule;
-  function editRule(entry) {
-    editingRule = entry?.id;
+  function editRule(entry, suggested = false) {
+    editingRule = suggested ? {suggestionId:entry.id} : {id:entry?.id};
+    $("briefScope").disabled = !!entry?.replaces;
     $("briefText").value = entry?.text ?? "";
     $("briefScope").value = entry?.scope ?? "project";
     $("briefCancel").hidden = !entry;
-    $("briefSave").textContent = entry ? "Save edit" : "Add instruction";
+    $("briefSave").textContent = suggested ? "Keep edited instruction" : entry ? "Save edit" : "Add instruction";
     $("briefError").textContent = "";
   }
   function showBrief() {
@@ -1291,21 +1299,44 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     ]);
     $("briefScope").replaceChildren(...Array.from(scopes, ([id,label]) => new Option(label,id)));
     $("briefList").replaceChildren();
-    for (const entry of brief.entries) {
-      const row = document.createElement("article");
-      const label = scopes.get(entry.scope) ?? "Unavailable · "+entry.scope;
-      row.innerHTML = '<div class="modal-head"><strong>'+esc(label)+'</strong><button>Edit</button><button>Remove</button></div>'+esc(entry.text);
-      const [edit,remove] = row.querySelectorAll("button");
-      edit.onclick = () => { editRule(entry); $("briefText").focus(); };
-      remove.onclick = () => saveBrief({action:"remove", id:entry.id});
-      const source = entry.source && chat.find(m => m.id === entry.source);
-      if (source) {
-        const details = document.createElement("details");
-        details.innerHTML = "<summary>Saved by Ash · view message</summary>"+esc(source.text);
-        row.append(details);
+    function section(title,entries,suggested) {
+      if (!entries.length) return;
+      const heading = document.createElement("h4");
+      heading.textContent = title;
+      $("briefList").append(heading);
+      for (const entry of entries) {
+        const row = document.createElement("article");
+        if (suggested) row.dataset.suggestion = entry.id;
+        const label = scopes.get(entry.scope) ?? "Unavailable · "+entry.scope;
+        row.innerHTML = '<div class="modal-head"><strong>'+esc(label)+'</strong><button>Edit</button><button>'+
+          (suggested ? "Dismiss" : "Remove")+'</button></div>'+esc(entry.text);
+        const [edit,remove] = row.querySelectorAll("button");
+        edit.onclick = () => { editRule(entry,suggested); $("briefText").focus(); };
+        remove.onclick = () => saveBrief(suggested ? {action:"dismiss",suggestionId:entry.id} : {action:"remove",id:entry.id});
+        if (suggested) {
+          const keep = document.createElement("button");
+          keep.className = "primary";
+          keep.textContent = entry.replaces ? "Replace" : "Keep";
+          keep.onclick = () => saveBrief({action:"save",suggestionId:entry.id});
+          edit.before(keep);
+          if (entry.replaces) {
+            const prior = document.createElement("span");
+            prior.className = "prior";
+            prior.textContent = "Replaces “"+entry.replaces.text+"”";
+            row.append(prior);
+          }
+        }
+        const source = entry.source && chat.find(m => m.id === entry.source);
+        if (source) {
+          const details = document.createElement("details");
+          details.innerHTML = "<summary>View original message</summary>"+esc(source.text);
+          row.append(details);
+        }
+        $("briefList").append(row);
       }
-      $("briefList").append(row);
     }
+    section("Suggested by Ash",brief.suggestions,true);
+    section("Active instructions",brief.entries,false);
     $("briefUndo").disabled = !brief.canUndo;
     editRule();
     if (!$("briefDialog").open) $("briefDialog").showModal();
@@ -1325,7 +1356,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   $("briefUndo").onclick = () => saveBrief({action:"undo"});
   $("briefForm").onsubmit = e => {
     e.preventDefault();
-    saveBrief({action:"save", id:editingRule, text:$("briefText").value, scope:$("briefScope").value});
+    saveBrief({action:"save", ...editingRule, text:$("briefText").value, scope:$("briefScope").value});
   };
   $("briefDialog").addEventListener("keydown", e => e.stopPropagation());
 
@@ -1545,7 +1576,9 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     const d = state.data;
     const info = d.project;
     $("briefBtn").disabled = !!d.activeRun;
-    $("briefBtn").textContent = "Brief · " + d.brief.entries.length;
+    const suggestions = d.brief.suggestions.length;
+    $("briefBtn").toggleAttribute("data-review", !!suggestions);
+    $("briefBtn").textContent = suggestions ? "Brief · "+suggestions+" to review" : "Brief · "+d.brief.entries.length;
     $("projectMeta").textContent = `${info.name} · revision ${d.revision.current}/${d.revision.max}`;
     $("undoBtn").disabled = !!d.activeRun || d.revision.current <= 1;
     $("redoBtn").disabled = !!d.activeRun || d.revision.current >= d.revision.max;
@@ -1562,7 +1595,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     picker.disabled = !!d.activeRun;
     const provider = d.providers?.[picker.value];
     const label = picker.selectedOptions[0].textContent;
-    pill.textContent = provider ? [label, d.codingWorkspace && "Scene Git", provider.model, provider.effort,
+    pill.textContent = provider ? [label, d.codingWorkspace==="hybrid" ? "Hybrid" : d.codingWorkspace && "Scene Git", provider.model, provider.effort,
       provider.web && "web", !provider.vision && "text only · images ignored"].filter(Boolean).join(" · ") : "mock demo backend";
     pill.style.color = provider?.vision === false ? "var(--amber)" : "";
     picker.title = pill.textContent + " · Applies to the next request in this tab";
@@ -6071,7 +6104,21 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
         }
       }
 
-      if (m.role === "user") markMentions(text,m);
+      if (m.role === "user") {
+        markMentions(text,m);
+        const suggestion=d.brief.suggestions.find(s=>s.source===m.id);
+        if(suggestion){
+          const review=document.createElement("button");
+          review.className="brief-review";
+          review.textContent="Suggested for Brief · review";
+          review.disabled=!!d.activeRun;
+          review.onclick=()=>{
+            showBrief();
+            $("briefList").querySelector('[data-suggestion="'+CSS.escape(suggestion.id)+'"]')?.scrollIntoView({block:"nearest"});
+          };
+          div.append(review);
+        }
+      }
       if (m.role === "user" && m.referenceIds && m.referenceIds.length > 0) {
         const imgs = document.createElement("div");
         imgs.className = "msg-images";

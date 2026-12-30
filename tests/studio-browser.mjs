@@ -64,6 +64,10 @@ const app = await startAppServer({ projectDir:path.join(tmp,"studio"), backend:"
     }};
   },
 });
+app.store.saveBrief({version:1, entries:[],suggestions:[
+  {id:"proposal-a",scope:"project",text:"Keep the doorway open",source:"photo"},
+  {id:"proposal-b",scope:"project",text:"Test only"}
+]});
 const world = app.store.loadCurrentWorld();
 addObject(world,runScript('const s=stack({w:80,d:80,h:1});s.box([0,0,0],[79,79,0],"#999999");return s;', {name:"floor",density:20}));
 placeInstance(world,{id:"floor",objectId:"floor",at:[-1500,-1000,-50]});
@@ -494,6 +498,15 @@ try {
   await run("chatInput.value='';chatInput.blur();chatInput.dispatchEvent(new Event('input'))");
   await click("#tourClose");
   await until("tour.hidden && alignment.hidden");
+  await until("briefBtn.innerText.includes('2 to review')");
+  await click(".brief-review");
+  await click("#briefList [data-suggestion=proposal-b] button:last-child");
+  await until("briefBtn.innerText.includes('1 to review')");
+  await click("#briefList [data-suggestion=proposal-a] button.primary");
+  await until("!briefList.querySelector('[data-suggestion]') && briefList.innerText.includes('Keep the doorway open')");
+  await click("#briefUndo");
+  await until("!briefList.querySelector('article')");
+  await click("#briefClose");
   await click("#briefBtn");
   await run("briefText.value='Use warm light'; briefSave.click()");
   await until("briefList.innerText.includes('Use warm light')");

@@ -1371,13 +1371,23 @@ test("the project brief records exact user clauses, supports replacement and und
   assert.equal(result.proposalId,undefined);
   assert.match(result.run.toolCalls[0].error!,/exactly/);
   assert.match(result.run.toolCalls[1].error!,/existing model/);
+  const proposed = store.loadBrief();
+  assert.equal(proposed.version,1);
+  assert.equal(proposed.suggestions?.length,1);
+  assert.deepEqual(proposed.entries,[]);
+  assert.match(result.run.toolCalls[2].resultText ?? "",/pendingPlayerReview/);
+  changeBrief(store,store.loadCurrentWorld(),{action:"save",suggestionId:proposed.suggestions![0].id});
   const first = store.loadBrief();
-  assert.equal(first.version,1);
+  assert.equal(first.version,2);
   assert.deepEqual(first.entries,[{id:first.entries[0].id,scope:"project",text:rule,source:store.loadChat().messages[0].id}]);
   const replacement = "Always use daylight";
   await runAgentTurn({store,userText:replacement,client:new ScriptedClient([
     save(replacement,"project",first.entries[0].id), "Replaced.",
   ])});
+  assert.equal(store.loadBrief().entries[0].text,rule);
+  const suggestion=store.loadBrief().suggestions![0];
+  assert.equal(suggestion.replaces?.text,rule);
+  changeBrief(store,store.loadCurrentWorld(),{action:"save",suggestionId:suggestion.id});
   assert.equal(store.loadBrief().entries[0].text,replacement);
   changeBrief(store,store.loadCurrentWorld(),{action:"undo"});
   assert.deepEqual(store.loadBrief().entries,first.entries);
@@ -2771,4 +2781,41 @@ test("a recurring method appears before coding, with distinct same-plan examples
   const other=new ScriptedClient([{name:"procedures",args:{action:"list",topic:"probe"}},"Checked."]);
   const outside=await runAgentTurn({store,userText:"What can I measure?",client:other});
   assert.deepEqual(JSON.parse(outside.run.toolCalls[0].resultText!).examples,[]);
+});
+
+test("the revision index follows replacement at the same number without caching world data",()=>{
+  const store=tempStore(),world=store.loadCurrentWorld();
+  store.addRevision(world,{reason:"first"});
+  const reader=ProjectStore.readOnly(store.root);
+  const old=reader.listRevisions()[1];
+  assert(!("world" in old));
+  old.reason="tampered";
+  assert.equal(reader.listRevisions()[1].reason,"first");
+  store.undo();
+  store.addRevision(world,{reason:"other"});
+  const changed=reader.listRevisions()[1];
+  assert.equal(changed.reason,"other");
+  assert.notEqual(changed.snapshotId,old.snapshotId);
+  assert.equal(changed.snapshotId,store.snapshotId());
+});
+
+test("suggestions are inactive, editable and dismissible, and a stale replacement cannot overwrite a player edit",()=>{
+  const store=tempStore(),world=store.loadCurrentWorld();
+  const source={role:"user" as const,id:"original",createdAt:"now",text:"Keep the light warm. Keep the light cool."};
+  const propose=(text:string,id?:string)=>changeBrief(store,world,{action:"save",scope:"project",text,id},source)!;
+  const first=propose("Keep the light warm.");
+  assert.equal(store.loadBrief().entries.length,0);
+  changeBrief(store,world,{action:"save",suggestionId:first.id,text:"Use warm light at night."});
+  const edited=store.loadBrief().entries[0];
+  assert.equal(edited.source,undefined);
+  assert.equal(edited.text,"Use warm light at night.");
+  const second=propose("Keep the light cool.",edited.id);
+  changeBrief(store,world,{action:"save",id:edited.id,text:"Use candlelight."});
+  assert.throws(()=>changeBrief(store,world,{action:"save",suggestionId:second.id}),/original instruction changed/);
+  changeBrief(store,world,{action:"dismiss",suggestionId:second.id});
+  assert.throws(()=>changeBrief(store,world,{action:"save",suggestionId:second.id}),/Unknown brief suggestion/);
+  assert.equal(store.loadBrief().entries[0].text,"Use candlelight.");
+  changeBrief(store,world,{action:"undo"});
+  assert.deepEqual(store.loadBrief().entries,[edited]);
+  assert.deepEqual(store.loadBrief().suggestions,[]);
 });

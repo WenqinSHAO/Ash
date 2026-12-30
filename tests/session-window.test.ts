@@ -116,3 +116,82 @@ test("oversized tool output stays available after an emergency handoff",{skip:!e
   assert.equal(result.run.toolCalls.length,2);
   assert.equal(result.run.toolCalls[1].error,undefined);
 });
+
+test("Studio Hybrid renews under pressure, retaining the actual draft, reviewed brief, revision identity and checkout",
+  {skip:!existsSync("/usr/bin/bwrap")},async t=>{
+  const dir=mkdtempSync(join(tmpdir(),"ash-hybrid-"));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const store=ProjectStore.open(dir,{createIfMissing:true});
+  store.addRevision(plaza(),{reason:"player moved the street"});
+  const base=store.snapshotId();
+  store.addRevision(plaza(true),{reason:"undo this"});
+  store.undo();
+  store.saveBrief({version:2,entries:[{id:"yes",scope:"project",text:"Keep the street clear."}],
+    suggestions:[{id:"no",scope:"project",text:"UNCONFIRMED"}]});
+  store.appendChatMessage({role:"user",id:"past",text:"Look for the market",createdAt:"before"});
+  const actions:[string,object][]=[
+    ["edit_scene",{ops:[{op:"move",instanceId:"sign-1",at:[-2.4,1.3,0]}]}],
+    ["bash",{command:"echo CHECK > saved && echo ARCHIVE_MARKER"}],
+    ["note",{}],
+    ["bash",{command:`set -eu
+grep CHECK saved
+grep ARCHIVE_MARKER /scene/history/002.json
+grep 'Keep the street clear' /scene/brief.json
+! grep UNCONFIRMED /scene/brief.json
+grep 'Look for the market' /scene/chat.jsonl
+grep '${base}' /scene/revisions.jsonl | grep '"status":"base"'
+grep 'undo this' /scene/revisions.jsonl | grep '"status":"redo"'
+node --input-type=module -e "import {world,previewEdits} from '/scene/ash.mjs'; if(!world.instances.some(i=>i.id==='sign-1') || !previewEdits) process.exit(1)"`}],
+    ["submit_proposal",{summary:"Move sign"}],
+  ];
+  let step=0;
+  const result=await runAgentTurn({store,userText:"Move one sign.",codingWorkspace:"hybrid",studioWindowTokens:32000,
+    client:{model:"fixture",backend:"test",async chat(messages,tools){
+      const next=actions[step++];
+      assert(!(tools as OpenAITool[]).some(t=>t.function.name==="handoff"));
+      if(next?.[0]==="note"){
+        assert.deepEqual(tools,[]);
+        assert.equal(messages.at(-1)?.role,"user");
+        assert.match(String(messages.at(-1)?.content),/short continuation/);
+        return {content:"Inspect saved before review.",finish:"stop",toolCalls:[]};
+      }
+      if(step===4){
+        assert.match(JSON.stringify(messages),/Inspect saved/);
+        assert.doesNotMatch(JSON.stringify(messages),/ARCHIVE_MARKER/);
+      }
+      return {content:next?"":"Ready",toolCalls:next?[{id:"t"+step,type:"function",
+        function:{name:next[0],arguments:JSON.stringify(next[1])}}]:[],finish:next?"tool_calls":"stop",
+        usage:{prompt_tokens:step===2?28500:7500}};
+    }}});
+  assert.equal(result.error,undefined);
+  assert.deepEqual(result.run.contextRenewals,[{afterCall:3,reason:"pressure",draft:true}]);
+  assert.deepEqual(result.run.toolCalls.map(c=>c.error),[undefined,undefined,undefined,undefined]);
+  assert.equal(result.run.toolBudget?.used,4);
+  assert.equal(store.snapshotId(),base);
+  assert.equal(store.listProposals().length,1);
+  assert.equal(store.loadChat().messages.length,3);
+});
+
+test("a failed note recovers without executing a hallucinated tool or resetting the budget",
+  {skip:!existsSync("/usr/bin/bwrap")},async t=>{
+  const dir=mkdtempSync(join(tmpdir(),"ash-note-"));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const store=ProjectStore.open(dir,{createIfMissing:true});
+  let step=0;
+  const result=await runAgentTurn({store,userText:"Examine the scene.",codingWorkspace:"hybrid",studioWindowTokens:32000,
+    client:{model:"fixture",backend:"test",async chat(messages,tools){
+      step++;
+      if(step===2)assert.equal(tools.length,0);
+      if(step===3){
+        assert.match(JSON.stringify(messages),/Recover from/);
+        assert.match(JSON.stringify(messages),/001.json/);
+        return {content:"Ready",finish:"stop",toolCalls:[]};
+      }
+      return {content:"",finish:"tool_calls",usage:{prompt_tokens:31000},toolCalls:[{id:"t"+step,type:"function",
+        function:{name:"bash",arguments:JSON.stringify({command:step===1?"echo test":"touch bad"})}}]};
+    }}});
+  assert.equal(result.error,undefined);
+  assert.deepEqual(result.run.contextRenewals,[{afterCall:2,reason:"recovery",draft:false}]);
+  assert.equal(result.run.toolCalls.length,1);
+  assert(!existsSync(join(dir,"coding/bad")));
+});

@@ -27,6 +27,20 @@ npm run app -- --project projects/myworld --backend codex
 - Codex uses the local CLI login (`codex login`), `gpt-6.3-astra` and high reasoning effort. Override with `ASH_CODEX_BIN` or `ASH_CODEX_MODEL`. Each request starts a fresh thread. Both providers can use saved photos and cached maps. Codex lacks web search, URL import and new map downloads in Ash.
 - **Projects** creates and switches worlds. `--projects-root` changes the folder listed, `--port` changes the server port. Use one server per project. Back up the entire project folder, including its revisions, object blobs, references, chats, runs and workspace. `projects/` is ignored by Git. Treat projects and scripts as trusted local content.
 
+## Use Hybrid in Studio
+
+On Linux with Bubblewrap and user namespaces, Bash, Python 3, Git and Node 24+, launch a project with the Extended SDK and direct DeepSeek Flash.
+
+```sh
+DEEPSEEK_API_KEY="$DS_API_KEY" npm run app -- --hybrid --backend deepseek --project projects/myworld
+```
+
+If you already export `DEEPSEEK_API_KEY`, omit the assignment. The normal launch still uses Native. Hybrid runs commands in the [isolated workspace](#compare-the-coding-workspace) and disables web tools. The selected provider can read project chat, revision summaries, confirmed instructions, reference evidence and working files through tools. Keep credentials outside projects.
+
+- Open **Brief** to add, edit, remove or undo an instruction. Choose the whole project, a model or a scene group. The current request takes precedence. Ash’s new suggestions stay inactive until you select **Keep** or **Replace**. Review the original quote, edit first or dismiss it. You can also open a pending suggestion from its chat message. Accepting a model change and keeping a preference are independent decisions.
+- Direct Hybrid builds can continue in a fresh model context under pressure. The same draft, checkout, goal, review and budgets carry through. Ash requests one short note, offering no tools for that reply. Empty or truncated notes fall back to the exchange archive. There is no extra call on ordinary short requests. Codex manages its own conversation.
+- `ASH_CONTEXT_TOKENS` sets a working estimate for direct Hybrid (default 256000, minimum 32000). Renewal starts near 87.5% of that value. Choose a value within the selected provider’s context capacity. The estimate cannot protect an oversized initial request or increase the provider’s output limit.
+
 ## Which tools can the agent use?
 
 The provider and the Scene interface are separate choices. **Native tools** are model requests handled by Ash. **SDK functions** are JavaScript imports a program can call repeatedly on a local snapshot. All three coding modes give the model Bash, Python, Node and a persistent Git checkout.
@@ -36,7 +50,7 @@ The provider and the Scene interface are separate choices. **Native tools** are 
 | Native (`baseline`, normal app) | Standard Ash tools and bounded scripting | None | Inline |
 | Workspace (`workspace`, app with `--workspace`) | Selected Ash tools and coding tools | Core SDK | Inline or file |
 | SDK-first (`sdk` trial) | Minimal set for coding, images, staging and review | Extended SDK including Core | File only |
-| Hybrid (`hybrid` study) | Same menu as Workspace | Extended SDK including Core | Inline or file |
+| Hybrid (`hybrid`, app with `--hybrid`) | Same menu as Workspace | Extended SDK including Core | Inline or file |
 
 **Hybrid example.** The model requests one `bash` call. Its Node program imports `previewEdits` and `probe` from `/scene/ash.mjs`, tries twelve sign positions and saves the best one as JSON. The model calls `edit_scene` to stage it, checks the draft with `validate_scene` and `render_view`, then calls `submit_proposal`. Only the player accepts the geometry. A Git commit saves the program independently.
 
@@ -168,7 +182,7 @@ The report scores exact pixel matches where either the draft or the target chang
 
 `npm run trials -- profile` measures first-request instructions and schemas offline for each adapter. `withGuide` adds one read of the corresponding workspace guide. These byte counts exclude user context, images and subsequent exchanges. Compare wall time, errors, model calls and provider-reported cached input, uncached input and output in the live report. Total tokens include repeated context.
 
-For another project add `--workspace` to the normal app command to select Workspace with the Core SDK. Hybrid is available through the study runners. This experiment requires Linux, Bubblewrap with user namespaces, Git, Bash, Python 3 and Node 24+. Startup checks the runtime. Commands have no network, run for up to 25 seconds and can persist files only in the project's `coding/` checkout. Work there can pass between Codex and DeepSeek by switching **Assistant** between turns. Each selected provider may see workspace data through tool calls. Keep secrets out of it. Use trusted local projects and monitor disk usage. The sandbox limits individual files and commands, with no total disk or memory quota. Planning-only turns, reference inspection and the single-model editor retain their existing specialized tools. Web tools are disabled for the workspace launch.
+For another project add `--workspace` to the normal app command to select Workspace with the Core SDK. Use `--hybrid` for the Extended SDK. Both options require Linux, Bubblewrap with user namespaces, Git, Bash, Python 3 and Node 24+. Startup checks the runtime. Commands have no network, run for up to 25 seconds and can persist files only in the project's `coding/` checkout. Work there can pass between Codex and DeepSeek by switching **Assistant** between turns. Each selected provider may see workspace data through tool calls. Keep secrets out of it. Use trusted local projects and monitor disk usage. The sandbox limits individual files and commands, with no total disk or memory quota. Planning-only turns, reference inspection and the single-model editor retain their existing specialized tools. Web tools are disabled for the workspace launch.
 
 ## Make one change
 

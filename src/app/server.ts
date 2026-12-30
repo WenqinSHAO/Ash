@@ -215,6 +215,11 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
     throw new Error(`invalid port ${portWanted}`);
   }
   const codingWorkspace=!options.mock && (options.codingWorkspace ?? false);
+  // Keep the controlled study runners on their original prompt and tool surface.
+  const studioWindowTokens=codingWorkspace==="hybrid" && !options.trialGuide && !options.trialPrompts
+    ? Number(process.env.ASH_CONTEXT_TOKENS ?? 256000) : undefined;
+  if(studioWindowTokens!==undefined && (!Number.isSafeInteger(studioWindowTokens) || studioWindowTokens<32000))
+    throw Error("ASH_CONTEXT_TOKENS must be a whole number of at least 32000.");
   if(codingWorkspace) {
     if(!["localhost","127.0.0.1","::1"].includes(host))throw Error("The coding workspace requires a loopback host.");
     await checkCodingRuntime();
@@ -357,7 +362,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       views: store.listViews(),
       sceneLight:store.loadSceneLight(),
       brief: {
-        version: brief.version, entries: brief.entries, canUndo: !!brief.previous,
+        version: brief.version, entries: brief.entries, suggestions: brief.suggestions ?? [], canUndo: !!brief.previous,
         groups: (world.groups ?? []).map(({ id, label }) => ({ id, label })),
       },
       project: {
@@ -750,7 +755,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       fresh.updatedAt = at;
       store.savePlan(fresh);
     };
-    void runAgentTurn({codingWorkspace,
+    void runAgentTurn({codingWorkspace,studioWindowTokens,
       store,
       runId,
       userText: plan.request.text,
@@ -1576,7 +1581,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       const client = makeClient(req);
       activeRun = { id: runId, startedAt: new Date().toISOString(), request: text.slice(0, 300), activity: [] };
       const myActive = activeRun;
-      void runAgentTurn({codingWorkspace,
+      void runAgentTurn({codingWorkspace,studioWindowTokens,
         store,
         runId,
         userText: text,
@@ -1692,7 +1697,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
           objectEditId: objectId,
         };
         const myActive = activeRun;
-        void runAgentTurn({codingWorkspace,
+        void runAgentTurn({codingWorkspace,studioWindowTokens,
           store,
           runId,
           userText: text,
@@ -1906,7 +1911,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         const { selectionGroups, modelRefs, refIds, viewport, alignment, sketch } = messageContext(body);
         activeRun = { id: runId, startedAt: new Date().toISOString(), request: `Revise plan ${planId}: ${text.slice(0, 240)}`, activity: [] };
         const myActive = activeRun;
-        void runAgentTurn({codingWorkspace,
+        void runAgentTurn({codingWorkspace,studioWindowTokens,
           store,
           runId,
           userText: text,
@@ -1972,7 +1977,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       const client = makeClient(req);
       activeRun = { id: runId, startedAt: new Date().toISOString(), request: `Revise ${proposalId}: ${text.slice(0, 240)}`, activity: [] };
       const myActive = activeRun;
-      void runAgentTurn({codingWorkspace,
+      void runAgentTurn({codingWorkspace,studioWindowTokens,
         store,
         runId,
         userText: text,

@@ -94,6 +94,8 @@ export async function replay(client:AgentClient,input:ObservationInput,arm:"nati
   // One decision using the real tool schema. Do not execute it or simulate
   // construction. The usual deterministic photo extractor supplies the rest.
   const tools=buildToolSchemas(false).filter(t=>t.function.name==="remember_instruction");
+  // Preserve the original benchmark wording after Studio added player review.
+  tools[0].function.description="Save an explicit standing design instruction for future edits. Quote only the durable clause verbatim from the current user message. Never infer a preference from a temporary edit, example, plan, reference or previous message. Set replaceId only for an explicit supersession in the same scope. Saves immediately, independently of proposals.";
   const reply=await client.chat([{role:"system",content:"You are Ash. Before construction, use remember_instruction for explicit standing instructions in this player message. If none apply, answer skip. Do not build anything."},
     {role:"user",content:JSON.stringify({text:input.text,scopes:input.scopes,refs:input.refs,standing:input.standing})}],tools);
   if(!["stop","tool_calls"].includes(reply.finish??"") || reply.toolCalls.some(t=>t.function.name!=="remember_instruction"))throw Error("Incomplete native response");

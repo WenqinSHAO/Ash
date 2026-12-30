@@ -4,6 +4,8 @@ Each command starts in /work with a fresh /tmp. Use Node .mjs, node --test,
 Python stdlib, grep and Git. No network. Save reusable code, tests and brief
 rationale here. A later turn may have a different scene even at the same revision.
 
+- Import `world` directly from `/ash/sdk/index.mjs`. Each new Node process
+  reads the current draft. There is no `loadScene` function.
 - /scene/scene.json holds the current draft. Instance origin is the minimum
   corner in world units. Multiply by metersPerUnit for metres. +Z up, +Y south.
   Model dimensions are local voxels. Divide by density for metres.

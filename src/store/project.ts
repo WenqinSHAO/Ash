@@ -36,6 +36,8 @@ export interface RevisionRecord {
   world: WorldSnapshot;
 }
 
+type RevisionSummary=Omit<RevisionRecord,"world">;
+
 export interface ReferenceMeta {
   id: string;
   kind: "upload" | "web";
@@ -109,6 +111,7 @@ export interface ChatRecord {
 }
 
 export interface RunRecord {
+  contextRenewals?:{afterCall:number;reason:"pressure"|"recovery"|"voluntary";draft:boolean}[];
   baseSnapshot?:string;
   codingWorkspace?:boolean | "sdk" | "hybrid";
   gitBefore?:string;
@@ -325,6 +328,7 @@ function writeBytesAtomic(file: string, bytes: Buffer): void {
 
 export class ProjectStore {
   readonly root: string;
+  private revisionSummaries = new Map<number,{stamp:string;row:RevisionSummary}>();
   private voxelCache = new Map<string, Uint32Array>();
 
   private constructor(root: string) {
@@ -332,7 +336,7 @@ export class ProjectStore {
   }
 
   /** Existing project only. Unlike open(), never initialize missing folders. */
-  static readOnly(root: string): Pick<ProjectStore, "info" | "loadWorldAtRevision" | "loadObjectVersion" | "getRun" | "loadChat" | "listPlans" | "getProposal" | "listProposals" | "getRevision"> {
+  static readOnly(root: string): Pick<ProjectStore, "info" | "loadWorldAtRevision" | "loadObjectVersion" | "getRun" | "loadChat" | "listPlans" | "getProposal" | "listProposals" | "getRevision" | "listRevisions"> {
     const resolved = path.resolve(root);
     if (!fs.existsSync(path.join(resolved, "project.json"))) throw new Error("No Ash project at " + resolved);
     return new ProjectStore(resolved);
@@ -531,13 +535,22 @@ export class ProjectStore {
     return rec;
   }
 
-  listRevisions(): Array<Pick<RevisionRecord, "number" | "createdAt" | "reason" | "proposalId" | "changeId">> {
-    const out: Array<Pick<RevisionRecord, "number" | "createdAt" | "reason" | "proposalId" | "changeId">> = [];
+  // Both polling and the Hybrid history index need headers only. Keep the
+  // world out of this cache and detect replacement after undo, even on disk.
+  listRevisions(): RevisionSummary[] {
+    const out: RevisionSummary[] = [];
     for (let n = 1, max = this.state().maxRevision; n <= max; n++) {
       const file = path.join(this.root, "revisions", this.revisionFile(n));
-      if (!fs.existsSync(file)) continue;
-      const rec = this.getRevision(n);
-      out.push({ number: rec.number, createdAt: rec.createdAt, reason: rec.reason, proposalId: rec.proposalId, changeId: rec.changeId });
+      const stat = fs.statSync(file,{throwIfNoEntry:false,bigint:true});
+      if (!stat) continue;
+      const stamp = [stat.ino,stat.ctimeNs,stat.size].join("/");
+      let item = this.revisionSummaries.get(n);
+      if (item?.stamp !== stamp) {
+        const {number,createdAt,reason,proposalId,changeId,snapshotId} = this.getRevision(n);
+        item = {stamp,row:{number,createdAt,reason,proposalId,changeId,snapshotId:snapshotId ?? `${number}-${createdAt}`}};
+        this.revisionSummaries.set(n,item);
+      }
+      out.push({...item.row});
     }
     return out;
   }
@@ -562,6 +575,7 @@ export class ProjectStore {
     for (let n = latest + 1; n <= st.maxRevision; n++) {
       const file = path.join(this.root, "revisions", this.revisionFile(n));
       if (fs.existsSync(file)) fs.unlinkSync(file);
+      this.revisionSummaries.delete(n);
     }
     for (const obj of Object.values(world.objects)) this.saveObjectBlob(obj);
     const number = latest + 1;

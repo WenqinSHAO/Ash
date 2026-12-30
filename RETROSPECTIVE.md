@@ -138,7 +138,7 @@ The first straight-on placement left only 112/336 rays clear on each outer pane 
 
 ## Make evidence retrievable and identifiable
 
-**Four different records.** The checkout stores programs and files the agent wrote. Chat history contains earlier player requests and answers. The scene stores its actual geometry and revisions. The experimental archive holds supplied evidence and tool exchanges for the current task. A searchable history connecting all four, including edits by the player, remains a proposal.
+**Four different records.** The checkout stores programs and files the agent wrote. Chat history contains earlier player requests and answers. The scene stores its actual geometry and revisions. The experimental archive holds supplied evidence and tool exchanges for the current task. The [31 December Studio launch](README.md#use-hybrid-in-studio) makes chat and revision headers searchable next to the checkout. The effect on later edits remains unmeasured.
 
 **Test · Can Ash recover “the Y you found”?** We compared surveying and moving the signs together with stopping after the survey and issuing a new request. In both pairs the new edit request started with zero bytes of recent chat. The model chose to call `read_history` at tool call 3 in the first pair and call 1 in the second. Both recovered the answer. One repeated the full 12-position search. The other read an uncommitted script and checked just the winning row and its neighbour before verifying the draft.
 
@@ -372,7 +372,22 @@ Three otherwise exact drafts missed both eye positions by 35 cm, half the arcade
 - **The largest gain was interpreting the photos.** The observer added seven links explaining which images to use for what, three viewing directions and three descriptions of camera origins. The parser can retain the original words even when it lacks a structured field. A quoted doorway is still only a clue to camera position. Neither path produced extra photo fields in this sample.
 - **The parser caught the two observer misses**, a seated posture and night lighting. After seeing the results, we replayed a policy that keeps existing fields and fills only gaps on messages with references. It covered 28/28 facts from 14 observer calls (4,915 input and 5,317 output tokens). This reuses the same answers. It needs independent confirmation.
 
-**Decision.** Leave Studio unchanged. Test photo suggestions first on unseen conversations with corrections and multiple similar sites. Check whether the builder actually picks the intended evidence later. Keep source message IDs and distinguish a player’s observation from an inferred pose. A scene edit or an accepted proposal alone should never create a standing preference.
+**Decision.** Keep the separate observer offline. Test photo suggestions first on unseen conversations with corrections and multiple similar sites. Check whether the builder actually picks the intended evidence later. Keep source message IDs and distinguish a player’s observation from an inferred pose. A scene edit or an accepted proposal alone should never create a standing preference.
+
+### Studio follow-up · 31 December
+
+[Hybrid is now an explicit launch option](README.md#use-hybrid-in-studio). The existing builder can propose instructions in Brief. It takes player confirmation to activate one. This adds no observer call. The original intent benchmark preserves the older immediate-save tool description.
+
+**Can a preference accidentally enlarge the edit?** Two live direct Flash runs started with the same synthetic plaza. We asked to keep market signs blue going forward, move only sign-1 to a specified position and preserve everything else. We simulated pressure by substituting 28,500 for the reported input count after the first `edit_scene` in a 32,000-token window. All model replies, including the tool-free continuation, were live.
+
+| Run | Proposed geometry | Brief | Model calls |
+|---|---|---|---:|
+| Initial | Moved sign-1 and replaced the shared sign model, affecting four placements | Project suggestion sent twice, deduplicated to one | 11 |
+| With scope guidance and a reminder of earlier Brief calls | Moved sign-1 only and reported the colour conflict | One model-scoped suggestion | 11 |
+
+Both resumed the same draft, left one proposal pending and kept the accepted scene and active instructions unchanged. The second model recovered from an invalid SDK import and described the preference as recorded. Studio now links the original message to pending review and the guide clarifies the import. The scope choice varied between runs. This is a smoke test with artificial pressure and multiple prompt changes. It cannot establish a reliable improvement rate.
+
+**History lookup cost.** On the local 90-revision Saint-Louis project, five repeated revision listings took 356–388 ms each before caching. Matching file metadata now allows Ash to reuse summary fields in 0.42–0.87 ms per repeated listing. The initial read still took 376 ms. This measures only listing revisions, excluding rendering, conversation and model latency.
 
 ## Next experiments in order
 

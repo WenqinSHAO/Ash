@@ -16,25 +16,40 @@ export interface Brief {
   version: number;
   entries: Instruction[];
   previous?: Instruction[];
+  suggestions?: (Instruction & {replaces?: Instruction})[];
 }
 
 export function changeBrief(store: ProjectStore, world: World, input: Record<string, unknown>, source?: ChatMessage) {
   const brief = store.loadBrief();
-  const { action, id, scope = "project" } = input;
+  const suggestions = brief.suggestions ?? [];
+  const suggestion = suggestions.find(s => s.id === input.suggestionId);
+  if (input.suggestionId !== undefined && (!suggestion || source || !["save","dismiss"].includes(String(input.action))))
+    throw Error("Unknown brief suggestion.");
+  const remaining = suggestions.filter(s => s !== suggestion);
+  if (input.action === "dismiss" && suggestion) {
+    store.saveBrief({...brief,version:brief.version+1,suggestions:remaining});
+    return;
+  }
+  const { action, scope = suggestion?.scope ?? "project" } = input;
+  const id = suggestion ? suggestion.replaces?.id : input.id;
   const entries = [...brief.entries];
   const index = entries.findIndex(e => e.id === id);
   if (source && (action !== "save" || source.role !== "user")) throw Error("Only save explicit user instructions.");
   if (action === "undo") {
     if (!brief.previous) throw Error("Nothing to undo.");
-    store.saveBrief({ version:brief.version+1, entries:brief.previous });
+    store.saveBrief({ version:brief.version+1, entries:brief.previous, suggestions });
     return;
   }
+  if (suggestion?.replaces && (entries[index]?.text !== suggestion.replaces.text ||
+      entries[index].scope !== suggestion.replaces.scope || scope !== suggestion.replaces.scope))
+    throw Error("The original instruction changed. Dismiss this suggestion and edit the brief directly.");
   if (id !== undefined && index < 0) throw Error("Unknown brief entry.");
   let entry: Instruction | undefined;
   if (action === "remove" && index >= 0) {
     entries.splice(index,1);
   } else if (action === "save") {
-    const text = typeof input.text === "string" ? input.text.trim() : "";
+    const value = input.text ?? suggestion?.text;
+    const text = typeof value === "string" ? value.trim() : "";
     if (!text || text.length > 360) throw Error("Use a short instruction (1–360 characters).");
     if (source && !source.text.includes(text)) throw Error("Quote the current user message exactly.");
     if (typeof scope !== "string" || !(scope === "project" ||
@@ -43,20 +58,33 @@ export function changeBrief(store: ProjectStore, world: World, input: Record<str
     if (source && index >= 0 && entries[index].scope !== scope) throw Error("Replacement must keep the original scope.");
     const existing = entries.find(e => e.scope === scope && e.text === text);
     if (existing && id !== undefined && existing.id !== id) throw Error("This instruction already exists.");
-    if (existing) return existing;
-    entry = { id:entries[index]?.id ?? newId("rule"), scope, text, ...(source ? {source:source.id} : {}) };
+    if (existing) {
+      if (suggestion) store.saveBrief({...brief,version:brief.version+1,suggestions:remaining});
+      return existing;
+    }
+    if (source) {
+      const duplicate = suggestions.find(s => s.scope === scope && s.text === text && s.replaces?.id === id);
+      if (duplicate) return duplicate;
+      if (suggestions.length >= 24) throw Error("Review outstanding suggestions in Brief first.");
+      const proposed = {id:newId("suggestion"),scope,text,source:source.id,...(index>=0?{replaces:entries[index]}:{})};
+      store.saveBrief({...brief,version:brief.version+1,suggestions:[...suggestions,proposed]});
+      return proposed;
+    }
+    entry = { id:entries[index]?.id ?? newId("rule"), scope, text,
+      ...(suggestion && scope===suggestion.scope && text===suggestion.text ? {source:suggestion.source} : {}) };
     if (index >= 0) entries[index] = entry;
     else entries.push(entry);
     if (entries.length > 24) throw Error("Project brief is full. Consolidate the existing instructions.");
   } else throw Error("Expected save, remove or undo.");
-  store.saveBrief({ version:brief.version+1, entries, previous:brief.entries });
+  store.saveBrief({ version:brief.version+1, entries, previous:brief.entries, suggestions:remaining });
   return entry;
 }
 
 export function rememberInstruction(store: ProjectStore, world: World, message: ChatMessage, args: Record<string,unknown>) {
   if (typeof args.scope !== "string") throw Error("Specify the scope of the instruction.");
   const entry = changeBrief(store,world,{action:"save",scope:args.scope,text:args.quote,id:args.replaceId},message);
-  return { text:JSON.stringify({ saved:entry }) };
+  const active = store.loadBrief().entries.some(e=>e.id===entry?.id);
+  return { text:JSON.stringify(active ? {alreadyActive:entry} : {pendingPlayerReview:entry,where:"Brief"}) };
 }
 
 export function briefText(brief: Brief, focus: ReturnType<typeof sceneFocus>) {

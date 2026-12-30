@@ -11,12 +11,12 @@ import {CODEX_DEEPSEEK_MODEL} from "../agent/codex-deepseek.ts";
 import {configuredCodexModel,CODEX_EFFORT} from "../agent/codex.ts";
 import { deepSeekKeyProblem, configuredDeepSeekModel, modelSupportsVision } from "../agent/deepseek.ts";
 
-function parseArgs(argv: string[]): { project: string; port: number; mock: boolean; codingWorkspace:boolean; backend:Backend; projectsRoot?: string } {
+function parseArgs(argv: string[]): { project: string; port: number; mock: boolean; codingWorkspace:boolean|"hybrid"; backend:Backend; projectsRoot?: string } {
   let project = "projects/default";
   let projectsRoot: string | undefined;
   let port = 4400;
   let backend=process.env.ASH_BACKEND??"deepseek";
-  let codingWorkspace=false;
+  let codingWorkspace:boolean|"hybrid"=false;
   let mock = process.env.ASH_MOCK === "1";
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -34,20 +34,22 @@ function parseArgs(argv: string[]): { project: string; port: number; mock: boole
       port = v;
     } else if (a==="--backend") {
       backend=argv[++i];
-    } else if(a==="--workspace"){
-      codingWorkspace=true;
+    } else if(a==="--workspace" || a==="--hybrid"){
+      if(codingWorkspace) throw Error("Choose either --workspace or --hybrid.");
+      codingWorkspace=a==="--hybrid"?"hybrid":true;
     } else if (a === "--mock") {
       mock = true;
     } else if (a === "--help" || a === "-h") {
       console.log(
         [
-          "Usage: npm run app -- [--project <folder>] [--projects-root <folder>] [--port N] [--backend deepseek|codex|codex-deepseek] [--workspace] [--mock]",
+          "Usage: npm run app -- [--project <folder>] [--projects-root <folder>] [--port N] [--backend deepseek|codex|codex-deepseek] [--workspace | --hybrid] [--mock]",
           "",
           "  --project <folder>      project folder (default projects/default; created if missing)",
           "  --projects-root <folder> folder listed in the UI Projects menu (default: parent of --project)",
           "  --port N             local port (default 4400)",
           "  --backend NAME       deepseek (direct, default), codex (login), codex-deepseek (API key)",
           "                       ASH_BACKEND, ASH_CODEX_BIN, ASH_CODEX_MODEL (gpt-6.3-astra, high)",
+          "  --hybrid             Hybrid with Extended SDK, project history and direct-model handoffs",
           "  --workspace          Workspace with Core SDK, Bubblewrap and project Git",
           "  --mock               use the scripted demo agent (no API key needed)",
           "",
@@ -66,7 +68,7 @@ function parseArgs(argv: string[]): { project: string; port: number; mock: boole
   return { project, port, mock,codingWorkspace,backend, ...(projectsRoot ? { projectsRoot } : {}) };
 }
 
-let args: { project: string; port: number; mock: boolean; codingWorkspace:boolean; backend:Backend; projectsRoot?: string };
+let args: { project: string; port: number; mock: boolean; codingWorkspace:boolean|"hybrid"; backend:Backend; projectsRoot?: string };
 try {
   args = parseArgs(process.argv.slice(2));
 } catch (err) {
@@ -92,7 +94,7 @@ try {
   console.log(`Ash M1 app: ${app.url}`);
   console.log(`project: ${path.resolve(args.project)}`);
   console.log(`projects root: ${path.resolve(args.projectsRoot ?? path.dirname(path.resolve(args.project)))}`);
-  if(args.codingWorkspace && !args.mock)console.log("Workspace enabled (Core SDK + Bubblewrap + Git)");
+  if(args.codingWorkspace && !args.mock)console.log(args.codingWorkspace==="hybrid"?"Hybrid enabled (Extended SDK + Bubblewrap + Git)":"Workspace enabled (Core SDK + Bubblewrap + Git)");
   console.log(`backend: ${backend}`);
   const problem=deepSeekKeyProblem();
   if (!args.mock && args.backend!=="codex" && problem) console.warn(problem);

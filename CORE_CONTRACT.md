@@ -46,12 +46,12 @@ This is the union of tools eligible for ordinary Scene builds and approved execu
 | `scene_lighting` | Inspect fixtures and control the Studio lighting preview. |
 | `read_reference`, `reference_geometry`, `compare_reference` | Retrieve reference images and use Ash’s image measurements and comparisons. Direct DeepSeek sees the latter two after a reference is available to the model. |
 | `query_map`, `align_map`, `compare_map` | Query, register and check geographic evidence when the request or saved map enables it. |
-| `read_history`, `remember_instruction` | Retrieve earlier chat or record an explicit ongoing instruction. Instruction capture is unavailable during approved step execution. |
+| `read_history`, `remember_instruction` | Retrieve earlier chat or suggest an explicit continuing instruction for player review in Brief. Only exact quotes are eligible. No instruction capture during approved steps. |
 | `plan_tasks`, `refine_step`, `read_artifact`, `save_artifact` | Propose a plan when permitted, split an eligible step or exchange evidence in a plan. The four actions have different availability. |
 
 **SDK-first subset.** The eligible tools are `bash`, `view_image`, `build_object`, `read_reference`, `render_view`, `edit_scene`, `submit_proposal`, `plan_tasks`, `refine_step` and `read_artifact`.
 
-Planning-only turns, reference inspection, step splitting and the object editor have specialized menus. Web tools are disabled for coding launches. The experimental `handoff` tool belongs only to a [context study](RETROSPECTIVE.md#prepare-a-continuation-when-a-restart-is-unavoidable).
+Planning-only turns, reference inspection, step splitting and the object editor have specialized menus. Web tools are disabled for coding launches. Studio renews under pressure with a tool-free note. The voluntary `handoff` tool belongs only to a [context study](RETROSPECTIVE.md#prepare-a-continuation-when-a-restart-is-unavoidable).
 
 ### Core SDK exports
 
@@ -101,6 +101,12 @@ The program stops here. The model then calls **native tools** through the harnes
 The distinction also applies to names. `measure` as a Native tool takes tool arguments. In a Hybrid program `measure(world,id)` takes an explicit world, so the same function can inspect several candidate worlds before the model stages anything.
 
 ## Which memory to use
+
+The [Hybrid launch](README.md#use-hybrid-in-studio) adds read-only, on-demand evidence in `/scene`. Use `brief.json` for confirmed instructions, `references.json` for marks, photo observations, estimates and pinned cameras, `chat.jsonl` for source messages and `revisions.jsonl` for snapshot IDs and reasons. A revision after the accepted base is redo history. Verify against `scene.json` before acting. These indexes are derived at first shell access and expire with the request. They omit raw run logs and prior voxel arrays.
+
+Direct Hybrid keeps a temporary exchange archive in `/scene/history/` for the current request. The [window manager](src/agent/session-window.ts) uses the last reported prompt size plus an estimate of new content. One tool-free continuation counts against model replies. A renewal restores the original goal and constraints. The draft, tool budget and checkout stay live. The run records renewal position, reason and draft status. The controlled runners retain their own window settings.
+
+A suggested rule in `brief.json` **in the project store** is pending until player confirmation. The sandbox copy exposes only active entries. A replacement must still match the original target, scope and text. A direct player edit can change the scope. Undo applies to active instructions independently of proposals and scene revisions. Existing saved rules remain active.
 
 In Workspace, SDK-first and Hybrid, ordinary Scene builds and approved execution steps use the [coding workspace](src/agent/coding-workspace.ts) for general computation. Codex retains its ephemeral isolated thread with native host tools disabled. Every coding mode mounts the [Core SDK](src/agent/sdk/README.md) and a read-only draft. Hybrid and SDK-first also mount the [Extended SDK](src/agent/scene-sdk.md). Keep shell, Git, file reads and compilation inside Bubblewrap. Never evaluate workspace code or follow checkout symlinks on the host. File-based edits pass back through the same session locks, checkpoints, review and submission as normal edits. Existing watched checks still run. The Git head describes working files independently of the accepted snapshot. Recheck assumptions even if the revision number matches.
 

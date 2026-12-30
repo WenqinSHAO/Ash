@@ -1,6 +1,6 @@
 # What should Ash try next?
 
-**Updated · 30 December 2026.** Help a player turn an imperfect observation into a recognisable, editable voxel world. First improve how Ash carries evidence through a build. Keep local geometry work CPU-only. Consider hosted 3D generation later if it improves the final editable result. Keep pixel art, artistic departures and play central. The [retrospective](RETROSPECTIVE.md) explains the evidence. This page holds proposals. The [Studio guide](README.md) describes shipped behaviour.
+**Updated · 31 December 2026.** Help a player turn an imperfect observation into a recognisable, editable voxel world. First improve how Ash carries evidence through a build. Keep local geometry work CPU-only. Consider hosted 3D generation later if it improves the final editable result. Keep pixel art, artistic departures and play central. The [retrospective](RETROSPECTIVE.md) explains the evidence. This page holds proposals. The [Studio guide](README.md) describes shipped behaviour.
 
 ## 1. Make the harness reliable across turns
 
@@ -8,7 +8,7 @@
 
 Follow the [three experiments in order](RETROSPECTIVE.md#next-experiments-in-order). Each comparison should preserve one reviewable goal, charge for preparation and check the draft independently.
 
-1. **Retrieve the right evidence after an edit.** Compare current chat and workspace access with a searchable record of player and agent changes. Test unchanged, unrelated, obstructed and undone scenes. Log exact source, revision, eye and what changed. The [historical replay](FIRST_WORLDS.md#plan-evidence-replay) shows where a local recheck could suffice.
+1. **Retrieve the right evidence after an edit.** Compare ordinary chat and workspace access against the [Hybrid history indexes](README.md#use-hybrid-in-studio) and test whether a more detailed change record earns its cost. Test unchanged, unrelated, obstructed and undone scenes. Log exact source, revision, eye and what changed. The [historical replay](FIRST_WORLDS.md#plan-evidence-replay) shows where a local recheck could suffice.
 2. **Measure the value of a focused survey.** Compare direct construction, saved program results, a checklist and a separate solution pass. Test transfer to another shape and a partly occluded reference. Add a specialist only if there is a specific remaining error to fix.
 3. **Test voluntary renewal during construction.** Keep evidence and budgets matched. Compare an uninterrupted build, a [prepared restart under pressure](RETROSPECTIVE.md#prepare-a-continuation-when-a-restart-is-unavoidable) and a continuously available handoff tool. Count repeated work and errors after each boundary.
 
@@ -19,7 +19,7 @@ Follow the [three experiments in order](RETROSPECTIVE.md#next-experiments-in-ord
 - **Check how Ash learns across turns.** Compare [the baseline](tests/calculation-guide-bench.mjs) and [recurrence replay](tests/repetition-bench.mjs) with similar builds by project and backend. In `npm run eval:history`, check `calculator.reuse` for early lookups and `calculator.refinement` for patches, rewrites, tests and changed results. Use `procedures[].otherRuns` to distinguish later use from testing. Did a revised helper improve a decision or reduce repeated work on another task? Track repeat errors and total model calls.
 - **Revisit review angles separately.** Top views won five of six historical dome edits at r89 even though a side view reveals the bell profile. Test complementary silhouette and clearance views against the current colour comparison. Include apartment occlusion and figure poses. Preserve the player's framing.
 - **Make long runs steerable.** Distinguish guidance delivered at a safe tool boundary from stopping and preserving work. Acknowledge receipt. Revalidate locks and snapshot on resume. Test stalled backends, output limits, abandoned drafts and divergent undo. Keep one writer and explicit review.
-- **Keep intent separate from scene history.** Follow the [observer replay](RETROSPECTIVE.md#what-should-ash-remember-from-a-player-message) with unseen reference corrections. Preserve player anchors and test whether a later build uses the right photo. Keep suggested rules out of the brief until confirmed. Use scene and revision queries for geometry and changes.
+- **Keep intent separate from scene history.** Follow the [observer replay](RETROSPECTIVE.md#what-should-ash-remember-from-a-player-message) with unseen reference corrections. Preserve player anchors and test whether a later build uses the right photo. Check whether players notice and correct pending Brief suggestions before confirming them. Use scene and revision queries for geometry and changes.
 - **Keep context selective.** Measure repeats and missed evidence before adding automatic compaction. Track follow-up accuracy, exceptions, unrelated context and peak request size. Let a player see and revise assumptions without exposing internal reasoning.
 
 ## 2. Start with one visible decision
