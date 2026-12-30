@@ -48,7 +48,7 @@ function parseArgs(argv: string[]): { project: string; port: number; mock: boole
           "  --port N             local port (default 4400)",
           "  --backend NAME       deepseek (direct, default), codex (login), codex-deepseek (API key)",
           "                       ASH_BACKEND, ASH_CODEX_BIN, ASH_CODEX_MODEL (gpt-6.3-astra, high)",
-          "  --workspace          experimental scene coding in Linux Bubblewrap with project Git",
+          "  --workspace          Workspace with Core SDK, Bubblewrap and project Git",
           "  --mock               use the scripted demo agent (no API key needed)",
           "",
           "DeepSeek environment: DEEPSEEK_API_KEY (required), DEEPSEEK_MODEL (default deepseek-flash —",
@@ -92,7 +92,7 @@ try {
   console.log(`Ash M1 app: ${app.url}`);
   console.log(`project: ${path.resolve(args.project)}`);
   console.log(`projects root: ${path.resolve(args.projectsRoot ?? path.dirname(path.resolve(args.project)))}`);
-  if(args.codingWorkspace && !args.mock)console.log("Scene coding workspace enabled (Bubblewrap + Git)");
+  if(args.codingWorkspace && !args.mock)console.log("Workspace enabled (Core SDK + Bubblewrap + Git)");
   console.log(`backend: ${backend}`);
   const problem=deepSeekKeyProblem();
   if (!args.mock && args.backend!=="codex" && problem) console.warn(problem);

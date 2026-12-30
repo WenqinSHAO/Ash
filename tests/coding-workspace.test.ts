@@ -1,15 +1,16 @@
 import {trials} from "../src/eval/coding.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
-import {existsSync,mkdtempSync,rmSync,writeFileSync} from "node:fs";
+import {existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {runAgentTurn} from "../src/agent/harness.ts";
 import {acceptAllRemaining} from "../src/agent/review.ts";
-import type {OpenAITool} from "../src/agent/tools.ts";
+import {buildToolSchemas,geographicTools,planTools,procedureTools,type OpenAITool} from "../src/agent/tools.ts";
+import {codingTools} from "../src/agent/coding-workspace.ts";
 import {ProjectStore} from "../src/store/project.ts";
 
-function turn(store:ProjectStore,calls:[string,object][],codingWorkspace:boolean|"sdk"=true) {
+function turn(store:ProjectStore,calls:[string,object][],codingWorkspace:boolean|"sdk"|"hybrid"=true) {
   let index=0;
   return runAgentTurn({store,userText:"Make one small blue cube.",codingWorkspace,client:{
     model:"fixture",backend:"test",nativeTools:codingWorkspace!=="sdk",
@@ -41,7 +42,7 @@ test("workspace tools are opt-in and legacy script calls cannot bypass the codin
   assert.match(run.toolCalls[0].error!,/unavailable/);
 });
 
-test("real Bash, SDK and Git persist across reviewed scene turns while host files stay outside",
+test("real Bash, Core SDK and Git persist across reviewed scene turns while host files stay outside",
   {skip:!existsSync("/usr/bin/bwrap")},async t=>{
   const root=mkdtempSync(join(tmpdir(),"ash-isolated-"));
   t.after(()=>rmSync(root,{recursive:true,force:true}));
@@ -100,7 +101,7 @@ JS`}],
   assert.equal(store.loadCurrentWorld().objects.blue.stats.voxels,8);
 });
 
-test("SDK compares layouts locally and stages only the chosen file through Studio",
+test("SDK-first compares layouts locally and stages only the chosen file through Studio",
   {skip:!existsSync("/usr/bin/bwrap")},async t=>{
   const root=mkdtempSync(join(tmpdir(),"ash-previews-"));
   t.after(()=>rmSync(root,{recursive:true,force:true}));
@@ -164,4 +165,49 @@ test("workspace file edits honour dry runs and check options exactly like inline
   assert.equal(c[2].resultText,c[1].resultText);
   assert.match(c[3].error!,/require dryRun/);
   assert.equal(c[4].resultText,c[1].resultText);
+});
+
+const contract=readFileSync(new URL("../CORE_CONTRACT.md",import.meta.url),"utf8");
+function catalogue(heading:string) {
+  const section=contract.split("### "+heading+"\n")[1]?.split("\n#")[0];
+  assert(section,"Missing catalogue: "+heading);
+  const names=section.split("\n").filter(row=>row.startsWith("| `")).map(row=>row.split("|")[1]).join(" ");
+  return [...names.matchAll(/`(\w+)`/g)].map(m=>m[1]).sort();
+}
+
+test("documented native menus match the union of eligible coding tools",()=>{
+  const schemas=[...buildToolSchemas(false),...procedureTools(true,false),...planTools(true),...geographicTools(false)];
+  const names=(sdkFirst:boolean)=>codingTools(schemas,sdkFirst).map(t=>t.function.name).sort();
+  assert.deepEqual(catalogue("Hybrid native tool catalogue"),names(false));
+  const subset=contract.split("**SDK-first subset.**")[1].split("\n\n")[0];
+  assert.deepEqual([...subset.matchAll(/`(\w+)`/g)].map(m=>m[1]).sort(),names(true));
+});
+
+test("documented SDK exports and tea example work in the Hybrid sandbox",
+  {skip:!existsSync("/usr/bin/bwrap")},async t=>{
+  const root=mkdtempSync(join(tmpdir(),"ash-contract-"));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const store=ProjectStore.open(root,{createIfMissing:true});
+  store.addRevision(trials.tea.world(1),{reason:"Cups on the table"});
+  const example=contract.split("### From a local experiment to a proposal")[1].split("```js\n")[1].split("```")[0];
+  const {run,error,proposalId}=await turn(store,[
+    ["bash",{command:`node --input-type=module <<'JS'
+import * as core from "/ash/sdk/index.mjs";
+import * as extended from "/scene/ash.mjs";
+console.log(JSON.stringify({core:Object.keys(core),extended:Object.keys(extended)}));
+JS`}],
+    ["bash",{command:"node --input-type=module <<'JS'\n"+example+"\nJS"}],
+    ["edit_scene",{file:"cup.json"}],
+    ["validate_scene",{support:true}],
+    ["render_view",{of:"draft",view:"top"}],
+    ["submit_proposal",{summary:"Move one cup"}]
+  ],"hybrid");
+  assert.equal(error,undefined);
+  for(const call of run.toolCalls)assert.equal(call.error,undefined,call.resultText);
+  const exports=JSON.parse(run.toolCalls[0].resultText!);
+  const core=catalogue("Core SDK exports");
+  assert.deepEqual(exports.core.sort(),core);
+  assert.deepEqual(exports.extended.sort(),[...core,...catalogue("Extended SDK exports")].sort());
+  assert(proposalId);
+  assert.deepEqual(store.loadCurrentWorld().instances,trials.tea.world(1).instances);
 });

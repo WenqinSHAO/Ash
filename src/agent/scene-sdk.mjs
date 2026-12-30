@@ -1,4 +1,4 @@
-// Installed for SDK and hybrid trials. The current draft and its locks are read-only.
+// Extended SDK for SDK-first and Hybrid. The current draft and its locks are read-only.
 import {readFileSync,writeFileSync} from "node:fs";
 import {applyPlacements} from "/ash/core/placements.ts";
 import {world} from "/ash/sdk/index.mjs";

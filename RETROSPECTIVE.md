@@ -33,14 +33,16 @@ The player has a **goal** and reviews a **proposal**. Ash may need many model re
 
 **Reading costs.** Peak input measures the size of the largest prompt. Total input sums all prompts, including cached prefixes. Uncached input and generated output contribute differently to the bill. A smaller peak can coexist with more total work. A draft can pass geometry checks and still be difficult for the player to judge.
 
-| Scene interface | How the agent works | What the comparison asks |
-|---|---|---|
-| **Native** (`baseline`) | Ash exposes scene operations as named tools such as `measure`, `probe` and `edit_scene`. The agent can write JavaScript voxel builders, run bounded calculations and save procedures. It has no shell or Git checkout. | How far can tailored tools and short scripts take us? |
-| **Workspace** | A smaller set of Ash tools plus isolated Bash, Python, Node and a persistent Git checkout. Code can read the scene, references and object sources and import Ash geometry functions from `/ash/sdk`. The agent can stage placements directly or from a file. | Can a familiar coding environment help the agent invent a method and reuse it? |
-| **SDK** | The same programming environment with fewer named tools to choose from. A short guide points to `/scene/ash.mjs`, which also provides placement previews and checked file export. The agent measures, validates and simulates in code. Placement edits go through a JSON file. | How much of the tool interface can become ordinary library calls? |
-| **Hybrid** | Workspace's tool menu plus the SDK placement functions and a short prompt hint. The agent can make a simple move directly, or test many candidates locally and stage the chosen one. | Can we keep direct actions convenient while making complex searches cheap to express? |
+A **native tool** is a named action the model asks Ash to perform. An **SDK function** is an ordinary JavaScript import used inside a Node program. Workspace, SDK-first and Hybrid all offer Bash, Python, Node, Git and the Core SDK. The historical identifier `sdk` means **SDK-first**, the trial with the smallest native menu.
 
-All three coding modes have built-in functions. The SDK experiment also changed the instructions and reduced the native menu. It kept a bridge for reading references, showing renders, staging changes and submitting proposals. A preview is private to the script. Staging changes the draft. Accepting changes updates the scene. A Git commit preserves files independently of all three.
+| Scene interface | Native tools | Programmatic access | Question |
+|---|---|---|---|
+| **Native** (`baseline`) | Standard Ash actions, including `measure`, `probe` and `edit_scene` | Voxel DSL and bounded `calculate` scripts, no shell | How far do specialized tools take us? |
+| **Workspace** (`workspace`) | Selected Ash actions plus coding tools | Core SDK at `/ash/sdk/index.mjs` | Can the agent write its own measurement method? |
+| **SDK-first** (`sdk`) | Minimal coding, image, plan and review tools. File-only placements. | Extended SDK at `/scene/ash.mjs` | What happens when we move more work into programs? |
+| **Hybrid** (`hybrid`) | Same menu as Workspace. Inline or file placements. | Same Extended SDK as SDK-first | Can we keep direct actions and use programmable placement previews? |
+
+The Extended SDK re-exports Core and adds `previewEdits` and `writeEdits`. In Hybrid the model can run a program that calls `probe` thousands of times. It must call the native `edit_scene` tool separately to stage a placement. A local preview, a Git commit, a staged draft and an accepted scene are distinct. [Full tool catalogue and example](CORE_CONTRACT.md#hybrid-tools-and-sdk-functions).
 
 **Conversation routes.** With direct DeepSeek, Ash sends each request, runs the tools and returns results to the model. With DeepSeek through Codex, a Codex app-server thread manages the conversation within the request and invokes the tools supplied by Ash. Both leave the scene, locks and review with Ash. “Codex” can also mean using an OpenAI model through that thread. The latter changes two variables at once.
 
@@ -61,22 +63,22 @@ For each proposal the evaluator reconstructs the draft and compares the pixels a
 
 **Why we tried it.** In Saint-Louis, before Ash offered scratch calculations, DeepSeek encoded 314 heights as rows of coloured voxels so it could read the numbers back. [Every value survived](FIRST_WORLDS.md#1-deepseek-made-a-calculator-out-of-coloured-voxels). JavaScript could express the computation. The object builder only accepted a voxel model as its result. That distinction matters when deciding what to expose.
 
-**Test 1 · What does a coding workspace buy?** We held the model family fixed, crossed Native and Workspace with two conversation routes and asked for the same tea arrangement and bell reconstruction, each followed by a revision. The tea tasks were exact everywhere. Direct DeepSeek with a workspace measured 86 image rows in Python, recovered all 20 bell diameters and tested three circle rules. The Native build missed the target widths by 2.8 voxels on average. The workspace also took 108 seconds for the tea requests versus 61 with Native.
+**Test 1 · What does a coding workspace buy?** We held the model family fixed, crossed Native and Workspace with two conversation routes and asked for the same tea arrangement and bell reconstruction, each followed by a revision. The tea tasks were exact everywhere. Direct DeepSeek with a workspace measured 86 image rows in Python, recovered all 20 bell diameters and tested three circle rules. The Native build missed the target widths by 2.8 voxels on average. Workspace also took 108 seconds for the tea requests versus 61 with Native.
 
 [Compare the four bell profiles and their revisions](docs/experiments/2026-12-30/bell.html) · [Route results and controls](#keep-the-model-and-the-conversation-loop-separate)
 
-**Test 2 · Could library functions replace more tools?** We gave direct DeepSeek the same six requests with Workspace and SDK. SDK reduced the first exchange and guide by 63%. It took 132 model calls versus 74 across the work. Both produced identical cup and sign arrangements. The SDK agent spent time searching the source for placement conventions and debugging camera units.
+**Test 2 · Could library functions replace more tools?** We gave direct DeepSeek the same six requests with Workspace and SDK-first. SDK-first reduced the first exchange and guide by 63%. It took 132 model calls versus 74 across the work. Both produced identical cup and sign arrangements. The SDK-first agent spent time searching the source for placement conventions and debugging camera units.
 
-The extra work sometimes revealed a better question. The SDK agent wrote a single command that ran 53,792 probes. Four rays through the pane centres looked fine. From a pedestrian’s eye only 30.8% of each outer pane was actually clear. That observation became the next experiment’s success criterion.
+The extra work sometimes revealed a better question. The SDK-first agent wrote a single command that ran 53,792 probes. Four rays through the pane centres looked fine. From a pedestrian’s eye only 30.8% of each outer pane was actually clear. That observation became the next experiment’s success criterion.
 
-[Move the pedestrian camera and compare the SDK results](docs/experiments/2026-12-30/sdk.html) · [Reproduce the interface trials](README.md#compare-the-coding-workspace)
+[Move the pedestrian camera and compare the SDK-first results](docs/experiments/2026-12-30/sdk.html) · [Reproduce the interface trials](README.md#compare-the-coding-workspace)
 
 <details>
-<summary>SDK measurements, camera debugging and why the exact bell score is ambiguous</summary>
+<summary>SDK-first measurements, camera debugging and why the exact bell score is ambiguous</summary>
 
-**30 December 2026 · Direct DeepSeek Flash · `1c654ad`.** One two-turn sequence per project and interface under `out/sdk-comparison`. All 12 proposals were accepted with every identity retained and no reported geometry issues. No intervention or duplicate turn appears in this sample. The SDK condition combined fewer native tools, different instructions and local placement simulation. The comparison cannot isolate those effects.
+**30 December 2026 · Direct DeepSeek Flash · `1c654ad`.** One two-turn sequence per project and interface under `out/sdk-comparison`. All 12 proposals were accepted with every identity retained and no reported geometry issues. No intervention or duplicate turn appears in this sample. The SDK-first condition combined fewer native tools, different instructions and local placement simulation. The comparison cannot isolate those effects.
 
-| Across six requests | Workspace | SDK |
+| Across six requests | Workspace | SDK-first |
 |---|---:|---:|
 | Initial dome instructions and tool schemas, plus one guide read (bytes) | 24,496 | 9,154 |
 | Elapsed seconds, tea / arcade / dome | 73 / 98 / 67 | 139 / 148 / 126 |
@@ -85,11 +87,11 @@ The extra work sometimes revealed a better question. The SDK agent wrote a singl
 | Tool calls / errors | 106 / 5 | 159 / 8 |
 | Cached input / uncached input / output tokens | 1,085,184 / 64,645 / 48,315 | 2,589,056 / 190,371 / 81,563 |
 
-Times sum rounded report rows. The [offline profile](README.md#compare-the-coding-workspace) measures a single initial exchange plus guide bytes. The SDK reduced that measure by 63% but accumulated 2.94 times the uncached input. Repeated context and cache misses matter. Three model requests in the SDK dome follow-up accounted for 54,104 of its 71,481 uncached input tokens. The records do not explain why those cache misses occurred. The earlier direct workspace dome alone took 160 seconds versus 67 here, a reminder to repeat matched runs.
+Times sum rounded report rows. The [offline profile](README.md#compare-the-coding-workspace) measures a single initial exchange plus guide bytes. SDK-first reduced that measure by 63% but accumulated 2.94 times the uncached input. Repeated context and cache misses matter. Three model requests in the SDK-first dome follow-up accounted for 54,104 of its 71,481 uncached input tokens. The records do not explain why those cache misses occurred. The earlier direct Workspace dome alone took 160 seconds versus 67 here, a reminder to repeat matched runs.
 
-**The SDK bell matched exactly because of a circle convention.** Both recovered the same 20 widths. Workspace used radius D/2. SDK chose (D−1)/2 and reproduced all 5,816 target voxels. Redrawing both with the same radius rule tied the two builds. After stretching, only two of 25 widths differed between agents. Using the target's radius rule on both profiles narrowed the local overlap gap from 89.4% versus 97.1% to 95.7% versus 97.1%. Workspace tracked the accepted stretch slightly more closely (0.29 versus 0.32 voxel mean width error). A higher score against the hidden ideal can reward an assumption the front image leaves open.
+**The SDK-first bell matched exactly because of a circle convention.** Both recovered the same 20 widths. Workspace used radius D/2. SDK-first chose (D−1)/2 and reproduced all 5,816 target voxels. Redrawing both with the same radius rule tied the two builds. After stretching, only two of 25 widths differed between agents. Using the target's radius rule on both profiles narrowed the local overlap gap from 89.4% versus 97.1% to 95.7% versus 97.1%. Workspace tracked the accepted stretch slightly more closely (0.29 versus 0.32 voxel mean width error). A higher score against the hidden ideal can reward an assumption the front image leaves open.
 
-**Check whether extra work changes a decision.** SDK dome follow-up `run-mya6p44v-33c9` tested hash `b7b266171e241948` at tool call 15 and staged that same hash at call 36. Local camera target 3.75 and scale 76 were interpreted in world units and pixels per world unit. Three single-colour images led to debugging and eventual correction to millimetres. In the first arcade turn, a wildcard read pulled binary voxels into text. In tea, the agent repeatedly searched source for placement and contact conventions. It used previewEdits in all four placement turns and staged one batch each. Both interfaces achieved the same tea and arcade placements and voxel contents. Saving files in every SDK turn did not make the follow-ups cheaper.
+**Check whether extra work changes a decision.** SDK-first dome follow-up `run-mya6p44v-33c9` tested hash `b7b266171e241948` at tool call 15 and staged that same hash at call 36. Local camera target 3.75 and scale 76 were interpreted in world units and pixels per world unit. Three single-colour images led to debugging and eventual correction to millimetres. In the first arcade turn, a wildcard read pulled binary voxels into text. In tea, the agent repeatedly searched source for placement and contact conventions. It used previewEdits in all four placement turns and staged one batch each. Both interfaces achieved the same tea and arcade placements and voxel contents. Saving files in every SDK-first turn did not make the follow-ups cheaper.
 
 </details>
 
@@ -121,7 +123,7 @@ Both agents rendered the deciding view and left the proposal at a default isomet
 | Urn · fresh checkout | 59 | 18 | 27 / 0 | 18,122 / 12,649 |
 | Urn · retained checkout | 43 | 18 | 20 / 3 | 15,306 / 8,373 |
 
-**Local simulation worked in both interfaces.** Hybrid kept the native tools and added a preview helper and hint. Ash used it in both turns. In `run-mya81tfw-4555` call 10, one shell command tested 12 rows × 4 panes × 336 rays. Workspace (`run-mya84a2r-ebcf`) achieved the same result by converting ground centres to millimetres and moving origins in its private scene copy. Both staged identical placements. Independent ray intersections with sign panels and posts agreed with Ash's voxel probes at all 12 positions.
+**Local simulation worked in both interfaces.** Hybrid kept the Workspace native tools and added the Extended SDK and a preview hint. Ash used it in both turns. In `run-mya81tfw-4555` call 10, one shell command tested 12 rows × 4 panes × 336 rays. Workspace (`run-mya84a2r-ebcf`) achieved the same result by converting ground centres to millimetres and moving origins in its private scene copy. Both staged identical placements. Independent ray intersections with sign panels and posts agreed with Ash's voxel probes at all 12 positions.
 
 The first straight-on placement left only 112/336 rays clear on each outer pane from the pedestrian eye. The largest passing Y was 1.3 m with 258/336 clear against 252 required. At 1.4 m only 239 cleared. These samples use each pane voxel centre, a different grid from the earlier arcade study. Both agents explained the threshold and rendered the right perspective. Both proposals nevertheless stored the default isometric angle. Neither reply linked the draft camera, and Hybrid cited a sandbox path. Changed perspective drafts receive no presentable view ID in `session.ts`, and the review angle picker uses orthographic candidates.
 
@@ -177,11 +179,11 @@ The first straight-on placement left only 112/336 rays clear on each outer pane 
 
 ## Keep the model and the conversation loop separate
 
-**Test · Does DeepSeek benefit from running through Codex?** Hold the interface fixed in the bell experiment. Compare the two Native rows, then the two Workspace rows. The direct route took less time on tea in both interfaces. Through Codex the workspace bell took 75 seconds versus 160 direct, with a larger profile error. Under Native the direct bell was both faster and slightly closer to the target.
+**Test · Does DeepSeek benefit from running through Codex?** Hold the interface fixed in the bell experiment. Compare the two Native rows, then the two Workspace rows. The direct route took less time on tea in both interfaces. Through Codex the Workspace bell took 75 seconds versus 160 direct, with a larger profile error. Under Native the direct bell was both faster and slightly closer to the target.
 
 **Decision.** Use the simpler direct route for reproducible Ash experiments and keep the provider replaceable. The results are mixed, and effort settings and workspace versions differed. We did not test a long-lived Codex thread. The [Cathedral photo comparison](FIRST_WORLDS.md#3-two-observers-saw-different-cathedrals) changed the model too. Its visual result cannot identify which conversation loop helped.
 
-**What “thin” means for Ash.** Let the model choose how to investigate and write its own code. Ash supplies trustworthy geometry queries, access to the relevant evidence and a safe path from draft to player review. This is a design hypothesis. The direct route still uses Ash’s own prompts, budgets and recovery logic. The SDK comparison shows why simply removing tools can increase work.
+**What “thin” means for Ash.** Let the model choose how to investigate and write its own code. Ash supplies trustworthy geometry queries, access to the relevant evidence and a safe path from draft to player review. This is a design hypothesis. The direct route still uses Ash’s own prompts, budgets and recovery logic. The SDK-first comparison shows why simply removing tools can increase work.
 
 [Compare all four bell profiles](docs/experiments/2026-12-30/bell.html) · [Reproduce the four configurations](README.md#compare-the-coding-workspace)
 
@@ -195,11 +197,11 @@ The first straight-on placement left only 112/336 rays clear on each outer pane 
 <details>
 <summary>Depth ambiguity, accidental repeat, excluded runs and limits</summary>
 
-**The front was exact and the depth was ambiguous.** Both workspace agents measured the coloured silhouette with Python. Direct DeepSeek recovered the correct layer counts from 86 image rows and tested three ways to rasterise a circle. Its first build matched all 20 diameters and reproduced the reference PNG byte for byte at the same camera. For a width of 31 it sampled a radius of 15.5, while the hidden target used 15. That choice explains all 672 extra voxels across the cap. A single frontal silhouette supports both. The Codex workspace version narrowed too early despite measuring the same pixels.
+**The front was exact and the depth was ambiguous.** Both Workspace agents measured the coloured silhouette with Python. Direct DeepSeek recovered the correct layer counts from 86 image rows and tested three ways to rasterise a circle. Its first build matched all 20 diameters and reproduced the reference PNG byte for byte at the same camera. For a width of 31 it sampled a radius of 15.5, while the hidden target used 15. That choice explains all 672 extra voxels across the cap. A single frontal silhouette supports both. The Codex Workspace version narrowed too early despite measuring the same pixels.
 
 **The follow-up showed what survived a turn.** Direct DeepSeek committed the editable cap, tests and a rationale. It reread those files and redistributed the layers in 39 seconds. It had left the image extraction code in shell commands. Reusing an object and transferring the measurement method to a different object remain separate questions. All four routes preserved their own accepted profiles within half a voxel on average, including the less accurate initial shapes.
 
-**An accidental repeat tested restraint.** Between the two direct workspace dome requests, the player repeated prompt one. Ash rebuilt the same hash, left revision 3 and Git head `7eff949` unchanged and declined to submit an empty proposal. This cost 62 seconds and 27 calls. Count this separately when judging the cost of ordinary use.
+**An accidental repeat tested restraint.** Between the two direct Workspace dome requests, the player repeated prompt one. Ash rebuilt the same hash, left revision 3 and Git head `7eff949` unchanged and declined to submit an empty proposal. This cost 62 seconds and 27 calls. Count this separately when judging the cost of ordinary use.
 
 **Reading the numbers.** The [trial report](README.md#compare-the-coding-workspace) reads the original proposals. Local roots were `out/direct-control` and `out/coding-trials`. The table sums rounded times and usage over the four matched accepted requests per route. It excludes the repeat, three failed startup attempts on the older baseline dome and arcade, which lacked direct counterparts. One completed sequence per condition, different effort settings, earlier workspace tooling on the Codex route and a clean synthetic image limit the inference. It cannot establish a general model ranking or predict performance on the cathedral photographs.
 

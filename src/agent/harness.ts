@@ -1113,7 +1113,7 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
           result=await coding.stage(argsObj);
         } else if (coding && name==="edit_scene" && (coding.sdk || argsObj.file!==undefined)) {
           if(coding.sdk && (argsObj.file===undefined || Object.keys(argsObj).some(k=>k!=="file")))
-            throw Error("SDK mode accepts only file. Simulate with previewEdits first.");
+            throw Error("SDK-first accepts only file. Simulate with previewEdits first.");
           if(argsObj.ops!==undefined)throw Error("Supply either file or ops.");
           const {file,...options}=argsObj;
           result=await session.execute(name,{...options,ops:await coding.placements(file)});

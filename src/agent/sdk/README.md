@@ -1,4 +1,4 @@
-# Ash in Bash
+# Core SDK · Workspace, SDK-first and Hybrid
 
 Each command starts in /work with a fresh /tmp. Use Node .mjs, node --test,
 Python stdlib, grep and Git. No network. Save reusable code, tests and brief
@@ -23,7 +23,7 @@ console.log(voxelSlice(world.objects[first.objectId],"z",0));
 JS
 ```
 
-Frequently used SDK signatures
+Frequently used Core SDK signatures
 
 - measure(world, instanceId) returns min, max and size in metres. Use an instance
   ID string, e.g. first.id. A model can have several placements.
@@ -31,8 +31,8 @@ Frequently used SDK signatures
   voxel. Check hit, instanceId and localVoxel. For sightlines use target minus
   eye as direction. Specify the eye and what must be visible.
 - validateScene(world, world, {scope:"scene",support:true}) scans the current
-  scene. Check complete and existing issues. Use validate_scene in Studio to
-  compare the staged draft with the accepted scene.
+  scene. Check complete and existing issues. In Workspace and Hybrid call
+  validate_scene to compare the staged draft with the accepted scene.
 - renderWorld(world,{camera:"front",size:[480,360]}) returns width, height,
   pixels. Camera target and scale use world units and pixels per world unit.
   readPlanPixels(pngBuffer) returns {width,height,data} with RGBA byte data.
@@ -44,8 +44,12 @@ within 1024 × 1024 and 2 MiB. Use render_view for reviewable scene views.
 Use /ash/DSL_REFERENCE.md to build a model. Copy a source to /work or write
 a generator emitting a self-contained DSL body. Test with runScript(source,
 {name,seed,density}) from the SDK. Then build_object({file:"body.js",name:"slug",
-density:20}) or use objectId instead of name for replacement. edit_scene accepts
-ops directly or file:"placements.json" containing the JSON array of ops in
-metres. A successful stage refreshes /scene on the next command. Local edits
-to the SDK's in-memory world are private experiments. Submit the staged draft
-through submit_proposal for user review. Git history is independent of acceptance.
+density:20}) or use objectId instead of name for replacement. In Hybrid and
+SDK-first, /scene/ash.mjs re-exports Core and adds previewEdits and writeEdits.
+SDK calls run locally. Ask Ash to stage a JSON array of operations in metres
+with edit_scene({file:"placements.json"}). Workspace and Hybrid also take
+inline ops. SDK-first requires a file.
+
+A successful stage refreshes /scene on the next command. Local edits to the
+SDK's in-memory world are private experiments. Submit the staged draft through
+submit_proposal for user review. Git history is independent of acceptance.

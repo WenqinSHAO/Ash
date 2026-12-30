@@ -4,7 +4,7 @@
 
 ## 1. Make the harness reliable across turns
 
-**Hybrid is the main design direction.** Keep common studio actions directly callable and let the agent compose local computations in a persistent checkout. Keep the provider and tool interface independent. Use direct DeepSeek Flash for automated comparisons and reserve changes to the studio launch default for a separate decision.
+**[Hybrid](CORE_CONTRACT.md#hybrid-tools-and-sdk-functions) is the main design direction.** Keep the Workspace native tools and the Extended SDK. Use direct tools to stage and review changes, and programs in the persistent checkout for repeated local measurements and simulation. Keep the provider and tool interface independent. Use direct DeepSeek Flash for automated comparisons and reserve changes to the studio launch default for a separate decision.
 
 Follow the [three experiments in order](RETROSPECTIVE.md#next-experiments-in-order). Each comparison should preserve one reviewable goal, charge for preparation and check the draft independently.
 

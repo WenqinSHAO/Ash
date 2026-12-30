@@ -27,6 +27,21 @@ npm run app -- --project projects/myworld --backend codex
 - Codex uses the local CLI login (`codex login`), `gpt-6.3-astra` and high reasoning effort. Override with `ASH_CODEX_BIN` or `ASH_CODEX_MODEL`. Each request starts a fresh thread. Both providers can use saved photos and cached maps. Codex lacks web search, URL import and new map downloads in Ash.
 - **Projects** creates and switches worlds. `--projects-root` changes the folder listed, `--port` changes the server port. Use one server per project. Back up the entire project folder, including its revisions, object blobs, references, chats, runs and workspace. `projects/` is ignored by Git. Treat projects and scripts as trusted local content.
 
+## Which tools can the agent use?
+
+The provider and the Scene interface are separate choices. **Native tools** are model requests handled by Ash. **SDK functions** are JavaScript imports a program can call repeatedly on a local snapshot. All three coding modes give the model Bash, Python, Node and a persistent Git checkout.
+
+| Interface | Native tool menu | SDK available in Node | Placement input |
+|---|---|---|---|
+| Native (`baseline`, normal app) | Standard Ash tools and bounded scripting | None | Inline |
+| Workspace (`workspace`, app with `--workspace`) | Selected Ash tools and coding tools | Core SDK | Inline or file |
+| SDK-first (`sdk` trial) | Minimal set for coding, images, staging and review | Extended SDK including Core | File only |
+| Hybrid (`hybrid` study) | Same menu as Workspace | Extended SDK including Core | Inline or file |
+
+**Hybrid example.** The model requests one `bash` call. Its Node program imports `previewEdits` and `probe` from `/scene/ash.mjs`, tries twelve sign positions and saves the best one as JSON. The model calls `edit_scene` to stage it, checks the draft with `validate_scene` and `render_view`, then calls `submit_proposal`. Only the player accepts the geometry. A Git commit saves the program independently.
+
+[Complete Hybrid catalogue, SDK exports and worked example](CORE_CONTRACT.md#hybrid-tools-and-sdk-functions) · [Why we kept both paths](RETROSPECTIVE.md#give-the-model-a-programming-environment-and-keep-direct-actions)
+
 ## Compare recovery and prepared handoffs under context pressure
 
 The [market square study](RETROSPECTIVE.md#prepare-a-continuation-when-a-restart-is-unavoidable) uses the Linux coding workspace below. It runs **three paid DeepSeek Flash builds concurrently**, on identical synthetic projects. Use a new directory each time. If you already export `DEEPSEEK_API_KEY`, omit the inline assignment.
@@ -74,7 +89,7 @@ Check the final row and geometry issues first. Compare the **sum** of both split
 
 ## Test placement previews and reuse of saved code
 
-The [earlier SDK comparison](RETROSPECTIVE.md#give-the-model-a-programming-environment-and-keep-direct-actions) suggested two questions. Does local simulation help when the agent keeps its native tools? Do saved files help it measure a different shape? These trials use **DeepSeek direct** and the existing Linux workspace requirements below. Run one turn at a time. Both launchers use one terminal for two local Studios. Only sending a prompt uses provider credits.
+The [earlier SDK-first comparison](RETROSPECTIVE.md#give-the-model-a-programming-environment-and-keep-direct-actions) suggested two questions. Does local simulation help when the agent keeps its native tools? Do saved files help it measure a different shape? These trials use **DeepSeek direct** and the existing Linux workspace requirements below. Run one turn at a time. Both launchers use one terminal for two local Studios. Only sending a prompt uses provider credits.
 
 ### 1. Compare interfaces and build the shared example
 
@@ -95,7 +110,7 @@ Open [Workspace](http://127.0.0.1:4414) and [Hybrid](http://127.0.0.1:4415). The
 | 4 | Workspace · Street | Follow-up |
 | 5 | In Hybrid, open Projects → Shapes | Load prompt + ref |
 
-The second street request checks visibility at eye level. Hybrid has the same native tools as Workspace plus access to local placement previews. Optional control for routine placement, adding four requests, is **Tea table** in both Studios. Do it before turn 5. After accepting the Shapes cap, stop the servers with **Ctrl+C**.
+The second street request checks visibility at eye level. Hybrid has the same native tools as Workspace and adds the Extended SDK’s placement previews and checked file export. Optional control for routine placement, adding four requests, is **Tea table** in both Studios. Do it before turn 5. After accepting the Shapes cap, stop the servers with **Ctrl+C**.
 
 ### 2. Compare retained and fresh files
 
@@ -124,9 +139,9 @@ The [bell comparison](RETROSPECTIVE.md#keep-the-model-and-the-conversation-loop-
 
 | Arm | How the agent works | Local Studio |
 |---|---|---|
-| `baseline` | Native Ash tools and the existing calculator | [4411](http://127.0.0.1:4411) |
-| `workspace` | Native tools plus Bash, Python, Node, Git and engine functions | [4412](http://127.0.0.1:4412) |
-| `sdk` | [Workspace functions](src/agent/scene-sdk.md) for inspection, simulation and checks. Studio handles images, staging and proposal review. Limited to trial tasks. | [4413](http://127.0.0.1:4413) |
+| `baseline` | Native · standard Ash tools and bounded scripting | [4411](http://127.0.0.1:4411) |
+| `workspace` | Workspace · selected native tools and the [Core SDK](src/agent/sdk/README.md) | [4412](http://127.0.0.1:4412) |
+| `sdk` | SDK-first · minimal native tools and the [Extended SDK](src/agent/scene-sdk.md). Placements require a JSON file. | [4413](http://127.0.0.1:4413) |
 
 Use the same fresh trial root and provider in separate terminals. The first launch prepares all nine projects. To prepare them offline first, run `ASH_TRIAL_ROOT=out/sdk-comparison npm run trials -- prepare` once. Existing two-arm roots remain readable.
 
@@ -137,14 +152,14 @@ ASH_TRIAL_ROOT=out/sdk-comparison npm run trials -- sdk tea deepseek
 
 1. In both Scene composers choose **1 · Load prompt + ref**. Send when ready. Each real turn consumes provider usage. Keep camera, backend and guidance matched.
 2. Review the two drafts. If usable, accept all on each side and send **2 · Follow-up**. Record any intervention. A partial acceptance or custom correction changes the starting conditions.
-3. Switch projects to compare **Bell tower** (profile from one image, then stretch) and **Arcade** (window sightlines). Repeat with another unused root. The optional baseline uses the same launch syntax.
+3. Switch projects to compare **Bell tower** (profile from one image, then stretch) and **Arcade** (window sightlines). Repeat with another unused root. The optional Native trial (`baseline`) uses the same launch syntax.
 4. Use the same root for `npm run trials -- report` and `npm run trials -- visual`. The latter writes `dome-comparison.html`. Inspect the actual commands and results in each project's `runs/` to judge reuse. A Git commit saves code independently of review, rejection and undo. Only accepting a proposal changes the scene.
 
 The report scores exact pixel matches where either the draft or the target changed from the previous ideal. One angle is held out. For dome edits, `idealWidthVox` measures average absolute width error against the hidden target in 10 cm voxels. `widthErrorVox` compares the follow-up with the accepted profile stretched to 25 layers, interpolating with aligned endpoints. `capIoUPct` measures local occupied voxel intersection over union on matching grids. It ignores pose and colour. Check those in the renders.
 
 `npm run trials -- profile` measures first-request instructions and schemas offline for each adapter. `withGuide` adds one read of the corresponding workspace guide. These byte counts exclude user context, images and subsequent exchanges. Compare wall time, errors, model calls and provider-reported cached input, uncached input and output in the live report. Total tokens include repeated context.
 
-For another project add `--workspace` to the normal app command. This experiment requires Linux, Bubblewrap with user namespaces, Git, Bash, Python 3 and Node 24+. Startup checks the runtime. Commands have no network, run for up to 25 seconds and can persist files only in the project's `coding/` checkout. Work there can pass between Codex and DeepSeek by switching **Assistant** between turns. Each selected provider may see workspace data through tool calls. Keep secrets out of it. Use trusted local projects and monitor disk usage. The sandbox limits individual files and commands, with no total disk or memory quota. Planning-only turns, reference inspection and the single-model editor retain their existing specialized tools. Web tools are disabled for the workspace launch.
+For another project add `--workspace` to the normal app command to select Workspace with the Core SDK. Hybrid is available through the study runners. This experiment requires Linux, Bubblewrap with user namespaces, Git, Bash, Python 3 and Node 24+. Startup checks the runtime. Commands have no network, run for up to 25 seconds and can persist files only in the project's `coding/` checkout. Work there can pass between Codex and DeepSeek by switching **Assistant** between turns. Each selected provider may see workspace data through tool calls. Keep secrets out of it. Use trusted local projects and monitor disk usage. The sandbox limits individual files and commands, with no total disk or memory quota. Planning-only turns, reference inspection and the single-model editor retain their existing specialized tools. Web tools are disabled for the workspace launch.
 
 ## Make one change
 
@@ -184,6 +199,7 @@ Choose the action again to commit. A copy shares its model. **Delete** removes t
 
 | If you want to… | Start here |
 | --- | --- |
+| Check what the model can call directly or import in code | [Hybrid catalogue](CORE_CONTRACT.md#hybrid-tools-and-sdk-functions) |
 | Understand the harness decisions and compare experiments | [Harness retrospective](RETROSPECTIVE.md) |
 | Explore the first projects and tool usage | [First worlds and tool audit](FIRST_WORLDS.md) |
 | Discuss the next experiment | [Roadmap](ROADMAP.md) |

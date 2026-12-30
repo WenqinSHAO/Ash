@@ -1,4 +1,9 @@
-# Ash scene SDK
+# Extended SDK · SDK-first and Hybrid
+
+/scene/ash.mjs re-exports the Core SDK from /ash/sdk/index.mjs and adds
+previewEdits and writeEdits. SDK functions run locally. Native tools are
+separate requests to Ash. SDK-first requires a file for edit_scene. Hybrid
+also accepts inline ops and offers validate_scene for the staged draft.
 
 Run Node modules in /work. Use Python for images if helpful. Commands start
 fresh, with no network. Commit reusable files here. Read the current draft
@@ -36,4 +41,4 @@ if (report.complete && !report.counts.introduced) writeEdits("layout.json",ops);
   shellPath under /scene/renders/ for this turn. Local renderWorld(world,
   {camera:"front",size:[480,360]}) returns a frame for encodePng(frame).
   readPlanPixels(pngBuffer) returns width, height and RGBA bytes in data.
-  SDK exports the actual engine functions from /ash/core/*.ts.
+  Core SDK functions come from /ash/core/*.ts and /ash/dsl/sandbox.ts.

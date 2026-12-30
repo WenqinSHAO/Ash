@@ -103,7 +103,8 @@ if(turns) {
     backend,codingWorkspace:action==="sdk"?"sdk":action==="workspace",
     trialPrompts:Object.fromEntries(Object.entries(trials).map(([id,t])=>[id,t.prompts])),
   });
-  console.log(action,trials[id].name,backend,app.url);
+  const label={baseline:"Native",workspace:"Workspace",sdk:"SDK-first"}[action];
+  console.log(label,trials[id].name,backend,app.url);
   console.log("Use Projects to switch cases. Load prompt 1, send, inspect and accept before prompt 2.");
   console.log("Real model usage starts when you send. Use the same provider for all arms.");
   for(const signal of ["SIGINT","SIGTERM"] as const)process.once(signal,()=>void app.close());

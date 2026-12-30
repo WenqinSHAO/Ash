@@ -6377,7 +6377,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     trials.hidden = !prompts || state.chatTab !== "scene" || !!state.composerTarget;
     trials.replaceChildren();
     if (!trials.hidden) {
-      trials.append(guide ? guide.label+" · " : state.data.codingWorkspace==="sdk" ? "SDK trial  " : state.data.codingWorkspace ? "Workspace trial  " : "Baseline trial  ");
+      trials.append(guide ? guide.label+" · " : state.data.codingWorkspace==="sdk" ? "SDK-first trial  " : state.data.codingWorkspace==="hybrid" ? "Hybrid trial  " : state.data.codingWorkspace ? "Workspace trial  " : "Native trial  ");
       let available = true;
       if (guide) {
         const revision = state.data.project.currentRevision;

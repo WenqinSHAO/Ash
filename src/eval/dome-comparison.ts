@@ -14,7 +14,7 @@ export function domeComparison(examples:DomeExample[]) {
       const rect=(width:number,color:string)=>`<rect x="${-width/2}" y="${-z-1}" width="${width}" height="1" fill="${color}"/>`;
       return `<g><title>Layer ${z+1} · built ${+a.toFixed(2)} · goal ${+b.toFixed(2)}</title>${rect(Math.max(a,b),a>b?"#d85537":"#e7b243")}${rect(Math.min(a,b),"#14665e")}</g>`;
     }).join("");
-    return `<article><header><b>${arm==="baseline"?"Baseline":arm==="sdk"?"SDK":"Workspace"}</b> <small>TURN ${turn}</small></header>
+    return `<article><header><b>${arm==="baseline"?"Native":arm==="sdk"?"SDK-first":"Workspace"}</b> <small>TURN ${turn}</small></header>
       <svg viewBox="${-extent/2} ${-height} ${extent} ${height+1}" aria-label="Centred front widths by layer">
         ${rows}<path stroke="#fefff6" stroke-width=".08" stroke-dasharray=".35 .4" d="M0 0 V-${height}"/>
       </svg><footer><strong>${err===undefined?"Height mismatch":err.toFixed(2)+" vox"}</strong> ${err===undefined?"":"average width error"} · ${actual.length} layers</footer></article>`;

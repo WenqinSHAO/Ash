@@ -18,16 +18,101 @@ Keep player instructions in the [Studio guide](README.md), open questions in the
 4. [Plans](src/agent/plan.ts) organize separate turns. Split before editing. A checkpoint is private. [Recovery](src/agent/recovery.ts) verifies active plan, step, run, snapshot and locks before restoring it. Ordinary prose promising a later submission cannot restore a draft.
 5. [DeepSeek](src/agent/deepseek.ts) can batch calls. [Codex](src/agent/codex.ts) uses an ephemeral app-server thread with Ash tools. Compare completed work and model wait separately from dispatch count. Preserve explicit provider choice and report failures.
 
-### Which memory to use
+## Hybrid tools and SDK functions
 
-With `--workspace`, ordinary Scene builds and approved execution steps use the [coding workspace](src/agent/coding-workspace.ts) for general computation. Codex retains its ephemeral isolated thread with native host tools disabled. The mounted [SDK](src/agent/sdk/README.md) exposes the engine and a read-only draft. Keep shell, Git, file reads and compilation inside Bubblewrap. Never evaluate workspace code or follow checkout symlinks on the host. File-based edits pass back through the same session locks, checkpoints, review and submission as normal edits. Existing watched checks still run. The Git head describes working files independently of the accepted snapshot. Recheck assumptions even if the revision number matches.
+A **native tool** is a named action the model asks Ash to run. The harness returns its result to the conversation. An **SDK function** is an ordinary JavaScript import the agent calls inside its own Node program. The program can loop over thousands of candidates in one `bash` call and print only the useful results. It has no direct connection to the live tool dispatcher. Python can read the scene files, write JSON or run Node to use the same SDK.
+
+| Interface | Native tools for a Scene build | JavaScript library in the coding workspace | How to stage placements |
+|---|---|---|---|
+| **Native** (`baseline`) | Scene tools, object DSL and bounded `calculate` scripts | No shell or mounted SDK | `edit_scene` with inline operations |
+| **Workspace** (`workspace`) | The Hybrid catalogue below | Core SDK | Inline operations or JSON file |
+| **SDK-first** (`sdk`) | Minimal menu listed below | Extended SDK, including Core | JSON file only |
+| **Hybrid** (`hybrid`) | The catalogue below | Extended SDK, including Core | Inline operations or JSON file |
+
+The three coding modes include isolated Bash, Python, Node and a persistent Git checkout. **Workspace and Hybrid have the same direct tools. SDK-first and Hybrid have the same programmatic functions.** SDK-first also changes the guidance and placement schema. The CLI and saved runs retain the original identifiers. These interfaces are independent of whether Ash or Codex runs the model conversation. Codex host tools are a separate concept.
+
+**Why Hybrid keeps both paths.** Use the SDK for loops, temporary worlds and tests whose intermediate results can stay local. Keep a direct tool when the model needs a Studio image, player selection, authoritative draft check or a change that Ash must record. Overlap is useful when the question changes. For example, `validateScene(world, candidate, ...)` asks whether a hypothetical move adds a problem. The native `validate_scene` checks the actual draft in the session. In the [street comparison](RETROSPECTIVE.md#give-the-model-a-programming-environment-and-keep-direct-actions), one command tested 12 rows × 4 panes × 336 rays before staging the chosen row.
+
+### Hybrid native tool catalogue
+
+This is the union of tools eligible for ordinary Scene builds and approved execution steps. The [harness](src/agent/harness.ts) narrows the [coding tool catalogue](src/agent/coding-workspace.ts) for the current request. The model sees only the tools currently offered.
+
+| Native tools | Why the model calls Ash directly |
+|---|---|
+| `bash`, `view_image`, `build_object` | Run an isolated command, return a PNG to the model or stage a model from a DSL file. |
+| `query_scene`, `inspect_object`, `inspect_selection`, `list_parts` | Resolve identities and inspect the scene, an existing model, a player selection or named parts. Object and selection inspection require corresponding context. |
+| `edit_scene`, `organize_scene`, `annotate_parts` | Stage placement changes, propose regions or collections and record selectable parts against a model version. |
+| `validate_scene`, `render_view`, `present_view`, `submit_proposal` | Check the session draft against its base, inspect a Studio render, offer an inspected **base** view in chat or send a draft for player review. |
+| `scene_lighting` | Inspect fixtures and control the Studio lighting preview. |
+| `read_reference`, `reference_geometry`, `compare_reference` | Retrieve reference images and use Ash’s image measurements and comparisons. Direct DeepSeek sees the latter two after a reference is available to the model. |
+| `query_map`, `align_map`, `compare_map` | Query, register and check geographic evidence when the request or saved map enables it. |
+| `read_history`, `remember_instruction` | Retrieve earlier chat or record an explicit ongoing instruction. Instruction capture is unavailable during approved step execution. |
+| `plan_tasks`, `refine_step`, `read_artifact`, `save_artifact` | Propose a plan when permitted, split an eligible step or exchange evidence in a plan. The four actions have different availability. |
+
+**SDK-first subset.** The eligible tools are `bash`, `view_image`, `build_object`, `read_reference`, `render_view`, `edit_scene`, `submit_proposal`, `plan_tasks`, `refine_step` and `read_artifact`.
+
+Planning-only turns, reference inspection, step splitting and the object editor have specialized menus. Web tools are disabled for coding launches. The experimental `handoff` tool belongs only to a [context study](RETROSPECTIVE.md#prepare-a-continuation-when-a-restart-is-unavoidable).
+
+### Core SDK exports
+
+Import from [`/ash/sdk/index.mjs`](src/agent/sdk/index.mjs) in any coding mode. The module loads the current draft from the read-only `/scene` mount. Model scripts and voxel arrays load on demand. Treat the snapshot as immutable. The following exports operate locally, even when they share names or implementation with Native tools.
+
+| Exports | What the program can do |
+|---|---|
+| `world`, `measure`, `probe`, `profile`, `voxelSlice`, `instanceBoundsMetres` | Inspect the snapshot, measure bounds and gaps, cast rays, trace a section or read a local voxel plane. In Hybrid, call these in code. There is no direct `measure` or `probe` tool. |
+| `placementContacts`, `validateScene` | Check contact, support and intersections on a local candidate before staging. |
+| `runScript`, `renderWorld`, `renderObject`, `encodePng`, `readPlanPixels` | Test DSL source, render local frames and work with PNG data. A local render has no Studio view ID. |
+| `createWorld`, `addObject`, `placeInstance`, `makeObjectVersion`, `computeStats`, `hashVoxels` | Build and inspect private test worlds. Changing one cannot update the session draft. |
+| `rotatedDims`, `localToWorldOffset`, `worldToLocalVector`, `worldToLocalPoint`, `instanceScale`, `instanceAABB`, `unionAABB`, `topSurfaceZ`, `YAW_VALUES`, `DEFAULT_DENSITY` | Convert coordinate frames, compute bounds and inspect model conventions. |
+
+### Extended SDK exports
+
+Import from [`/scene/ash.mjs`](src/agent/scene-sdk.mjs) in **Hybrid** or **SDK-first**. It re-exports the entire Core SDK and adds two functions.
+
+| Exports | What the program can do |
+|---|---|
+| `previewEdits` | Apply up to 60 placement operations to a local candidate using Ash’s anchor, rotation and lock rules. The result shares model data with the input. |
+| `writeEdits` | Check the serialized operations with the same placement rules against the mounted draft and write a JSON file in `/work`. Collision and support validation remain separate. |
+
+### From a local experiment to a proposal
+
+For example, the model can call `bash` to run this Node module on the tea fixture. It reads a cup’s position, simulates a move and writes the candidate only if the check completes with no new issues.
+
+```js
+import {world, measure, previewEdits, validateScene, writeEdits} from "/scene/ash.mjs";
+const id = "cup-1";
+const {min, max} = measure(world, id);
+const at = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, min[2]];
+at[1] += 0.05;
+const ops = [{op:"move", instanceId:id, at}];
+const candidate = previewEdits(world, ops);
+const check = validateScene(world, candidate, {support:true});
+if (!check.complete || check.counts.introduced) throw Error("Check candidate");
+writeEdits("cup.json", ops);
+console.log("Ready to stage cup.json");
+```
+
+The program stops here. The model then calls **native tools** through the harness.
+
+1. `edit_scene({file:"cup.json"})` stages the batch. Hybrid can alternatively pass `ops` directly. The next shell command sees the updated snapshot.
+2. In Hybrid, `validate_scene({support:true})` checks the draft against the accepted base. `render_view({of:"draft",view:"top"})` returns the Studio image. A model file follows the same review path via `build_object`.
+3. `submit_proposal` requests review. The player decides which geometry changes to accept. Git commits preserve the agent’s working files independently of review, rejection and undo.
+
+The distinction also applies to names. `measure` as a Native tool takes tool arguments. In a Hybrid program `measure(world,id)` takes an explicit world, so the same function can inspect several candidate worlds before the model stages anything.
+
+## Which memory to use
+
+In Workspace, SDK-first and Hybrid, ordinary Scene builds and approved execution steps use the [coding workspace](src/agent/coding-workspace.ts) for general computation. Codex retains its ephemeral isolated thread with native host tools disabled. Every coding mode mounts the [Core SDK](src/agent/sdk/README.md) and a read-only draft. Hybrid and SDK-first also mount the [Extended SDK](src/agent/scene-sdk.md). Keep shell, Git, file reads and compilation inside Bubblewrap. Never evaluate workspace code or follow checkout symlinks on the host. File-based edits pass back through the same session locks, checkpoints, review and submission as normal edits. Existing watched checks still run. The Git head describes working files independently of the accepted snapshot. Recheck assumptions even if the revision number matches.
 
 | Lifetime | Mechanism | Recheck |
 | --- | --- | --- |
-| One calculation or turn | `calculate` runs a bounded program. Use `scene.result` for previous results. | Query allowance, result size, world being inspected |
-| Later plan steps | [Workspace](src/agent/workspace.ts) stores keyed measurements, provenance and report pages. Save accepted measurements before editing. | Snapshot, dependencies and staleness. Read the relevant rows beyond the summary. |
-| A repeated computation | [Versioned procedures](src/agent/procedures.ts) can return values, checks or candidate batches. Save in plan scope first. | Inputs, saved version and scope. Inspect a simulation before staging it. Normal review still applies. |
+| Between commands and requests | The coding checkout at `/work` holds scripts, tests and Git history. Shell state and `/tmp` reset between commands. | Read the current draft before reusing a result. |
+| One calculation or turn in Native | `calculate` runs a bounded program. Use `scene.result` for previous results. | Query allowance, result size, world being inspected |
+| Later plan steps | The [plan artifact store](src/agent/workspace.ts) stores keyed measurements, provenance and report pages. Save accepted measurements before editing. | Snapshot, dependencies and staleness. Read the relevant rows beyond the summary. |
+| A repeated computation in Native | [Versioned procedures](src/agent/procedures.ts) can return values, checks or candidate batches. Save in plan scope first. | Inputs, saved version and scope. Inspect a simulation before staging it. Normal review still applies. |
 | Ongoing intent | User brief, reference guidance, corrections and accepted scene semantics | Explicit exceptions, source identity and scope |
+
+The plan artifact store is separate from the coding checkout. The following `calculate` and `procedures` examples apply to Native builds. In Hybrid use the SDK and save reusable programs in `/work`.
 
 For a plan handoff, the index favours previous attempts and named artifacts. Only the beginning of a fresh summary goes into the prompt. Search with `read_artifact({find})`, then use `{id,find}` to page matching keys or values. A direct read returns the full summary and source run. Manual saves made with draft changes or during proposal revision stay provisional even after review.
 
