@@ -2686,3 +2686,89 @@ test("Ash fits a portrait lens from a delivered perspective and presents at the 
   assert.equal(fit.points[2].first.id,"chair#1");
   assert.equal(result.run.presentation?.views[0].camera.width,270);
 });
+
+test("a step can hand off a method before it repeats, then test and reuse a parameterized version",async()=>{
+  const store=tempStore(), plan=workPlan(store);
+  const step=(index:number,client:ScriptedClient)=>runAgentTurn({store,userText:plan.request.text,planStep:{planId:plan.id,index},client});
+  const code="const scratchSpan=scene.measure([0,0,0],[3,4,0]); return scratchSpan.distance;";
+  const audit=await step(0,new ScriptedClient([
+    {name:"calculate",args:{code,summary:"Measure corner diagonals in m. Replace fixed endpoints."}},
+    {name:"calculate",args:{code:"throw Error('failed')",summary:"ignore broken example"}},
+    "Surveyed."
+  ]));
+  assert.equal(store.procedures().length,0);
+  plan.steps[0]={status:"done",runId:audit.runId};
+  store.savePlan(plan);
+  const client=new ScriptedClient([
+    {name:"procedures",args:{action:"read",id:"repeat:1"}},
+    {name:"calculate",args:{use:"repeat:1"}},
+    {name:"calculate",args:{code:"return scene.measure(params.a,params.b).distance;",params:{a:[0,0,0],b:[3,4,0]},
+      saveAs:"diagonal",summary:"Distance in metres between two world points a and b"}},
+    {name:"calculate",args:{use:"diagonal@1",params:{a:[0,0,0],b:[5,12,0]}}},
+    "Checked."
+  ]);
+  const build=await step(1,client);
+  const context=firstUserText(client.seen[0]);
+  assert.match(context,/Measure corner diagonals.*repeat:1/);
+  assert.doesNotMatch(context,/scratchSpan|ignore broken example/);
+  assert.equal(build.run.sceneContext?.calculationLead,"repeat:1");
+  const calls=build.run.toolCalls;
+  assert.equal(JSON.parse(calls[0].resultText!).text,code);
+  assert.match(calls[1].error!,/Unknown procedure/);
+  assert.equal(JSON.parse(calls[2].resultText!).value,5);
+  assert.equal(JSON.parse(calls[3].resultText!).value,13);
+  plan.steps[1]={status:"done",runId:build.runId};
+  store.savePlan(plan);
+  const verify=new ScriptedClient([
+    {name:"procedures",args:{action:"read",id:"repeat:1"}},
+    {name:"calculate",args:{use:"diagonal@1",params:{a:[0,0,0],b:[8,15,0]}}},"Done."
+  ]);
+  const check=await step(2,verify);
+  assert.match(firstUserText(verify.seen[0]),/diagonal@1.*"paramKeys":\["a","b"\]/);
+  assert.doesNotMatch(firstUserText(verify.seen[0]),/scratchSpan|Measure corner diagonals/);
+  assert.ok(check.run.toolCalls[0].error);
+  assert.equal(JSON.parse(check.run.toolCalls[1].resultText!).value,17);
+  const outside=new ScriptedClient(["Done."]);
+  await runAgentTurn({store,userText:"What is here?",client:outside});
+  assert.doesNotMatch(firstUserText(outside.seen[0]),/scratchSpan|diagonal@1|Measure corner diagonals/);
+});
+
+test("a recurring method appears before coding, with distinct same-plan examples only on request",async()=>{
+  const store=tempStore(),plan=workPlan(store);
+  const step=(index:number,client:ScriptedClient)=>runAgentTurn({store,userText:plan.request.text,planStep:{planId:plan.id,index},client});
+  const scan=(x:number)=>({name:"calculate",args:{code:`const probesFromEarlier=[];
+    for (let i=0;i<16;i++){
+      const ray=scene.probe([${x},i/20,2],[0,0,-1],3);
+      if(ray.hit)probesFromEarlier.push([i,ray.position[2],ray.objectId]);
+    }
+    return probesFromEarlier;`}});
+  const first=await step(0,new ScriptedClient([scan(.2),scan(.3),"Measured."]));
+  assert.equal(first.run.status,"ok");
+  plan.steps[0]={status:"done",runId:first.runId};
+  store.savePlan(plan);
+  const second=await step(1,new ScriptedClient([scan(.4),"Verified."]));
+  assert.equal(second.run.sceneContext?.calculationLead,undefined);
+  assert.equal(JSON.parse(second.run.toolCalls[0].resultText!).reuseHint.turns,2);
+  plan.steps[1]={status:"done",runId:second.runId};
+  store.savePlan(plan);
+  const client=new ScriptedClient([
+    {name:"procedures",args:{action:"list",topic:"probe"}},
+    {name:"procedures",args:{action:"read",id:"repeat:1"}},
+    {name:"procedures",args:{action:"list",topic:"invalid"}},
+    "Checked."
+  ]);
+  const third=await step(2,client);
+  const context=firstUserText(client.seen[0]);
+  assert.match(context,/probe in 3 programs across 2 turns/);
+  assert.doesNotMatch(context,/probesFromEarlier|repeat:1/);
+  assert.equal(third.run.sceneContext?.calculationLead,"probe");
+  const calls=third.run.toolCalls;
+  assert.equal(JSON.parse(calls[0].resultText!).examples.length,1);
+  assert.doesNotMatch(calls[0].resultText!,/probesFromEarlier/);
+  assert.equal(JSON.parse(calls[1].resultText!).text,scan(.4).args.code);
+  assert.match(calls[2].error!,/scene query/);
+  assert.equal(store.procedures().length,0);
+  const other=new ScriptedClient([{name:"procedures",args:{action:"list",topic:"probe"}},"Checked."]);
+  const outside=await runAgentTurn({store,userText:"What can I measure?",client:other});
+  assert.deepEqual(JSON.parse(outside.run.toolCalls[0].resultText!).examples,[]);
+});

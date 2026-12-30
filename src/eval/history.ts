@@ -13,7 +13,7 @@ const stackMethods = ["set","get","clear","fillLayer","box","sphere","ellipsoid"
   "cone","stamp","rect","circle","ellipse","line","polygon","mirrorX","mirrorY","mirrorZ"] satisfies (keyof StackBuilder)[];
 
 const emptyCount=()=>({calls:0,errors:0,runs:0,runsWithError:0,runsWithLaterSuccess:0});
-type Run = Pick<RunRecord,"id"|"backend"|"model"|"status"|"createdAt"|"toolCalls">;
+type Run = Pick<RunRecord,"id"|"backend"|"model"|"status"|"createdAt"|"toolCalls"|"sceneContext">;
 type Saved = Pick<Procedure,"id"|"planId"|"runId"|"watched"|"kind">;
 type Project = {name:string; runs:Run[]; procedures:Saved[]; proposals:Pick<ProposalRecord,"status"|"supersededBy">[]};
 
@@ -48,11 +48,26 @@ function calculatorHistory(runs:Run[]) {
   const counts=()=>({errors:0,withNext:0,nextSameCategory:0});
   const categories={missingField:counts(),nonFinite:counts(),queryLimit:counts(),legacyAmbiguous:counts()};
   const help={index:0,example:0,failed:0,followingCalculations:0,followingErrors:0};
+  const reuse={starts:0,readAtStart:0,readLater:0,scratchReads:0,saves:0,savesAfterRead:0};
   let calls=0,errors=0;
   for(const run of runs) {
+    const lead=run.sceneContext?.calculationLead;
+    if(lead)reuse.starts++;
+    let readLead=false,readScratch=false,calculated=false;
     let previous:ReturnType<typeof counts>|undefined, pendingHelp=false;
     for(const t of run.toolCalls) {
-      const args=t.arguments as {action?:unknown;topic?:unknown}|null;
+      const args=t.arguments as {action?:unknown;topic?:unknown;id?:unknown;saveAs?:unknown}|null;
+      if(t.name==="procedures" && !t.error && args) {
+        if(lead && !readLead && (args.action==="read" && args.id===lead || args.action==="list" && args.topic===lead)) {
+          if(calculated)reuse.readLater++;
+          else reuse.readAtStart++;
+          readLead=true;
+        }
+        if(args.action==="read" && typeof args.id==="string" && args.id.startsWith("repeat:") && !readScratch) {
+          reuse.scratchReads++;
+          readScratch=true;
+        }
+      }
       if(t.name==="procedures" && args?.action==="api") {
         if(t.error)help.failed++;
         else {
@@ -62,6 +77,11 @@ function calculatorHistory(runs:Run[]) {
         }
       }
       if(t.name!=="calculate")continue;
+      calculated=true;
+      if(!t.error && args?.saveAs) {
+        reuse.saves++;
+        if(readScratch)reuse.savesAfterRead++;
+      }
       calls++;
       if(t.error)errors++;
       if(pendingHelp) {
@@ -82,7 +102,7 @@ function calculatorHistory(runs:Run[]) {
       previous=category;
     }
   }
-  return {calls,errors,help,categories};
+  return {calls,errors,help,categories,reuse};
 }
 
 export function auditHistory(projects:Project[]) {

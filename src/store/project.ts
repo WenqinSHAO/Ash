@@ -151,6 +151,7 @@ export interface RunRecord {
     briefBytes?: number;
     contextBytes?: number;
     workspaceBytes?: number;
+    calculationLead?: string;
     historyBytes?: number;
     referenceBytes?: number;
     alignmentBytes?: number;

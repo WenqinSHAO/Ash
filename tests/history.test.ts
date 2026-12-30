@@ -40,6 +40,18 @@ test("calculator history distinguishes ambiguous errors and counts follow-ups wi
   assert.deepEqual(data.categories.legacyAmbiguous,{errors:1,withNext:0,nextSameCategory:0});
 });
 
+test("count a method lookup once per run and distinguish early inspection from later reads",()=>{
+  const read={name:"procedures",arguments:{action:"read",id:"repeat:1"},index:0,ms:0};
+  const save={name:"calculate",arguments:{saveAs:"survey"},index:1,ms:0};
+  const run={id:"one",createdAt:"now",model:"m",backend:"b",status:"ok" as const,
+    sceneContext:{version:"test",overviewBytes:0,models:0,placements:0,groups:0,calculationLead:"repeat:1"}};
+  const data=auditHistory([{name:"a",procedures:[],proposals:[],runs:[
+    {...run,toolCalls:[read,read,save]},
+    {...run,id:"two",toolCalls:[{...read,error:"failed"},save,read,{...save,error:"failed"}]}
+  ]}]).calculator;
+  assert.deepEqual(data.reuse,{starts:2,readAtStart:1,readLater:1,scratchReads:2,saves:2,savesAfterRead:1});
+});
+
 test("history audit does not initialise projects or disclose prompts or bodies",()=>{
   const root=mkdtempSync(join(tmpdir(),"ash-history-"));
   try {

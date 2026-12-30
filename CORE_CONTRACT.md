@@ -37,6 +37,14 @@ In `calculate`, check `scene.probe(...).hit` before using the first surface. Use
 
 `procedures({action:"api"})` lists available signatures. Add `topic:"profile"` for one [worked example](src/agent/calculation-guide.ts). Geographic inspections allow scratch calculations and method help only. A calculated value, saved observation and proposed edit have separate lifetimes.
 
+### Carry a method to another turn
+
+Before writing a survey loop, check `procedures({action:"list",topic:"probe"})` or another query name. It returns matching saved helpers and up to four distinct scratch examples. Use `procedures({action:"read",id})` for the code. A `repeat:` ID is read-only and local to this turn. No historical program runs automatically.
+
+- If another step will need a technique, add a short `summary` to a standalone scratch calculation. Explain its purpose and fixed assumptions. The next plan turn can see the latest eligible note, up to 160 characters. Use an artifact for observations that require freshness checks.
+- [Recurrence detection](src/agent/repetition.ts) looks back up to six turns and 48 eligible programs in the same scope. An intentional handoff takes precedence over a single method count. Similar code can also prompt a comparison while working. A lexical match cannot establish that two tasks share a solution.
+- For recurring work, extract a helper with explicit `params`, `saveAs` and units in its summary. Test a different input with `calculate({use:"name@1",params})` on current geometry. Promote beyond the plan only after checking what assumptions still hold.
+
 ## What the camera proves
 
 - [Viewport](src/app/viewport.ts), [renderer](src/core/render.ts) and [selection](src/agent/selection.ts) must agree on camera, projection, clipping, resolution, snapshot and displayed review side. Discard out-of-order frames. Hold the camera fixed for a comparison. Diff describes visible pixels. Check the operation list for hidden changes.

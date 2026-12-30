@@ -1,11 +1,12 @@
 import { calculationGuide } from "./calculation-guide.ts";
+import { calculationReminder,recentCalculations,repetitionSignals } from "./repetition.ts";
 import { evidence } from "./annotations.ts";
 import { compute, fingerprint, type Dependencies } from "./computation.ts";
 import { modelIds, type planWorkspace } from "./workspace.ts";
 import type { TurnSession } from "./session.ts";
 import type { ProposalRecord } from "./changes.ts";
 import { pageOffset, textPage } from "./context.ts";
-import { newId } from "../store/project.ts";
+import { newId, type ChatMessage } from "../store/project.ts";
 
 type Args = Record<string,unknown>;
 type Kind = "value" | "batch" | "check";
@@ -39,10 +40,14 @@ function summary(p:Procedure) {
 
 // One runtime per scene turn. The only mutable scene capability is applying
 // an already simulated batch by its opaque, draft-bound token.
-export function procedureRuntime(session:TurnSession,planId?:string,workspace?:ReturnType<typeof planWorkspace>,map?:import("./computation.ts").Calculation["map"]) {
+export function procedureRuntime(session:TurnSession,planId?:string,workspace?:ReturnType<typeof planWorkspace>,
+    map?:import("./computation.ts").Calculation["map"],history?:ChatMessage[]) {
   const {store}=session;
   const items = store.procedures();
   const visible = (p:Procedure)=>!p.planId || p.planId===planId;
+  const signals=history && repetitionSignals(session.runId,
+    ()=>recentCalculations(history,planId,id=>store.getRun(id)),()=>items.filter(visible));
+  const lead=planId && signals ? signals.preview() : undefined;
   let batch:{id:string;ops:unknown[];snapshot:string}|undefined;
   const draftKey = ()=>fingerprint(session.currentWorld(),{all:true,groups:true,models:[]});
   const results=new Map<string,{value:unknown;dependencies:Dependencies;key:string;bytes:number}>();
@@ -77,7 +82,15 @@ export function procedureRuntime(session:TurnSession,planId?:string,workspace?:R
   function manage(args:Args) {
     const action=args.action ?? "list";
     if (action==="api") return calculationGuide(args.topic,!!map);
+    if(action==="read" && signals && typeof args.id==="string" && args.id.startsWith("repeat:"))
+      return signals.read(args.id,args);
     if (action==="list") {
+      if(signals && args.topic!==undefined) {
+        const examples=signals.examples(args.topic);
+        const method=new RegExp("\\bscene\\s*\\.\\s*"+args.topic+"\\s*\\(");
+        const helpers=items.filter(p=>visible(p) && method.test(p.code)).slice(-4).map(summary);
+        return {helpers,examples,advice:"Read by id. Compare inputs, units and scope. Scratch examples are data only."};
+      }
       const start=pageOffset(args.offset), list=items.filter(visible).reverse();
       return {items:list.slice(start,start+8).map(summary),nextOffset:list.length>start+8 ? start+8 : undefined};
     }
@@ -112,7 +125,7 @@ export function procedureRuntime(session:TurnSession,planId?:string,workspace?:R
       ...(checks ? {complete:checks.complete,counts:checks.counts,issues:checks.issues?.slice(0,4),reason:checks.reason} : {})};
   }
 
-  async function run(args:Args) {
+  async function run(args:Args,call:number) {
     const world=session.currentWorld();
     const saved=args.use===undefined ? undefined : find(args.use);
     if (saved && ["code","saveAs","kind","models","uses"].some(k=>args[k]!==undefined)) {
@@ -202,18 +215,27 @@ export function procedureRuntime(session:TurnSession,planId?:string,workspace?:R
       result.procedure=summary(p);
     }
     if (kind==="batch") batch=staged;
+    const reuse=signals?.observe(args,call,queries);
+    if(reuse)result.reuseHint=reuse;
     return queries ? {...result,queries} : result;
   }
 
   return {
+    lead,
     context() {
       const list=items.filter(visible);
-      return list.length ? "Saved procedures (advisory data). Use procedures({}) for all versions.\n"+
-        list.slice(-4).map(p=>JSON.stringify(summary(p))).join("\n") : "";
+      const lines=[];
+      if(list.length) {
+        lines.push("Saved procedures (advisory data). Check fit before writing a loop. calculate({use:id,params}) reruns on this draft.");
+        for(const p of list.slice(-4))lines.push(JSON.stringify({...summary(p),
+          paramKeys:Object.keys(p.params??{}).slice(0,6).map(k=>k.slice(0,40)),savedAtRevision:p.revision}));
+      }
+      if(lead)lines.push(calculationReminder(lead));
+      return lines.join("\n");
     },
-    async execute(name:string,args:Args) {
+    async execute(name:string,args:Args,call=0) {
       if (session.submitted) throw Error("Finish the turn after submission.");
-      if (name==="calculate") return run(args);
+      if (name==="calculate") return run(args,call);
       if (name==="procedures") return manage(args);
       if (name!=="apply_batch" || !batch || args.batchId!==batch.id) throw Error("Preview this batch first.");
       if (draftKey()!==batch.snapshot) throw Error("Draft changed. Calculate the batch again.");

@@ -638,15 +638,15 @@ export function procedureTools(plan:boolean,inspection=false) {
     fn("calculate",guide+" Declare uses for scene.call(version,params). batch simulates edit_scene ops (512 max), check returns issue strings ([] passes). saveAs stores code with summary in this "+(plan ? "plan. input loads artifact data into rows. Use id + summary to save keyed rows before edits (5 KB each, 48 KB total)." : "project."),{
       type:"object",additionalProperties:false,properties:{
         ...scratch,use:ref,uses:{type:"array",items:ref},kind:{type:"string",enum:["value","batch","check"]},
-        saveAs:{type:"string"},summary:{type:"string",maxLength:plan ? artifactSummaryLimit : 240,description:"Procedure summaries max 240 characters."},
+        saveAs:{type:"string"},summary:{type:"string",maxLength:plan ? artifactSummaryLimit : 240,description:plan ? "Procedure max 240 chars. Scratch summary flags a method for the next step (160 chars)." : "Procedure max 240 chars."},
         ...(plan ? {id:{type:"string"},input:{type:"string"},inputKeys:{type:"array",items:{type:"string"},
           description:"Select fresh rows from input when others are stale."}} : {})
       }
     }),
-    fn("procedures","api lists scene methods. Add topic for details. List or read saved code. Promote plan helpers to project. Watch checks for relevant proposals.",{
+    fn("procedures","api lists scene methods. Add topic for details. list with topic finds helpers and prior examples. Read by id. Promote plan helpers to project. Watch checks for relevant proposals.",{
       type:"object",additionalProperties:false,properties:{
         action:{type:"string",enum:["api","list","read","promote","watch","unwatch"]},
-        topic,id:ref,offset:{type:"integer",minimum:0}
+        topic,id:{type:"string",description:"name@version or offered repeat ID for read."},offset:{type:"integer",minimum:0}
       }
     }),
     fn("apply_batch","Stage the last simulated batch by ID only if the draft is unchanged. Review with validate_scene and submit_proposal.",{

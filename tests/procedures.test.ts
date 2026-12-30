@@ -306,3 +306,33 @@ test("one local slice per plane respects xyz indexing and model dependencies",as
   await assert.rejects(run("return scene.slice('lamp','y',1)"),/0 to 0/);
   await assert.rejects(run("return scene.slice('lamp',2,0)"),/fixed local axis/);
 });
+
+test("repeated scans offer scoped source, prefer saved versions and leave one-off queries alone",async()=>{
+  const store=fixture(),session=turn(store);
+  const runtime=procedureRuntime(session,"survey",undefined,undefined,[]);
+  const scan=(x:number,key:string)=>`const ${key}=[];
+    for (let i=0;i<16;i++){
+      const ray=scene.probe([${x},i/20,2],[0,0,-1],3);
+      if(ray.hit)${key}.push([i,ray.position[2],ray.objectId]);
+    }
+    return ${key};`;
+  const calculate=(code:string,call:number)=>runtime.execute("calculate",{code},call) as Promise<any>;
+  for(let i=1;i<=3;i++)assert.equal((await calculate("return scene.instances().length;",i)).reuseHint,undefined);
+  assert.equal((await calculate(scan(.1,"row"),4)).reuseHint,undefined);
+  const second=await calculate(scan(.2,"samples"),5);
+  assert.equal(second.reuseHint.method,"probe");
+  assert.equal(second.reuseHint.similarPrograms,2);
+  assert.equal(second.reuseHint.queries,16);
+  assert.equal((await calculate(scan(.3,"again"),6)).reuseHint,undefined);
+  const earlier=await runtime.execute("procedures",{action:"read",id:second.reuseHint.read}) as any;
+  assert.equal(earlier.text,scan(.1,"row"));
+  assert.equal(earlier.call,4);
+  assert.equal(store.procedures().length,0);
+  await runtime.execute("calculate",{code:scan(.1,"row"),saveAs:"scan",summary:"Test a row"});
+  const next=procedureRuntime(turn(store),"survey",undefined,undefined,[]);
+  for(let i=0;i<2;i++) {
+    const result=await next.execute("calculate",{code:scan(.4+i/10,"heights")},i+1) as any;
+    assert.equal(result.reuseHint?.read,i===0?"scan@1":undefined);
+  }
+  await assert.rejects(next.execute("procedures",{action:"read",id:second.reuseHint.read}),/offered this turn/);
+});
