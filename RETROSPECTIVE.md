@@ -20,6 +20,7 @@ A **harness** is the software around the model. It provides tools, decides what 
 |---|---|---|
 | **Use direct DeepSeek Flash with Ash’s own loop for controlled trials.** Keep Codex available. | [The same model through two routes](#keep-the-model-and-the-conversation-loop-separate) showed no consistent advantage to an extra harness. | The routes differed in effort and tooling. A stronger visual model is a separate choice. |
 | **At a forced restart, let the outgoing agent prepare the continuation.** Preserve the draft, files and evidence. | [Market square](#prepare-a-continuation-when-a-restart-is-unavoidable) took 72 replies to recover unaided and 42 in the revised handoff run. | The uninterrupted build took 29. How often is any restart worthwhile? |
+| **Keep player intent distinct from scene state.** Test an observer for reference notes. | [The photo replay](#what-should-ash-remember-from-a-player-message) found 13 additional facts. The observer also promoted a one-off edit into a standing rule. | Can a later build use the correct reference without inheriting a stale instruction? |
 | **Skip recurring votes on whether to start fresh.** | No early handoffs under the small window. With ample room, [12 of 12 initial votes](#can-the-model-choose-a-useful-restart) kept the journal. | Can a model recognize a useful boundary for itself during a real build? |
 | **Test a focused survey subtask first.** Save measurements when they are made. | [The separate solution pass](#does-solving-the-survey-first-pay-for-itself) used 29% less output overall with the full journal still present. | Did specialization, the solved numbers or a checklist help? Would a separate specialist add anything? |
 
@@ -350,6 +351,28 @@ Three otherwise exact drafts missed both eye positions by 35 cm, half the arcade
 **Limits and decision.** One sample per cell, one layout, a synthetic journal and an explicit retrieval path. No geometry miss in any full-history condition, including both middle placements at both lengths. The archive error is consistent with confusion between episodes. This study cannot isolate a lost-in-the-middle effect. Keep normal context generous. Try a short, source-linked record of completed measurements at a natural transition, with a precise site ID and coordinate frame. Preserve access to the full survey. Hold off on adding a recurring decision call to Studio.
 
 </details>
+
+## What should Ash remember from a player message?
+
+**Keep the reason and a link to the evidence.** The current scene answers “which doors are open?” Revision records answer “which doors changed?” Neither tells Ash “keep these doors open for every future edit.” Only the last statement belongs in a standing brief. A temporary request stays with the current task. A handoff can point to the revision, program or check and say what remains uncertain. Avoid maintaining a second description of the world in prose.
+
+**Historical check, local only.** Across fixed snapshots of the apartment and Saint-Louis, the current photo parser found notes for 23 and 4 distinct references respectively, including 14 and 4 with anchors. In 71 and 147 linked runs, the building agents saved zero and four instructions. All four were project-wide. One message yielded both a long-term fidelity goal and a complaint about raised road paint. The latter might only concern the current draft. Tool availability varied over time. These counts describe the records and cannot measure recall.
+
+**Controlled comparison.** [Inspect all 28 messages and surviving quotes](docs/experiments/2026-12-30/intent.html) · [Test cases and scoring](src/eval/intent.ts). We wrote synthetic examples with eight ongoing instructions and 28 photo facts, including cases where nothing should be saved. Both model paths saw one message, available reference IDs, four possible scopes and an existing project lighting rule. We ran direct DeepSeek Flash once per path per case, alternating order. No player data went to the provider.
+
+| Method | Intended rules found | Extra rules | Photo facts found | Input / output tokens |
+|---|---:|---:|---:|---:|
+| Ash photo parser alone | — | — | 15/28 | 0 / 0 |
+| Parser plus an isolated decision with the native `remember_instruction` tool | 8/8 | 8 | 15/28 | 14,018 / 8,295 |
+| Read-only observer with no tools, returning quotes for rules and photos | 8/8 | 1 | 26/28 | 9,650 / 7,032 |
+
+**How to read it.** A match required the right scope and replacement ID or the right reference and field, plus a distinguishing phrase. We compared proposed tool arguments without executing them. Checks discarded three native suggestions and one observer suggestion before scoring. The native control isolates the decision with only one tool available. Its prompt differs from the observer’s and from a full build. Its token count does not measure the cost of remembering something during construction. A separate observer would add a call, here a median of 1.21 seconds. No calls failed.
+
+- **Scope and duration are independent.** The observer treated “Open every door in the project” as permanent. The native control spread a roof reference instruction across all four scopes. Exact quotes prove what was said. They cannot establish how long it should apply. Keep suggestions reviewable, local exceptions local and replacements explicit.
+- **The largest gain was interpreting the photos.** The observer added seven links explaining which images to use for what, three viewing directions and three descriptions of camera origins. The parser can retain the original words even when it lacks a structured field. A quoted doorway is still only a clue to camera position. Neither path produced extra photo fields in this sample.
+- **The parser caught the two observer misses**, a seated posture and night lighting. After seeing the results, we replayed a policy that keeps existing fields and fills only gaps on messages with references. It covered 28/28 facts from 14 observer calls (4,915 input and 5,317 output tokens). This reuses the same answers. It needs independent confirmation.
+
+**Decision.** Leave Studio unchanged. Test photo suggestions first on unseen conversations with corrections and multiple similar sites. Check whether the builder actually picks the intended evidence later. Keep source message IDs and distinguish a player’s observation from an inferred pose. A scene edit or an accepted proposal alone should never create a standing preference.
 
 ## Next experiments in order
 

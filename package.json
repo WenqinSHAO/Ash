@@ -15,6 +15,7 @@
     "trials": "node src/cli/trials.ts",
     "sessions": "node src/cli/sessions.ts",
     "choice": "node src/cli/choice.ts",
+    "intent": "node src/cli/intent.ts",
     "eval:project": "node src/cli/eval-project.ts",
     "app": "node src/cli/app.ts"
   },

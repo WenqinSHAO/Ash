@@ -42,6 +42,15 @@ The provider and the Scene interface are separate choices. **Native tools** are 
 
 [Complete Hybrid catalogue, SDK exports and worked example](CORE_CONTRACT.md#hybrid-tools-and-sdk-functions) · [Why we kept both paths](RETROSPECTIVE.md#give-the-model-a-programming-environment-and-keep-direct-actions)
 
+## Replay player instructions and reference notes
+
+The [intent study](RETROSPECTIVE.md#what-should-ash-remember-from-a-player-message) is separate from Studio. `node tests/intent-bench.mjs` reads local apartment and Saint-Louis records offline when available. The commands below use synthetic examples only. Use a fresh directory for `run` (56 paid DeepSeek Flash calls, up to four concurrent). `report` regenerates `review.html` and `report.json` offline.
+
+```bash
+DEEPSEEK_API_KEY="$DS_API_KEY" ASH_TRIAL_ROOT=out/intent-a npm run intent -- run
+ASH_TRIAL_ROOT=out/intent-a npm run intent -- report
+```
+
 ## Compare recovery and prepared handoffs under context pressure
 
 The [market square study](RETROSPECTIVE.md#prepare-a-continuation-when-a-restart-is-unavoidable) uses the Linux coding workspace below. It runs **three paid DeepSeek Flash builds concurrently**, on identical synthetic projects. Use a new directory each time. If you already export `DEEPSEEK_API_KEY`, omit the inline assignment.

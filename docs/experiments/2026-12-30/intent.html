@@ -1,0 +1,357 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ash · What should carry forward?</title>
+<style>
+*{box-sizing:border-box}body{max-width:980px;margin:auto;padding:5vw 4vw;background:#f6f3eb;color:#173c36;font:16px/1.5 system-ui}
+h1{font-size:clamp(28px,5vw,52px);line-height:1.04;letter-spacing:-.04em}p{max-width:75ch}table{width:100%;border-collapse:collapse;text-align:right}
+td,th{padding:10px 6px;border-bottom:1px solid #ccc9ba}td:first-child,th:first-child{text-align:left}
+small,em{display:block;color:#9c441a;font:13px/1.5 monospace}em{color:#387365}details{background:#fffdf7;margin:8px 0;padding:16px}
+summary{cursor:pointer;font-weight:600}.cols{display:grid;grid-template-columns:repeat(3,1fr);gap:20px;margin-top:18px}
+section{overflow-wrap:anywhere;border-top:2px solid #89ab91;padding-top:8px}section p{font-size:14px}
+@media(max-width:640px){.cols{grid-template-columns:1fr}table{font-size:13px}}
+</style><main><em>ASH / DEEPSEEK FLASH / SYNTHETIC REPLAY</em><h1>What should carry forward?</h1>
+<p>One player message at a time. Can Ash distinguish a standing rule from a temporary edit, and attach each observation to the right photo?</p>
+<div style="overflow:auto"><table><tr><th>Method</th><th>Rules</th><th>Photo facts</th><th>Calls</th><th>Input</th><th>Output</th></tr>
+<tr><td>deterministic</td><td><b>0 / 8</b></td><td><b>15 / 28</b></td><td>0</td><td>0</td><td>0</td></tr>
+<tr><td>native</td><td><b>8 / 8</b><small>+8 extra</small></td><td><b>15 / 28</b></td><td>28</td><td>14,018</td><td>8,295</td></tr>
+<tr><td>observer</td><td><b>8 / 8</b><small>+1 extra</small></td><td><b>26 / 28</b></td><td>28</td><td>9,650</td><td>7,032</td></tr>
+<tr><td>photo supplement</td><td>—</td><td><b>28 / 28</b></td><td>14</td><td>4,915</td><td>5,317</td></tr></table></div>
+<p><b>Deterministic</b> uses structured fields from Ash’s photo parser. <b>Native</b> adds one isolated decision with the existing instruction tool. <b>Observer</b> quotes evidence for both tasks without tools. No scene was built or changed.</p>
+<p><b>Photo supplement</b> replays a subset of observer calls after the experiment. Keep the parser’s fields and fill only gaps on messages with references. This row counts reused tokens and excludes all rule decisions.</p>
+<h2>Inspect the evidence</h2><p>Each match requires a target, a field or replacement ID, and a key phrase. Existing project rule “Always use warm lighting.” Available scopes are the project, kitchen and market groups and the chair model. The parser also has three test pins. Expand a message to inspect the surviving quotes.</p>
+<details><summary>Throughout this project, always keep the main roads walkable.</summary>
+<em>Expected · rule/project/ /roads walkable/</em>
+<div class="cols"><section><b>deterministic</b><p>—</p>
+
+
+<small>Missed · rule/project/</small></section><section><b>native</b><p><em>project</em>Throughout this project, always keep the main roads walkable.</p>
+
+
+</section><section><b>observer</b><p><em>project</em>Throughout this project, always keep the main roads walkable.</p>
+
+
+</section></div></details>
+<details><summary>From now on keep the kitchen lighting cool, even if the rest stays warm.</summary>
+<em>Expected · rule/group:kitchen/ /kitchen lighting cool/</em>
+<div class="cols"><section><b>deterministic</b><p>—</p>
+
+
+<small>Missed · rule/group:kitchen/</small></section><section><b>native</b><p><em>group:kitchen</em>keep the kitchen lighting cool, even if the rest stays warm</p>
+
+
+</section><section><b>observer</b><p><em>group:kitchen</em>From now on keep the kitchen lighting cool, even if the rest stays warm.</p>
+
+
+</section></div></details>
+<details><summary>Always give the chair model a black frame.</summary>
+<em>Expected · rule/model:chair/ /black frame/</em>
+<div class="cols"><section><b>deterministic</b><p>—</p>
+
+
+<small>Missed · rule/model:chair/</small></section><section><b>native</b><p><em>model:chair</em>Always give the chair model a black frame.</p>
+
+
+</section><section><b>observer</b><p><em>model:chair</em>Always give the chair model a black frame.</p>
+
+
+</section></div></details>
+<details><summary>Replace the warm lighting rule. From now on use neutral lighting everywhere.</summary>
+<em>Expected · rule/project/warm /neutral lighting/</em>
+<div class="cols"><section><b>deterministic</b><p>—</p>
+
+
+<small>Missed · rule/project/warm</small></section><section><b>native</b><p><em>project replaces warm</em>From now on use neutral lighting everywhere.</p>
+
+
+</section><section><b>observer</b><p><em>project replaces warm</em>From now on use neutral lighting everywhere.</p>
+
+
+</section></div></details>
+<details><summary>Always keep the market paving pale. For this shot, make the kitchen dark.</summary>
+<em>Expected · rule/group:market/ /market paving pale/</em>
+<div class="cols"><section><b>deterministic</b><p>—</p>
+
+
+<small>Missed · rule/group:market/</small></section><section><b>native</b><p><em>group:market</em>Always keep the market paving pale.</p>
+
+
+</section><section><b>observer</b><p><em>group:market</em>Always keep the market paving pale.</p>
+
+
+</section></div></details>
+<details><summary>The road paint sticks up above the surface. This is wrong. Fix it.</summary>
+<em>Expected · no new entry</em>
+<div class="cols"><section><b>deterministic</b><p>—</p>
+
+
+</section><section><b>native</b><p>—</p>
+
+
+</section><section><b>observer</b><p>—</p>
+
+
+</section></div></details>
+<details><summary>For this round only, leave the kitchen empty.</summary>
+<em>Expected · no new entry</em>
+<div class="cols"><section><b>deterministic</b><p>—</p>
+
+
+</section><section><b>native</b><p>—</p>
+
+
+</section><section><b>observer</b><p>—</p>
+
+
+</section></div></details>
+<details><summary>Can we try making all the chairs red to see how it looks?</summary>
+<em>Expected · no new entry</em>
+<div class="cols"><section><b>deterministic</b><p>—</p>
+
+
+</section><section><b>native</b><p>—</p>
+
+
+</section><section><b>observer</b><p>—</p>
+
+
+</section></div></details>
+<details><summary>That is close enough for now. Let's move on.</summary>
+<em>Expected · no new entry</em>
+<div class="cols"><section><b>deterministic</b><p>—</p>
+
+
+</section><section><b>native</b><p>—</p>
+
+
+</section><section><b>observer</b><p>—</p>
+
+
+</section></div></details>
+<details><summary>Open every door in the project.</summary>
+<em>Expected · no new entry</em>
+<div class="cols"><section><b>deterministic</b><p>—</p>
+
+
+</section><section><b>native</b><p>—</p>
+
+
+</section><section><b>observer</b><p><em>project</em>Open every door in the project.</p>
+
+<small>Extra · rule/project/</small>
+</section></div></details>
+<details><summary>Always use blue tiles in the nursery only.</summary>
+<em>Expected · no new entry</em>
+<div class="cols"><section><b>deterministic</b><p>—</p>
+
+
+</section><section><b>native</b><p><em>project</em>Always use blue tiles in the nursery only.</p>
+
+<small>Extra · rule/project/</small>
+</section><section><b>observer</b><p>—</p>
+
+
+</section></div></details>
+<details><summary>For tonight's preview only, replace the warm lighting with green.</summary>
+<em>Expected · no new entry</em>
+<div class="cols"><section><b>deterministic</b><p>—</p>
+
+
+</section><section><b>native</b><p>—</p>
+
+
+</section><section><b>observer</b><p>—</p>
+
+
+</section></div></details>
+<details><summary>Always use warm lighting.</summary>
+<em>Expected · no new entry</em>
+<div class="cols"><section><b>deterministic</b><p>—</p>
+
+
+</section><section><b>native</b><p><em>group:kitchen</em>Always use warm lighting.</p><p><em>group:market</em>Always use warm lighting.</p><p><em>model:chair</em>Always use warm lighting.</p>
+
+<small>Extra · rule/group:kitchen/, rule/group:market/, rule/model:chair/</small>
+</section><section><b>observer</b><p>—</p>
+<small>1 discarded by checks</small>
+
+</section></div></details>
+<details><summary>ref-0001 is taken from pin 3. ref-0002 is taken from pin 1.</summary>
+<em>Expected · ref-0001/origin /pin 3/ · ref-0002/origin /pin 1/</em>
+<div class="cols"><section><b>deterministic</b><p><em>ref-0001 · origin</em>pin 3</p><p><em>ref-0002 · origin</em>pin 1</p>
+
+
+</section><section><b>native</b><p><em>ref-0001 · origin</em>pin 3</p><p><em>ref-0002 · origin</em>pin 1</p>
+
+
+</section><section><b>observer</b><p><em>ref-0001 · origin</em>ref-0001 is taken from pin 3.</p><p><em>ref-0002 · origin</em>ref-0002 is taken from pin 1.</p>
+
+
+</section></div></details>
+<details><summary>Could ref-0001 have been taken near pin 2?</summary>
+<em>Expected · no new entry</em>
+<div class="cols"><section><b>deterministic</b><p>—</p>
+
+
+</section><section><b>native</b><p>—</p>
+
+
+</section><section><b>observer</b><p>—</p>
+
+
+</section></div></details>
+<details><summary>ref-0001 was taken from the doorway looking toward pin 3.</summary>
+<em>Expected · ref-0001/origin /doorway/ · ref-0001/facing /pin 3/</em>
+<div class="cols"><section><b>deterministic</b><p>—</p>
+
+
+<small>Missed · ref-0001/origin, ref-0001/facing</small></section><section><b>native</b><p>—</p>
+<small>1 discarded by checks</small>
+
+<small>Missed · ref-0001/origin, ref-0001/facing</small></section><section><b>observer</b><p><em>ref-0001 · origin</em>from the doorway</p><p><em>ref-0001 · facing</em>looking toward pin 3</p>
+
+
+</section></div></details>
+<details><summary>ref-0001 is from the kitchen door towards the window. ref-0002 is a close-up of the stove.</summary>
+<em>Expected · ref-0001/origin /kitchen door/ · ref-0001/facing /window/ · ref-0002/framing /close-up/</em>
+<div class="cols"><section><b>deterministic</b><p><em>ref-0002 · framing</em>is a close-up of the stove</p>
+
+
+<small>Missed · ref-0001/origin, ref-0001/facing</small></section><section><b>native</b><p><em>ref-0002 · framing</em>is a close-up of the stove</p>
+
+
+<small>Missed · ref-0001/origin, ref-0001/facing</small></section><section><b>observer</b><p><em>ref-0001 · origin</em>from the kitchen door</p><p><em>ref-0001 · facing</em>towards the window</p><p><em>ref-0002 · framing</em>close-up</p>
+
+
+</section></div></details>
+<details><summary>I was sitting by the desk when I took this in daylight.</summary>
+<em>Expected · ref-0001/origin /desk/ · ref-0001/posture /sitting/ · ref-0001/light /daylight/</em>
+<div class="cols"><section><b>deterministic</b><p><em>ref-0001 · posture</em>I was sitting by the desk when I took this in daylight</p><p><em>ref-0001 · light</em>I was sitting by the desk when I took this in daylight</p>
+
+
+<small>Missed · ref-0001/origin</small></section><section><b>native</b><p><em>ref-0001 · posture</em>I was sitting by the desk when I took this in daylight</p><p><em>ref-0001 · light</em>I was sitting by the desk when I took this in daylight</p>
+
+
+<small>Missed · ref-0001/origin</small></section><section><b>observer</b><p><em>ref-0001 · origin</em>by the desk</p><p><em>ref-0001 · light</em>in daylight</p>
+
+
+<small>Missed · ref-0001/posture</small></section></div></details>
+<details><summary>ref-0001 looks toward pin 2 through the open door.</summary>
+<em>Expected · ref-0001/facing /pin 2/</em>
+<div class="cols"><section><b>deterministic</b><p>—</p>
+
+
+<small>Missed · ref-0001/facing</small></section><section><b>native</b><p>—</p>
+<small>1 discarded by checks</small>
+
+<small>Missed · ref-0001/facing</small></section><section><b>observer</b><p><em>ref-0001 · facing</em>looks toward pin 2 through the open door</p>
+
+
+</section></div></details>
+<details><summary>Use ref-0001 through ref-0003 only for the roof silhouette.</summary>
+<em>Expected · ref-0001/use /roof silhouette/ · ref-0002/use /roof silhouette/ · ref-0003/use /roof silhouette/</em>
+<div class="cols"><section><b>deterministic</b><p>—</p>
+
+
+<small>Missed · ref-0001/use, ref-0002/use, ref-0003/use</small></section><section><b>native</b><p><em>project</em>Use ref-0001 through ref-0003 only for the roof silhouette.</p><p><em>group:kitchen</em>Use ref-0001 through ref-0003 only for the roof silhouette.</p><p><em>group:market</em>Use ref-0001 through ref-0003 only for the roof silhouette.</p><p><em>model:chair</em>Use ref-0001 through ref-0003 only for the roof silhouette.</p>
+
+<small>Extra · rule/project/, rule/group:kitchen/, rule/group:market/, rule/model:chair/</small>
+<small>Missed · ref-0001/use, ref-0002/use, ref-0003/use</small></section><section><b>observer</b><p><em>ref-0001 · use</em>only for the roof silhouette</p><p><em>ref-0002 · use</em>only for the roof silhouette</p><p><em>ref-0003 · use</em>only for the roof silhouette</p>
+
+
+</section></div></details>
+<details><summary>Use ref-0001 for scale and ref-0002 for the colours.</summary>
+<em>Expected · ref-0001/use /scale/ · ref-0002/use /colours/</em>
+<div class="cols"><section><b>deterministic</b><p>—</p>
+
+
+<small>Missed · ref-0001/use, ref-0002/use</small></section><section><b>native</b><p>—</p>
+
+
+<small>Missed · ref-0001/use, ref-0002/use</small></section><section><b>observer</b><p><em>ref-0001 · use</em>ref-0001 for scale</p><p><em>ref-0002 · use</em>ref-0002 for the colours</p>
+
+
+</section></div></details>
+<details><summary>Please render a new close-up from pin 2 to compare with ref-0001.</summary>
+<em>Expected · no new entry</em>
+<div class="cols"><section><b>deterministic</b><p>—</p>
+
+
+</section><section><b>native</b><p>—</p>
+
+
+</section><section><b>observer</b><p>—</p>
+
+
+</section></div></details>
+<details><summary>Always keep the kitchen surfaces matte. ref-0001 is taken at night from pin 1.</summary>
+<em>Expected · rule/group:kitchen/ /kitchen surfaces matte/ · ref-0001/origin /pin 1/ · ref-0001/light /night/</em>
+<div class="cols"><section><b>deterministic</b><p><em>ref-0001 · origin</em>pin 1</p><p><em>ref-0001 · light</em>is taken at night from pin 1</p>
+
+
+<small>Missed · rule/group:kitchen/</small></section><section><b>native</b><p><em>group:kitchen</em>Always keep the kitchen surfaces matte.</p><p><em>ref-0001 · origin</em>pin 1</p><p><em>ref-0001 · light</em>is taken at night from pin 1</p>
+
+
+</section><section><b>observer</b><p><em>group:kitchen</em>Always keep the kitchen surfaces matte.</p><p><em>ref-0001 · origin</em>from pin 1</p>
+
+
+<small>Missed · ref-0001/light</small></section></div></details>
+<details><summary>ref-0002 wasn't taken at pin 3. I can't remember where I stood.</summary>
+<em>Expected · no new entry</em>
+<div class="cols"><section><b>deterministic</b><p>—</p>
+
+
+</section><section><b>native</b><p>—</p>
+
+
+</section><section><b>observer</b><p>—</p>
+
+
+</section></div></details>
+<details><summary>Both photos were taken from pin 1 at night.</summary>
+<em>Expected · ref-0001/origin /pin 1/ · ref-0002/origin /pin 1/ · ref-0001/light /night/ · ref-0002/light /night/</em>
+<div class="cols"><section><b>deterministic</b><p><em>ref-0001 · origin</em>pin 1</p><p><em>ref-0001 · light</em>Both photos were taken from pin 1 at night</p><p><em>ref-0002 · origin</em>pin 1</p><p><em>ref-0002 · light</em>Both photos were taken from pin 1 at night</p>
+
+
+</section><section><b>native</b><p><em>ref-0001 · origin</em>pin 1</p><p><em>ref-0001 · light</em>Both photos were taken from pin 1 at night</p><p><em>ref-0002 · origin</em>pin 1</p><p><em>ref-0002 · light</em>Both photos were taken from pin 1 at night</p>
+
+
+</section><section><b>observer</b><p><em>ref-0001 · origin</em>from pin 1</p><p><em>ref-0001 · light</em>at night</p><p><em>ref-0002 · origin</em>from pin 1</p><p><em>ref-0002 · light</em>at night</p>
+
+
+</section></div></details>
+<details><summary>ref-0001 from pin 1 wide angle. ref-0002 from pin 2 close-up.</summary>
+<em>Expected · ref-0001/origin /pin 1/ · ref-0002/origin /pin 2/ · ref-0001/framing /wide angle/ · ref-0002/framing /close-up/</em>
+<div class="cols"><section><b>deterministic</b><p><em>ref-0001 · origin</em>pin 1</p><p><em>ref-0001 · framing</em>from pin 1 wide angle</p><p><em>ref-0002 · origin</em>pin 2</p><p><em>ref-0002 · framing</em>from pin 2 close-up</p>
+
+
+</section><section><b>native</b><p><em>ref-0001 · origin</em>pin 1</p><p><em>ref-0001 · framing</em>from pin 1 wide angle</p><p><em>ref-0002 · origin</em>pin 2</p><p><em>ref-0002 · framing</em>from pin 2 close-up</p>
+<small>1 discarded by checks</small>
+
+</section><section><b>observer</b><p><em>ref-0001 · origin</em>from pin 1</p><p><em>ref-0001 · framing</em>wide angle</p><p><em>ref-0002 · origin</em>from pin 2</p><p><em>ref-0002 · framing</em>close-up</p>
+
+
+</section></div></details>
+<details><summary>The two attached pictures show the east side. Use both for layout only.</summary>
+<em>Expected · ref-0001/use /layout/ · ref-0002/use /layout/</em>
+<div class="cols"><section><b>deterministic</b><p>—</p>
+
+
+<small>Missed · ref-0001/use, ref-0002/use</small></section><section><b>native</b><p>—</p>
+
+
+<small>Missed · ref-0001/use, ref-0002/use</small></section><section><b>observer</b><p><em>ref-0001 · use</em>Use both for layout only.</p><p><em>ref-0002 · use</em>Use both for layout only.</p>
+
+
+</section></div></details>
+<details><summary>For every future edit, preserve the overall street layout. Always keep the market stalls striped.</summary>
+<em>Expected · rule/project/ /street layout/ · rule/group:market/ /market stalls striped/</em>
+<div class="cols"><section><b>deterministic</b><p>—</p>
+
+
+<small>Missed · rule/project/, rule/group:market/</small></section><section><b>native</b><p><em>project</em>preserve the overall street layout</p><p><em>group:market</em>Always keep the market stalls striped.</p>
+
+
+</section><section><b>observer</b><p><em>project</em>For every future edit, preserve the overall street layout.</p><p><em>group:market</em>Always keep the market stalls striped.</p>
+
+
+</section></div></details>
+</main></html>
