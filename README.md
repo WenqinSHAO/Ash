@@ -29,25 +29,29 @@ npm run app -- --project projects/myworld --backend codex
 
 ## Compare the coding workspace
 
-The experimental Scene workspace gives the selected assistant a persistent Git checkout, Bash, Node, Python and read-only access to the current draft, reference images and Ash engine. Codex owns the app-server thread. Ash supplies the sandboxed terminal as a dynamic tool and still owns review. A commit saves the agent’s work. Only accepting a proposal changes the scene. Undo and rejection leave the checkout alone.
+The [first comparison](RETROSPECTIVE.md#deepseek-flash-in-four-configurations) motivated a third interface. An arm is a separate set of projects with identical starter assets and prompts. Each arm can use DeepSeek directly (`deepseek`), DeepSeek through Codex (`codex-deepseek`) or Codex with its configured OpenAI model (`codex`, the default).
 
-Run these in **two terminals**. Both default to Codex with the same model and effort. To choose another route append `codex-deepseek` or `deepseek` after the case name in both commands. The launchers prepare six small projects under `out/coding-trials` on first use and preserve existing trials.
+| Arm | How the agent works | Local Studio |
+|---|---|---|
+| `baseline` | Native Ash tools and the existing calculator | [4411](http://127.0.0.1:4411) |
+| `workspace` | Native tools plus Bash, Python, Node, Git and engine functions | [4412](http://127.0.0.1:4412) |
+| `sdk` | [Workspace functions](src/agent/scene-sdk.md) for inspection, simulation and checks. Studio handles images, staging and proposal review. Limited to trial tasks. | [4413](http://127.0.0.1:4413) |
+
+Use the same fresh trial root and provider in separate terminals. The first launch prepares all nine projects. To prepare them offline first, run `ASH_TRIAL_ROOT=out/sdk-comparison npm run trials -- prepare` once. Existing two-arm roots remain readable.
 
 ```sh
-npm run trials -- baseline dome
-npm run trials -- workspace dome
+ASH_TRIAL_ROOT=out/sdk-comparison npm run trials -- workspace tea deepseek
+ASH_TRIAL_ROOT=out/sdk-comparison npm run trials -- sdk tea deepseek
 ```
 
-1. Open [Baseline](http://127.0.0.1:4411) and [Workspace](http://127.0.0.1:4412). Choose **1 · Load prompt + ref** in each Scene composer. It only fills the input. Send when ready. Each real turn consumes provider usage.
-2. Compare the resulting proposals before accepting. If both are usable, accept all on each side and send **2 · Follow-up**. Record a failure if one needs intervention. A partial acceptance or custom correction changes the starting conditions.
-3. Use **Projects** to repeat with **Tea table** (support, spacing and rotation) and **Arcade** (window sightlines). **Bell tower** tests a profile inferred from one image, then stretched. Keep provider, camera and user guidance matched. The files `prompts.txt` sit beside the project metadata.
-4. Run `npm run trials -- report` to see the submitted drafts, review outcomes, tool sequences, errors, model and total time, reported tokens and Git heads. Compare second-turn reuse by reading the actual commands and results in each project's `runs/`. A commit alone tells you little about reuse.
+1. In both Scene composers choose **1 · Load prompt + ref**. Send when ready. Each real turn consumes provider usage. Keep camera, backend and guidance matched.
+2. Review the two drafts. If usable, accept all on each side and send **2 · Follow-up**. Record any intervention. A partial acceptance or custom correction changes the starting conditions.
+3. Switch projects to compare **Bell tower** (profile from one image, then stretch) and **Arcade** (window sightlines). Repeat with another unused root. The optional baseline uses the same launch syntax.
+4. Use the same root for `npm run trials -- report` and `npm run trials -- visual`. The latter writes `dome-comparison.html`. Inspect the actual commands and results in each project's `runs/` to judge reuse. A Git commit saves code independently of review, rejection and undo. Only accepting a proposal changes the scene.
 
-The two view scores are percentages of exact target pixels among pixels changed by either the draft or the target. Each round uses the previous ideal scene as its starting image. One angle is held out. The report also checks identity retention, geometry issues and visible blue window centres. Token totals include repeated context. The usage table shows cache hits, uncached input and output where reported.
+The report scores exact pixel matches where either the draft or the target changed from the previous ideal. One angle is held out. For dome edits, `idealWidthVox` measures average absolute width error against the hidden target in 10 cm voxels. `widthErrorVox` compares the follow-up with the accepted profile stretched to 25 layers, interpolating with aligned endpoints. `capIoUPct` measures local occupied voxel intersection over union on matching grids. It ignores pose and colour. Check those in the renders.
 
-Run `npm run trials -- visual` to write a local `dome-comparison.html` in the trials directory. Compare round two with the accepted cap stretched to 25 layers or with the ideal target. `widthErrorVox` measures mean absolute front width error against the stretched base, in 10 cm voxels. It interpolates linearly between the original layers with the ends aligned. Check the actual geometry separately for shape in depth, holes, colour and placement.
-
-`npm run trials -- profile` measures initial Ash developer instructions and tool schemas offline, excluding user context, images and subsequent exchanges. To repeat from scratch, set `ASH_TRIAL_ROOT` to the same unused directory for both launches and the report.
+`npm run trials -- profile` measures first-request instructions and schemas offline for each adapter. `withGuide` adds one read of the corresponding workspace guide. These byte counts exclude user context, images and subsequent exchanges. Compare wall time, errors, model calls and provider-reported cached input, uncached input and output in the live report. Total tokens include repeated context.
 
 For another project add `--workspace` to the normal app command. This experiment requires Linux, Bubblewrap with user namespaces, Git, Bash, Python 3 and Node 24+. Startup checks the runtime. Commands have no network, run for up to 25 seconds and can persist files only in the project's `coding/` checkout. Work there can pass between Codex and DeepSeek by switching **Assistant** between turns. Each selected provider may see workspace data through tool calls. Keep secrets out of it. Use trusted local projects and monitor disk usage. The sandbox limits individual files and commands, with no total disk or memory quota. Planning-only turns, reference inspection and the single-model editor retain their existing specialized tools. Web tools are disabled for the workspace launch.
 

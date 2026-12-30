@@ -218,3 +218,22 @@ Calls count recorded dispatches including errors. Runs count distinct runs touch
 | `propose_object_edit` | 0 | 0 | 0 | — |
 | `revise_mark` | 0 | 0 | 0 | — |
 | `scene_lighting` | 0 | 0 | 0 | — |
+
+## DeepSeek Flash in four configurations
+
+**30 December 2026 follow-up, separate from the historical counts above.** We compared two tea-table requests and two bell-tower requests in each configuration. The same model worked through the direct client or the Codex app server. The baseline offered native Ash tools. The workspace added sandboxed programming and Git, replacing the calculator and some native tools. All four routes scored 100 from both tea-table angles in both rounds.
+
+| Route | First bell front / oblique | Width error in voxels | Cap overlap | Stretch error vs accepted | Tea + bell seconds | Tools / errors | Uncached input / output tokens |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Direct baseline | 70 / 91 | 2.80 | 72.1% | 0.44 | 61 + 66 | 65 / 2 | 40,611 / 24,326 |
+| Direct workspace | 100 / 94 | 0.00 | 89.6% | 0.49 | 108 + 160 | 98 / 6 | 159,667 / 52,186 |
+| Codex baseline | 69 / 88 | 3.10 | 71.5% | 0.38 | 126 + 226 | 76 / 8 | 39,981 / 83,372 |
+| Codex workspace | 78 / 93 | 2.60 | 76.1% | 0.49 | 235 + 75 | 105 / 13 | 84,086 / 66,102 |
+
+**The front was exact and the depth was ambiguous.** Both workspace agents measured the coloured silhouette with Python. Direct DeepSeek recovered the correct layer counts from 86 image rows and tested three ways to rasterise a circle. Its first build matched all 20 diameters and reproduced the reference PNG byte for byte at the same camera. For a width of 31 it sampled a radius of 15.5, while the hidden target used 15. That choice explains all 672 extra voxels across the cap. A single frontal silhouette supports both. The Codex workspace version narrowed too early despite measuring the same pixels.
+
+**The follow-up showed what survived a turn.** Direct DeepSeek committed the editable cap, tests and a rationale. It reread those files and redistributed the layers in 39 seconds. It had left the image extraction code in shell commands. Reusing an object and transferring the measurement method to a different object remain separate questions. All four routes preserved their own accepted profiles within half a voxel on average, including the less accurate initial shapes.
+
+**An accidental repeat tested restraint.** Between the two direct workspace dome requests, the player repeated prompt one. Ash rebuilt the same hash, left revision 3 and Git head `7eff949` unchanged and declined to submit an empty proposal. This cost 62 seconds and 27 calls. Count this separately when judging the cost of ordinary use.
+
+**Reading the numbers.** The [trial report](README.md#compare-the-coding-workspace) reads the original proposals. Local roots were `out/direct-control` and `out/coding-trials`. The table sums rounded times and usage over the four matched accepted requests per route. It excludes the repeat, three failed startup attempts on the older baseline dome and arcade, which lacked direct counterparts. One completed sequence per condition, different effort settings, earlier workspace tooling on the Codex route and a clean synthetic image limit the inference. The table supports an experiment with a smaller interface. It cannot establish a general model ranking or predict performance on the cathedral photographs.

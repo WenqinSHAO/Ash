@@ -71,7 +71,7 @@ export interface AppServerOptions {
   host?: string;
   /** Use the scripted mock agent instead of DeepSeek (keyless demo/tests). */
   mock?: boolean;
-  codingWorkspace?:boolean;
+  codingWorkspace?:boolean | "sdk";
   trialPrompts?:Record<string,[string,string]>;
   backend?: Backend;
   /** Optional injected client factory (tests). */
@@ -213,7 +213,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
   if (!Number.isInteger(portWanted) || portWanted < 0 || portWanted > 65535) {
     throw new Error(`invalid port ${portWanted}`);
   }
-  const codingWorkspace=!!options.codingWorkspace && !options.mock;
+  const codingWorkspace=!options.mock && (options.codingWorkspace ?? false);
   if(codingWorkspace) {
     if(!["localhost","127.0.0.1","::1"].includes(host))throw Error("The coding workspace requires a loopback host.");
     await checkCodingRuntime();

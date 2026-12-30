@@ -2,32 +2,35 @@ import {runAgentTurn} from "../agent/harness.ts";
 import {dynamicTools} from "../agent/codex.ts";
 import {ProjectStore} from "../store/project.ts";
 import {tmpdir} from "node:os";
-import {existsSync,mkdtempSync,rmSync,writeFileSync} from "node:fs";
+import {existsSync,mkdtempSync,rmSync,statSync,writeFileSync} from "node:fs";
 import {join,resolve} from "node:path";
 import {deepSeekKeyProblem} from "../agent/deepseek.ts";
 import {startAppServer,isBackend} from "../app/server.ts";
 import {domeComparison} from "../eval/dome-comparison.ts";
-import {prepareTrials,trialReport,trials,type DomeExample} from "../eval/coding.ts";
+import {arms,prepareTrials,trialReport,trials,type DomeExample} from "../eval/coding.ts";
 
 const [action="help",id="arcade",backend=process.env.ASH_BACKEND??"codex"]=process.argv.slice(2);
 const root=resolve(process.env.ASH_TRIAL_ROOT || "out/coding-trials");
 
 if(action==="profile") {
-  // Capture what Ash gives the app-server adapter, with no external process
+  // Capture both tool protocols using fixture clients without an app server
   // or model request. Do not write synthetic turns into a player’s trials.
   const temp=mkdtempSync(join(tmpdir(),"ash-input-"));
   try {
     const dir=join(temp,"comparison");
     prepareTrials(dir);
     const rows:object[]=[];
-    for(const arm of ["baseline","workspace"]) {
+    for(const nativeTools of [false,true])for(const arm of arms) {
       const store=ProjectStore.open(join(dir,arm,"dome"));
       const result=await runAgentTurn({store,userText:trials.dome.prompts[0],referenceIds:["ref-0001"],
-        codingWorkspace:arm==="workspace",client:{model:"fixture",backend:"fixture",nativeTools:true,
+        codingWorkspace:arm==="sdk"?"sdk":arm==="workspace",client:{model:"fixture",backend:"fixture",nativeTools,
           async chat(messages,tools) {
             const instructions=Buffer.byteLength(String(messages[0].content));
-            const schemas=Buffer.byteLength(JSON.stringify(dynamicTools(tools)));
-            rows.push({arm,functions:tools.length,instructions,schemas,bytes:instructions+schemas});
+            const schemas=Buffer.byteLength(JSON.stringify(nativeTools?dynamicTools(tools):tools));
+            const guide=arm==="baseline" ? 0 : statSync(join(import.meta.dirname,"../agent",
+              arm==="sdk"?"scene-sdk.md":"sdk/README.md")).size;
+            rows.push({adapter:nativeTools?"codex":"direct",arm,functions:tools.length,instructions,schemas,bytes:instructions+schemas,
+              guide,withGuide:instructions+schemas+guide});
             return {content:"Measured",finish:"stop",toolCalls:[]};
           }
         }});
@@ -49,12 +52,12 @@ if(action==="profile") {
   const rows=trialReport(root);
   if(!rows.length)console.log("No runs yet. Launch a trial and send the first prompt.");
   else {
-    console.table(rows.map(({seconds,modelSeconds,tokens,cached,uncached,output,tools,errors,git,trajectory,...row})=>row));
-    console.table(rows.map(({arm,id,turn,seconds,modelSeconds,tokens,cached,uncached,output,tools,errors,git})=>
-      ({arm,id,turn,seconds,modelSeconds,tokens,cached,uncached,output,tools,errors,git})));
+    console.table(rows.map(({seconds,modelSeconds,tokens,cached,uncached,output,modelCalls,tools,errors,git,trajectory,...row})=>row));
+    console.table(rows.map(({arm,id,turn,seconds,modelSeconds,tokens,cached,uncached,output,modelCalls,tools,errors,git})=>
+      ({arm,id,turn,seconds,modelSeconds,tokens,cached,uncached,output,modelCalls,tools,errors,git})));
     for(const row of rows)console.log(row.arm,row.id,"turn",row.turn,row.trajectory);
   }
-} else if(action==="baseline" || action==="workspace") {
+} else if(action==="baseline" || action==="workspace" || action==="sdk") {
   if(!isBackend(backend))throw Error("Choose codex, deepseek or codex-deepseek.");
   const problem=deepSeekKeyProblem();
   if(backend!=="codex" && problem)throw Error(problem);
@@ -62,16 +65,16 @@ if(action==="profile") {
   if(!existsSync(root))prepareTrials(root);
   const projectsRoot=join(root,action);
   const projectDir=join(projectsRoot,id);
-  if(!existsSync(join(projectDir,"project.json")))throw Error("Missing trial project "+projectDir);
-  const app=await startAppServer({projectsRoot,projectDir,port:action==="baseline"?4411:4412,
-    backend,codingWorkspace:action==="workspace",
+  if(!existsSync(join(projectDir,"project.json")))throw Error("Missing trial project "+projectDir+". Choose a fresh ASH_TRIAL_ROOT for all arms.");
+  const app=await startAppServer({projectsRoot,projectDir,port:action==="baseline"?4411:action==="sdk"?4413:4412,
+    backend,codingWorkspace:action==="sdk"?"sdk":action==="workspace",
     trialPrompts:Object.fromEntries(Object.entries(trials).map(([id,t])=>[id,t.prompts])),
   });
   console.log(action,trials[id].name,backend,app.url);
   console.log("Use Projects to switch cases. Load prompt 1, send, inspect and accept before prompt 2.");
-  console.log("Real model usage starts when you send. Use the same provider for both arms.");
+  console.log("Real model usage starts when you send. Use the same provider for all arms.");
   for(const signal of ["SIGINT","SIGTERM"] as const)process.once(signal,()=>void app.close());
 } else {
-  console.log("npm run trials -- prepare | profile | visual | baseline [arcade|tea|dome] | workspace [arcade|tea|dome] [codex|deepseek|codex-deepseek] | report");
+  console.log("npm run trials -- prepare | profile | visual | (baseline|workspace|sdk) [arcade|tea|dome] [codex|deepseek|codex-deepseek] | report");
   if(action!=="help")process.exitCode=1;
 }

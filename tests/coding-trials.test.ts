@@ -22,7 +22,10 @@ test("all paired trials start with identical assets and score the edit, excludin
   assert.throws(()=>prepareTrials(root),/already exists/);
   for(const [id,trial] of Object.entries(trials)){
     const a=ProjectStore.open(join(root,"baseline",id)), b=ProjectStore.open(join(root,"workspace",id));
+    const sdk=ProjectStore.open(join(root,"sdk",id));
     const seed=a.loadCurrentWorld();
+    assert.deepEqual(seed,sdk.loadCurrentWorld());
+    assert.deepEqual(a.readReferenceBytes(a.listReferences()[0]),sdk.readReferenceBytes(sdk.listReferences()[0]));
     assert.deepEqual(seed,b.loadCurrentWorld());
     assert.deepEqual(a.readReferenceBytes(a.listReferences()[0]),b.readReferenceBytes(b.listReferences()[0]));
     assert.equal(scoreTrial(trial,seed,1).view,0);
@@ -63,17 +66,18 @@ test("trajectory report scores the submitted draft before and after acceptance",
   assert.equal(row.ref,true);
 });
 
-test("workspace launcher serves only local Studio requests and switches trial prompts with projects",
+for(const arm of ["workspace","sdk"] as const)test(arm+" launcher serves only local Studio requests and switches trial prompts with projects",
   {skip:!existsSync("/usr/bin/bwrap")},async t=>{
   const root=fixture(t);
-  const app=await startAppServer({projectDir:join(root,"workspace","arcade"),port:0,backend:"codex",
-    codingWorkspace:true,trialPrompts:Object.fromEntries(Object.entries(trials).map(([id,t])=>[id,t.prompts])),
+  const mode=arm==="sdk"?"sdk":true;
+  const app=await startAppServer({projectDir:join(root,arm,"arcade"),port:0,backend:"codex",
+    codingWorkspace:mode,trialPrompts:Object.fromEntries(Object.entries(trials).map(([id,t])=>[id,t.prompts])),
     makeClient(){throw Error("No model calls expected")}});
   try {
     const url=new URL("/api/state",app.url);
     assert.equal((await fetch(url,{headers:{origin:"https://example.org"}})).status,403);
     const state=await (await fetch(url)).json();
-    assert.equal(state.codingWorkspace,true);
+    assert.equal(state.codingWorkspace,mode);
     assert.equal(state.webEnabled,false);
     assert.deepEqual(state.trialPrompts,trials.arcade.prompts);
     assert.equal((await fetch(new URL("/api/projects/open",app.url),{method:"POST",
@@ -89,4 +93,21 @@ test("dome follow-up compares layer widths against the accepted shape independen
   assert.equal(widthError(capWidths(trials.dome.world(2)),stretchWidths(profile,25)),0.44);
   assert.equal(widthError([1,2],stretchWidths([1,2],3)),undefined);
   assert.equal(widthError([1,2,3],stretchWidths([1,3],3)),0);
+});
+
+
+test("dome silhouette can be exact while local cap occupancy differs",()=>{
+  const t=trials.dome,w=t.world(1);
+  const a=scoreTrial(t,w,1);
+  assert.equal(a.capIoUPct,100);
+  assert.equal(a.idealWidthVox,0);
+  const cap=w.objects.cap;
+  // Add cells behind the 31 wide base, outside the disc.
+  for(let x=0;x<8;x++)cap.voxels[x]=cap.voxels[15+15*31];
+  const b=scoreTrial(t,w,1);
+  assert.equal(b.idealWidthVox,0);
+  assert.equal(b.view,100);
+  assert(b.capIoUPct!<100);
+  cap.density=20;
+  assert.equal(scoreTrial(t,w,1).capIoUPct,undefined);
 });

@@ -6376,7 +6376,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     trials.hidden = !prompts || state.chatTab !== "scene" || !!state.composerTarget;
     trials.replaceChildren();
     if (!trials.hidden) {
-      trials.append(state.data.codingWorkspace ? "Workspace trial  " : "Baseline trial  ");
+      trials.append(state.data.codingWorkspace==="sdk" ? "SDK trial  " : state.data.codingWorkspace ? "Workspace trial  " : "Baseline trial  ");
       prompts.forEach((text, i) => {
         const button = document.createElement("button");
         button.type = "button";

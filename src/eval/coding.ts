@@ -1,5 +1,5 @@
 // Small reproducible scenes. The target worlds exist only in the evaluator.
-// Both arms receive identical starter assets, descriptions and one image.
+// All arms receive identical starter assets, descriptions and one image.
 import {existsSync, mkdirSync, readdirSync, writeFileSync} from "node:fs";
 import {join} from "node:path";
 import {addObject, createWorld, placeInstance, type World} from "../core/model.ts";
@@ -13,7 +13,7 @@ import {runScript} from "../dsl/sandbox.ts";
 import {ProjectStore} from "../store/project.ts";
 import {buildPreviewWorld, type ProposalRecord} from "../agent/changes.ts";
 
-export const arms=["baseline","workspace"] as const;
+export const arms=["baseline","workspace","sdk"] as const;
 export type Round=0|1|2;
 type Trial={
   name:string;
@@ -147,6 +147,7 @@ export function scoreTrial(t:Trial,w:World,round:1|2) {
   const preserved=seed.instances.filter(i=>w.instances.some(j=>j.id===i.id && j.objectId===i.objectId)).length;
   return {view:score(false),oblique:score(true),identities:preserved+"/"+seed.instances.length,
     issues:validation.complete ? validation.counts.existing+validation.counts.introduced : "incomplete",
+    ...(t===trials.dome ? capScore(w,target) : {}),
     ...(t===trials.arcade ? {visible:bays.filter(x=>{
       const hit=probe(w,[x/1000,6,2],[0,-1,0],10);
       if(!hit.hit || hit.instanceId!=="hall")return false;
@@ -157,9 +158,28 @@ export function scoreTrial(t:Trial,w:World,round:1|2) {
 
 // Measure the instruction "stretch the profile I accepted" independently
 // of the withheld ideal. Width spans the occupied X projection of each layer.
-export function capWidths(world:World) {
+function capModel(world:World) {
   const instance=world.instances.find(i=>i.id==="cap-1");
-  const cap=instance && world.objects[instance.objectId];
+  return instance && world.objects[instance.objectId];
+}
+
+// Local occupancy intersection over union answers a different question from
+// matching one silhouette. Compare only like grids, ignoring material and pose.
+function capScore(world:World,target:World):{idealWidthVox?:number;capIoUPct?:number} {
+  const actual=capModel(world),goal=capModel(target)!;
+  const idealWidthVox=widthError(capWidths(world),capWidths(target));
+  if(!actual || actual.w!==goal.w || actual.d!==goal.d || actual.h!==goal.h || actual.density!==goal.density)
+    return {idealWidthVox,capIoUPct:undefined};
+  let intersection=0,union=0;
+  for(let i=0;i<goal.voxels.length;i++) {
+    if(actual.voxels[i] && goal.voxels[i])intersection++;
+    if(actual.voxels[i] || goal.voxels[i])union++;
+  }
+  return {idealWidthVox,capIoUPct:Math.round(1000*intersection/union)/10};
+}
+
+export function capWidths(world:World) {
+  const cap=capModel(world);
   if(!cap)return [];
   return Array.from({length:cap.h},(_,z)=>{
     let min=Infinity,max=-Infinity;
@@ -188,7 +208,8 @@ export interface DomeExample {
   arm:typeof arms[number];turn:number;round:number;previous:number[];actual:number[];
 }
 export function trialReport(root:string,examples?:DomeExample[]) {
-  return arms.flatMap(arm=>Object.entries(trials).flatMap(([id,t])=>{
+  // Older roots contain the original two arms only.
+  return arms.filter(arm=>arm!=="sdk" || existsSync(join(root,arm))).flatMap(arm=>Object.entries(trials).flatMap(([id,t])=>{
     const dir=join(root,arm,id);
     if(!existsSync(join(dir,"project.json")))throw Error("Missing trial "+dir);
     const store=ProjectStore.readOnly(dir);
@@ -216,12 +237,12 @@ export function trialReport(root:string,examples?:DomeExample[]) {
       const usage=(key:string)=>models.some(m=>m.usage?.[key]!==undefined)
         ? models.reduce((n,m)=>n+(m.usage?.[key]??0),0):undefined;
       const input=usage("prompt_tokens"),cached=usage("prompt_cache_hit_tokens");
-      return {arm,id,turn:i+1,round:round||"custom",ref,mode:r.codingWorkspace?"workspace":"baseline",
+      return {arm,id,turn:i+1,round:round||"custom",ref,mode:r.codingWorkspace==="sdk"?"sdk":r.codingWorkspace?"workspace":"baseline",
         backend:r.backend,model:r.model,effort:r.effort,status:r.status,review:proposal?proposal.status+(intact?"":" (base lost)"):"none",
         modelSeconds:Math.round(models.reduce((n,m)=>n+m.ms,0)/1000),
         seconds:Math.round((Date.parse(r.finishedAt??r.createdAt)-Date.parse(r.createdAt))/1000),
         git:r.codingWorkspace ? [r.gitBefore,r.gitAfter].map(h=>h?.slice(0,7)??"-").join("→"):undefined,
-        tools:calls.length,errors:calls.filter(c=>c.error).length,
+        modelCalls:r.modelCalls?.length,tools:calls.length,errors:calls.filter(c=>c.error).length,
         tokens:usage("total_tokens"),cached,uncached:input!==undefined && cached!==undefined ? input-cached:undefined,
         output:usage("completion_tokens"),widthErrorVox,
         ...scores,

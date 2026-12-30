@@ -1,3 +1,4 @@
+import {applyPlacements, parseNumberTriple} from "../core/placements.ts";
 import {commonsPhoto} from "./reference-source.ts";
 import {referencePixels} from "./reference-pixels.ts";
 import {photoSize} from "./photo-size.ts";
@@ -102,7 +103,6 @@ export interface TurnSessionOptions {
 }
 
 const OBJECT_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$/;
-const INSTANCE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_#.-]{0,63}$/;
 const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -127,29 +127,6 @@ function checkOptions(args: Record<string, unknown>): CheckOptions {
   }
   if (offset !== undefined && (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0)) throw new Error("Invalid offset.");
   return { scope, support, groundZ, clearance, offset };
-}
-
-function parseNumberTriple(v: unknown, label: string): [number, number, number] {
-  if (!Array.isArray(v) || v.length !== 3 || !v.every((n) => typeof n === "number" && Number.isFinite(n))) {
-    throw new Error(`${label} must be [x, y, z] numbers`);
-  }
-  return [v[0] as number, v[1] as number, v[2] as number];
-}
-
-function parseYaw(v: unknown, fallback: Yaw = 0): Yaw {
-  if (v === undefined || v === null) return fallback;
-  if (v !== 0 && v !== 90 && v !== 180 && v !== 270) {
-    throw new Error(`yaw must be 0, 90, 180 or 270 (got ${JSON.stringify(v)})`);
-  }
-  return v;
-}
-
-function parseAnchor(v: unknown, fallback: "origin" | "ground-center" = "ground-center"): "origin" | "ground-center" {
-  if (v === undefined || v === null) return fallback;
-  if (v !== "origin" && v !== "ground-center") {
-    throw new Error(`anchor must be "origin" or "ground-center" (got ${JSON.stringify(v)})`);
-  }
-  return v;
 }
 
 function fmtMetres(n: number): string {
@@ -734,17 +711,6 @@ export class TurnSession {
 
   // --- edit_scene -----------------------------------------------------------
 
-  private originFor(object: ObjectVersion, atMetres: [number, number, number], yaw: Yaw, anchor: "origin" | "ground-center"): [number, number, number] {
-    const x = Math.round(this.fromMetres(atMetres[0]));
-    const y = Math.round(this.fromMetres(atMetres[1]));
-    const z = Math.round(this.fromMetres(atMetres[2]));
-    if (![x,y,z].every(Number.isSafeInteger)) throw new Error("Placement outside the supported coordinate range.");
-    if (anchor === "origin") return [x, y, z];
-    const { rw, rd } = rotatedDims(object, yaw);
-    const scale = instanceScale(object, this.baseWorld);
-    return [x - Math.floor((rw * scale) / 2), y - Math.floor((rd * scale) / 2), z];
-  }
-
   private validateTool(args:Record<string,unknown>) {
     const options=checkOptions(args);
     const revision=args.sinceRevision ?? this.baseRevision;
@@ -787,101 +753,14 @@ export class TurnSession {
   editSceneTool(args: Record<string, unknown>, generated=false): ToolResult {
     if (this.submitted) return err("A proposal was already submitted this turn; finish with a final message.");
     if (args.dryRun !== undefined && typeof args.dryRun !== "boolean") return err("dryRun must be boolean.");
-    const input = args.ops;
-    if (!Array.isArray(input) || input.length === 0) return err("edit_scene needs a non-empty `ops` array.");
-    const limit = generated ? 512 : 60;
-    const ops: Record<string, unknown>[] = [];
-    const instances = this.instances.map(cloneInstance);
-    const usedIds = new Set(instances.map(inst => inst.id));
-    const created: string[] = [];
-    const updated: string[] = [];
-    const removed: string[] = [];
     try {
-      for (const op of input) {
-        if (!isRecord(op)) throw new Error("each op must be an object");
-        const count = op.count ?? 1;
-        if (typeof count !== "number" || !Number.isInteger(count) || count < 1 || ops.length + count > limit) {
-          throw new Error(`at most ${limit} ops per edit_scene call, with positive integer counts`);
-        }
-        if (count === 1) { ops.push(op); continue; }
-        if (op.op !== "place" || op.id !== undefined) throw new Error("Only place without an explicit id can repeat.");
-        const start = parseNumberTriple(op.at, "at");
-        const spacing = parseNumberTriple(op.spacing, "spacing");
-        if (!spacing.some(Boolean)) throw new Error("Repeated placements need nonzero spacing.");
-        for (let j = 0; j < count; j++) ops.push({ ...op, at: start.map((v, k) => v + j * spacing[k]) });
-      }
-      for (let i = 0; i < ops.length; i++) {
-        const op = ops[i];
-        const kind = op.op;
-        if (kind === "place") {
-          const objectId = typeof op.objectId === "string" ? op.objectId : "";
-          const object = this.objects[objectId];
-          if (!Object.hasOwn(this.objects, objectId) || !object) {
-            if (this.lockedBy("object", objectId)) {
-              throw new Error(`ops[${i}]: object "${objectId}" is locked by a pending change and cannot be used by new instances`);
-            }
-            throw new Error(`ops[${i}]: object "${objectId}" does not exist in the draft`);
-          }
-          if (this.lockedBy("object", objectId)) {
-            throw new Error(`ops[${i}]: object "${objectId}" is locked by a pending change and cannot be used by new instances`);
-          }
-          const at = parseNumberTriple(op.at, `ops[${i}].at`);
-          const yaw = parseYaw(op.yaw);
-          const anchor = parseAnchor(op.anchor, "ground-center");
-          let id: string;
-          if (op.id !== undefined) {
-            if (typeof op.id !== "string" || !INSTANCE_ID_RE.test(op.id)) throw new Error(`ops[${i}]: invalid instance id`);
-            if (usedIds.has(op.id)) throw new Error(`ops[${i}]: instance "${op.id}" already exists`);
-            if (this.lockedBy("instance", op.id)) throw new Error(`ops[${i}]: instance "${op.id}" is locked by a pending change`);
-            id = op.id;
-          } else {
-            let n = 1;
-            while (usedIds.has(`${objectId}#${n}`) || this.lockedBy("instance", `${objectId}#${n}`)) n++;
-            id = `${objectId}#${n}`;
-          }
-          const origin = this.originFor(object, at, yaw, anchor);
-          instances.push({ id, objectId, origin, yaw });
-          usedIds.add(id);
-          created.push(id);
-        } else if (kind === "move") {
-          const instanceId = typeof op.instanceId === "string" ? op.instanceId : "";
-          const idx = instances.findIndex((inst) => inst.id === instanceId);
-          if (idx < 0) throw new Error(`ops[${i}]: instance "${instanceId}" does not exist`);
-          if (this.lockedBy("instance", instanceId)) {
-            throw new Error(`ops[${i}]: instance "${instanceId}" is locked by a pending change`);
-          }
-          const current = instances[idx];
-          const object = this.objects[current.objectId];
-          if (!object) throw new Error(`ops[${i}]: object "${current.objectId}" no longer exists`);
-          const at = parseNumberTriple(op.at, `ops[${i}].at`);
-          const yaw = parseYaw(op.yaw, current.yaw);
-          const anchor = parseAnchor(op.anchor, "ground-center");
-          const origin = this.originFor(object, at, yaw, anchor);
-          instances[idx] = { id: current.id, objectId: current.objectId, origin, yaw };
-          updated.push(instanceId);
-        } else if (kind === "remove") {
-          const instanceId = typeof op.instanceId === "string" ? op.instanceId : "";
-          const idx = instances.findIndex((inst) => inst.id === instanceId);
-          if (idx < 0) throw new Error(`ops[${i}]: instance "${instanceId}" does not exist`);
-          if (this.lockedBy("instance", instanceId)) {
-            throw new Error(`ops[${i}]: instance "${instanceId}" is locked by a pending change`);
-          }
-          instances.splice(idx, 1);
-          usedIds.delete(instanceId);
-          removed.push(instanceId);
-        } else {
-          throw new Error(`ops[${i}]: unknown op "${String(kind)}" (use place, move or remove)`);
-        }
-      }
-      const groups = removed.length ? this.groups.map(g => g.kind === "collection" ?
-        { ...g, instanceIds: g.instanceIds.filter(id => usedIds.has(id)) } : g) : this.groups;
-      const membershipChanged = groups !== this.groups && JSON.stringify(groups) !== JSON.stringify(this.groups);
-      if (membershipChanged && this.locked.has("groups:scene")) return err("Collection membership is locked by another proposal.");
+      const current = this.currentWorld();
+      const { instances, groups, created, updated, removed, membershipChanged } =
+        applyPlacements(current, args.ops, generated ? 512 : 60, this.locked);
       const summary = { created, updated, removed, instanceCount: instances.length,
         ...(membershipChanged ? { collectionMembershipChanged: true } : {}) };
       if (args.dryRun) {
-        const current = this.currentWorld();
-        const checks = validateScene(current, { ...current, instances }, checkOptions(args));
+        const checks = validateScene(current, { ...current, instances, groups }, checkOptions(args));
         return ok(JSON.stringify({ dryRun: true, ...summary, checks }));
       }
       if (["support", "groundZ", "clearance", "offset", "scope"].some(key => args[key] !== undefined)) {
@@ -890,7 +769,7 @@ export class TurnSession {
       // Re-evaluate only for substantive batches, before committing either
       // the placements or their membership changes. Simulations stay silent.
       const touched = new Set([...created,...updated]);
-      const hints = touched.size < 2 ? [] : this.suggestions({ ...this.currentWorld(), instances, groups })
+      const hints = touched.size < 2 ? [] : this.suggestions({ ...current, instances, groups })
         .filter(c => c.instanceIds.some(id => touched.has(id)) &&
           (c.evidence.includes("translated") || c.evidence.includes("built") ||
            c.kind === "region" && c.instanceIds.filter(id=>touched.has(id)).length >= 2))

@@ -1,3 +1,4 @@
+import {trials} from "../src/eval/coding.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {existsSync,mkdtempSync,rmSync,writeFileSync} from "node:fs";
@@ -8,16 +9,20 @@ import {acceptAllRemaining} from "../src/agent/review.ts";
 import type {OpenAITool} from "../src/agent/tools.ts";
 import {ProjectStore} from "../src/store/project.ts";
 
-function turn(store:ProjectStore,calls:[string,object][],codingWorkspace=true) {
+function turn(store:ProjectStore,calls:[string,object][],codingWorkspace:boolean|"sdk"=true) {
   let index=0;
   return runAgentTurn({store,userText:"Make one small blue cube.",codingWorkspace,client:{
-    model:"fixture",backend:"test",nativeTools:true,
+    model:"fixture",backend:"test",nativeTools:codingWorkspace!=="sdk",
     async chat(messages,tools){
       const names=(tools as OpenAITool[]).map(t=>t.function.name);
-      assert.equal(names.includes("bash"),codingWorkspace);
+      assert.equal(names.includes("bash"),!!codingWorkspace);
       assert.equal(names.includes("run_script"),!codingWorkspace);
       assert.equal(names.includes("calculate"),!codingWorkspace);
       if(codingWorkspace)assert.match(String(messages[0].content),/\/work/);
+      if(codingWorkspace==="sdk") {
+        assert(!names.includes("validate_scene") && !names.includes("query_scene"));
+        assert(names.includes("edit_scene") && names.includes("submit_proposal"));
+      }
       const call=calls[index++];
       return {content:call?"":"Ready",finish:call?"tool_calls":"stop",toolCalls:call?[{
         id:String(index),type:"function",function:{name:call[0],arguments:JSON.stringify(call[1])},
@@ -93,4 +98,70 @@ JS`}],
   assert.equal(next.run.toolCalls[0].error,undefined);
   assert.match(next.run.toolCalls[0].resultText!,/cube/);
   assert.equal(store.loadCurrentWorld().objects.blue.stats.voxels,8);
+});
+
+test("SDK compares layouts locally and stages only the chosen file through Studio",
+  {skip:!existsSync("/usr/bin/bwrap")},async t=>{
+  const root=mkdtempSync(join(tmpdir(),"ash-previews-"));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const store=ProjectStore.open(root,{createIfMissing:true});
+  store.addRevision(trials.tea.world(1),{reason:"Cups before rotation"});
+  const ops=[
+    {op:"move",instanceId:"table-1",at:[0,0,0],yaw:90},
+    ...Array.from({length:4},(_,i)=>({op:"move",instanceId:"cup-"+(i+1),at:[0,Math.floor((i-1.5)*275)/1000,0.8]})),
+  ];
+  const {run,proposalId,error}=await turn(store,[
+    ["bash",{command:`node --input-type=module <<'JS'
+import {world,previewEdits,validateScene,measure,writeEdits} from "/scene/ash.mjs";
+import assert from "node:assert/strict";
+const ops=${JSON.stringify(ops)};
+const bad=previewEdits(world,[{...ops[1],at:[0,0,2]}]);
+assert(validateScene(world,bad,{support:true}).counts.introduced>0);
+const next=previewEdits(world,ops);
+assert.equal(world.instances[0].yaw,0);
+for(let i=1;i<4;i++)assert(Math.abs(measure(next,"cup-"+i,"cup-"+(i+1)).distance-.1)<1e-8);
+writeEdits("ops.json",ops);
+console.log(JSON.stringify(validateScene(world,next,{support:true})));
+JS`}],
+    ["edit_scene",{ops}],
+    ["edit_scene",{file:"ops.json",dryRun:true}],
+    ["bash",{command:"node -p 'require(\"/scene/scene.json\").instances[0].yaw'"}],
+    ["edit_scene",{file:"ops.json"}],
+    ["submit_proposal",{summary:"Rotate and space the cups"}],
+  ],"sdk");
+  assert.equal(error,undefined);
+  const c=run.toolCalls;
+  assert.equal(c[0].error,undefined,c[0].resultText);
+  assert.equal(run.codingWorkspace,"sdk");
+  assert.equal(JSON.parse(c[0].resultText!).counts.introduced,0);
+  assert.match(c[1].error!,/only file/);
+  assert.match(c[2].error!,/only file/);
+  assert.equal(c[3].resultText!.trim(),"0");
+  assert.equal(c[4].error,undefined);
+  assert.deepEqual(store.loadCurrentWorld().instances,trials.tea.world(1).instances);
+  assert(acceptAllRemaining(store,proposalId!).ok);
+  assert.deepEqual(store.loadCurrentWorld().instances,trials.tea.world(2).instances);
+});
+
+
+test("workspace file edits honour dry runs and check options exactly like inline ops",
+  {skip:!existsSync("/usr/bin/bwrap")},async t=>{
+  const root=mkdtempSync(join(tmpdir(),"ash-file-edit-"));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const store=ProjectStore.open(root,{createIfMissing:true});
+  store.addRevision(trials.tea.world(1),{reason:"Cups before rotation"});
+  const ops=[{op:"move",instanceId:"cup-1",at:[0,0,2]}];
+  const {run}=await turn(store,[
+    ["bash",{command:`echo '${JSON.stringify(ops)}' > ops.json`}],
+    ["edit_scene",{ops,dryRun:true,support:true}],
+    ["edit_scene",{file:"ops.json",dryRun:true,support:true}],
+    ["edit_scene",{file:"ops.json",support:true}],
+    ["edit_scene",{ops,dryRun:true,support:true}],
+  ]);
+  const c=run.toolCalls;
+  assert.equal(c[1].error,undefined);
+  assert(JSON.parse(c[1].resultText!).checks.counts.introduced>0);
+  assert.equal(c[2].resultText,c[1].resultText);
+  assert.match(c[3].error!,/require dryRun/);
+  assert.equal(c[4].resultText,c[1].resultText);
 });
