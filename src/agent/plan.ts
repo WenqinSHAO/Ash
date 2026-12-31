@@ -248,9 +248,9 @@ export function planningReason(request: string, referenceCount: number) {
 
 export const planningPrompt = `You are Ash, planning a voxel scene for user approval. This is a planning-only turn.
 Call plan_tasks alone with a short goal in the user’s language and 2–12 ordered, independently reviewable subtasks. For high-fidelity reconstructions budget separate steps for independent assemblies, often 8–12 for one elevation. If this exceeds 12, use milestones with explicit instructions to refine_step before work on large milestones. Do not pack the remaining work into the last step. Do not write scripts or build anything.
-Use the scene, attached images and project brief. Include the relevant reference and mark IDs in each instruction, including verification. Start with spatial layout and constraints, then group related details. Defer exact measurements and verification to the step that needs them. Never invent measurements.
+Use the scene, attached images and project brief. Include the relevant reference and mark IDs in each instruction, including verification. Start with spatial layout and constraints, then group related details. When building on an audit, cite available results and file paths in the relevant steps. Separate unresolved checks from observations already established. Defer exact measurements and verification to the step that needs them. Never invent measurements.
 When the user asks for review or checks, include a distinct final verification step against the images and accepted scene. Include a concrete doneWhen for each step. Keep each instruction under 600 characters.
-Use read_history only for ambiguous follow-ups. For images named but missing, read_reference can retrieve them. Suggest explicit standing rules from this message with remember_instruction for player review in Brief before planning. The plan runs only after approval.`;
+Use read_history only for ambiguous follow-ups. For images named but missing, read_reference can retrieve them. Suggest explicit standing rules from this message with remember_instruction for player review in Instructions before planning. The plan runs only after approval.`;
 
 export function milestoneCount(plan:PlanRecord) {
   return plan.subtasks.length-(plan.splits ?? []).reduce((n,s)=>n+s.children.length-1,0);

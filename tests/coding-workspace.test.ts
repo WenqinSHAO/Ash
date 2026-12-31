@@ -68,12 +68,13 @@ git commit -qm cube
 git log -1 --oneline`}],
     ["build_object",{file:"outside",name:"bad"}],
     ["build_object",{file:"../secret",name:"bad"}],
-    ["build_object",{file:"src/model.js",name:"blue",density:10}],
-    ["edit_scene",{file:"ops.json"}],
+    ["build_object",{file:"/work/src/model.js",name:"blue",density:10}],
+    ["edit_scene",{file:"/work/ops.json"}],
     ["bash",{command:`node --input-type=module <<'JS'
 import {writeFileSync} from "node:fs";
 import {world,measure,renderWorld,encodePng} from "/ash/sdk/index.mjs";
 writeFileSync("test.png",encodePng(renderWorld(world)));
+writeFileSync("wide.png",encodePng({width:1025,height:1,pixels:new Uint32Array(1025)}));
 console.log(world.objects.blue.voxels.length,world.instances[0].origin,measure(world,world.instances[0].id),encodePng(renderWorld(world)).length);
 JS`}],
     ["view_image",{file:"test.png"}],
@@ -98,6 +99,18 @@ JS`}],
   assert.equal(next.run.gitAfter,run.gitAfter);
   assert.equal(next.run.toolCalls[0].error,undefined);
   assert.match(next.run.toolCalls[0].resultText!,/cube/);
+  const paths=await turn(store,[
+    ["view_image",{file:"/work/test.png"}],
+    ["view_image",{file:"/work/../secret"}],
+    ["view_image",{file:"/work//etc/passwd"}],
+    ["view_image",{file:"/work/outside"}],
+    ["view_image",{file:"/work/src/model.js"}],
+    ["view_image",{file:"/etc/passwd"}],
+    ["view_image",{file:"/work/wide.png"}],
+  ]);
+  assert.deepEqual(paths.run.toolCalls.map(c=>!!c.error),[false,true,true,true,true,true,true]);
+  assert.match(paths.run.toolCalls[6].error!,/1025 × 1.*1024 × 1024/);
+  assert.match(paths.run.toolCalls[4].error!,/RGB or RGBA PNG/);
   assert.equal(store.loadCurrentWorld().objects.blue.stats.voxels,8);
 });
 

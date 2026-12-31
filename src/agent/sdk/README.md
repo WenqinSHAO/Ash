@@ -40,7 +40,8 @@ Frequently used Core SDK signatures
   readPlanPixels(pngBuffer) returns {width,height,data} with RGBA byte data.
 
 To inspect an experiment, use Node to write encodePng(renderWorld(world))
-to a local file and call view_image({file:"preview.png"}). Keep previews
+to a local file and call view_image({file:"preview.png"}). File tools also
+accept absolute paths inside /work, e.g. /work/preview.png. Keep RGB(A) PNGs
 within 1024 × 1024 and 2 MiB. Use render_view for reviewable scene views.
 
 Use /ash/DSL_REFERENCE.md to build a model. Copy a source to /work or write

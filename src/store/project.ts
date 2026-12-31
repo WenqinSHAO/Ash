@@ -71,6 +71,8 @@ export interface SavedView {
 }
 
 export interface ChatMessage {
+  /** Accepted scene when this reply started. Older replies may lack it. */
+  baseSnapshot?:string;
   photoNotes?:import("../agent/photos.ts").PhotoNote[];
   photoEstimates?:import("../agent/photos.ts").PhotoEstimate[];
   provider?:{backend:string;model:string;effort?:string};

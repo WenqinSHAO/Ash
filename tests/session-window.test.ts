@@ -195,3 +195,47 @@ test("a failed note recovers without executing a hallucinated tool or resetting 
   assert.equal(result.run.toolCalls.length,1);
   assert(!existsSync(join(dir,"coding/bad")));
 });
+
+test("approved work can find the preceding survey and gets deadline reminders independent of context pressure",
+  {skip:!existsSync("/usr/bin/bwrap")}, async t=>{
+  const dir=mkdtempSync(join(tmpdir(),"ash-survey-"));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const store=ProjectStore.open(dir,{createIfMissing:true});
+  const base=store.snapshotId();
+  await runAgentTurn({store,userText:"Survey the site",client:{model:"fixture",backend:"test",
+    async chat(){return {content:"AUDIT_DATA",finish:"stop",toolCalls:[]}}}});
+  const report=store.loadChat().messages.at(-1)!;
+  assert.equal(report.baseSnapshot,base);
+  store.addRevision(plaza(),{reason:"Different scene inputs"});
+  store.appendChatMessage({role:"user",id:"request",text:"Plan the work",createdAt:"now"});
+  store.appendChatMessage({role:"assistant",id:"reply",text:"Planned",createdAt:"now",planId:"site",runId:"planner"});
+  store.appendChatMessage({role:"assistant",id:"stopped",text:"Failed",error:"Ash reached the request time limit.",
+    createdAt:"now",planId:"site",planSubtaskId:"survey",runId:"prior-attempt"});
+  store.savePlan({id:"site",runId:"planner",goal:"Survey",status:"approved",createdAt:"now",updatedAt:"now",
+    request:{text:"Plan the work",referenceIds:[]},steps:[{status:"running",previousRuns:["prior-attempt"]}],
+    subtasks:[{id:"survey",title:"Measure",instruction:"Check the site"}]});
+  const start=Date.now();
+  let elapsed=0;
+  t.mock.method(Date,"now",()=>start+elapsed);
+  const prompts:string[]=[];
+  const result=await runAgentTurn({store,userText:"Run",codingWorkspace:"hybrid",studioWindowTokens:256000,
+    studioMaxMs:1200000,planStep:{planId:"site",index:0},client:{model:"fixture",backend:"test",
+      async chat(messages){
+        prompts.push(String(messages.at(-1)!.content));
+        const elapsedMs=[600000,610000,900000,1080000][prompts.length-1];
+        if(!elapsedMs)return {content:"Checked",finish:"stop",toolCalls:[]};
+        elapsed=elapsedMs;
+        return {content:"",finish:"tool_calls",toolCalls:[{id:"t"+prompts.length,type:"function",
+          function:{name:"read_artifact",arguments:"{}"}}]};
+      }}});
+  assert.equal(result.error,undefined);
+  assert(prompts[0].includes("/scene/chat.jsonl message "+report.id));
+  assert(prompts[0].includes("accepted base "+base+", now "+store.snapshotId()));
+  assert(!prompts[0].includes("AUDIT_DATA"));
+  assert.match(prompts[0],/Retry after a deadline.*untracked files/);
+  assert.match(prompts[0],/1200 seconds/);
+  assert.match(prompts[1],/600 seconds.*save_artifact.*refine_step/);
+  assert.doesNotMatch(prompts[2],/Request time remaining/);
+  assert.match(prompts[3],/300 seconds/);
+  assert.match(prompts[4],/120 seconds.*Close out/);
+});
