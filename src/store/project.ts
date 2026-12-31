@@ -156,6 +156,7 @@ export interface RunRecord {
     stop?:"time"|"repeated-failure";handoffCalls:number;
   };
   toolBudget?: { limit: number|null; used: number; reserveUsed: boolean };
+  stepOutcome?: {status:"done"|"blocked"; summary:string};
   refinement?: {reason:string; children:string[]; trigger:"agent"|"user"|"output-limit"};
   planningReason?: "explicit" | "multi-reference" | "reconstruction" | "output-limit";
   sceneContext?: {

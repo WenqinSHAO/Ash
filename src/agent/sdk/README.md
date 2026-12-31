@@ -1,8 +1,10 @@
 # Core SDK · Workspace, SDK-first and Hybrid
 
 Each command starts in /work with a fresh /tmp. Use Node .mjs, node --test,
-Python stdlib, grep and Git. No network. Save reusable code, tests and brief
-rationale here. A later turn may have a different scene even at the same revision.
+Python stdlib, grep and Git. Bash has no network. Use Ash research tools
+outside Bash when offered. Imported images appear under /scene/refs/ on the
+next command. Save reusable code, tests and brief rationale in /work.
+A later turn may have a different scene even at the same revision.
 
 Bash uses pipefail. Check the producer if a pipeline fails (head can close
 a pipe early). Each process has 20 CPU seconds and the full command gets

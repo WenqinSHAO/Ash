@@ -1,4 +1,5 @@
 import test from "node:test";
+import {stubImage} from "./image-fixture.ts";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -1700,7 +1701,7 @@ test("recover a plan after placement and restart without replaying tools or acce
 test("recovery respects pending locks, exact snapshots after undo, and start fresh",async()=>{
   const dir=tempDir();
   const source=await interruptedStep(dir);
-  const fresh=new ScriptedClient(["No further edits needed."]);
+  const fresh=new ScriptedClient([{name:"finish_step",args:{status:"done",summary:"No further edits needed."}}]);
   const app=await startAppServer({projectDir:dir,port:0,makeClient:()=>fresh});
   const post=(resumeRunId?:string)=>fetch(app.url+"/api/plans/roof/run-step",{
     method:"POST",body:JSON.stringify({index:0,subtaskId:"t5.c",resumeRunId})});
@@ -1855,4 +1856,113 @@ test("a later step can be edited during a build without changing the running ste
     assert.match(prompts[1],/Report the span/);
     assert.doesNotMatch(prompts[1],/See south/);
   } finally {release();await app.close()}
+});
+
+test("Studio pauses incomplete surveys, retries them and safely reopens a legacy survey after rejection",async t=>{
+  const dir=tempDir();
+  const clients=[
+    new ScriptedClient(["T1 stopped. Missing evidence.","Unable to continue."]),
+    new ScriptedClient([{name:"finish_step",args:{status:"blocked",summary:"Need a map."}}]),
+    new ScriptedClient([{name:"finish_step",args:{status:"done",summary:"Verified the map."}}])
+  ];
+  const app=await startAppServer({projectDir:dir,port:0,makeClient:()=>clients.shift()!});
+  t.after(async()=>{await app.close();fs.rmSync(dir,{recursive:true,force:true})});
+  const {store}=app;
+  const post=(action:string,data:object={})=>fetch(app.url+"/api/plans/place/"+action,{
+    method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)});
+  const idle=()=>waitFor(async()=>{
+    const s=await (await fetch(app.url+"/api/state")).json();
+    return s.activeRun?null:s.plans[0];
+  });
+  store.savePlan({id:"place",goal:"Survey then build",createdAt:"now",updatedAt:"now",status:"pending_approval",
+    request:{text:"Model the plaza",referenceIds:[]},steps:[{status:"pending"},{status:"pending"},{status:"pending"}],
+    subtasks:[{id:"survey",title:"Survey",instruction:"Find a map"}, {id:"build",title:"Build",instruction:"Use the survey"},
+      {id:"check",title:"Check",instruction:"Review"}]});
+  assert.equal((await post("approve")).status,200);
+  let view=await idle();
+  assert.equal(view.steps[0].status,"blocked");
+  assert.match(view.steps[0].summary,/without a confirmed outcome/);
+  for(const action of ["run-step","skip-step","split-step"])
+    assert.equal((await post(action,{index:1})).status,409);
+  assert.equal((await post("skip-step",{index:0})).status,400);
+  assert.equal((await post("run-step")).status,200);
+  view=await idle();
+  assert.equal(view.steps[0].status,"blocked");
+  assert.equal(view.steps[0].summary,"Need a map.");
+  const projectId=path.basename(dir);
+  assert.equal((await post("edit-step",{index:0,projectId,subtaskId:"survey",previousRun:view.steps[0].runId,
+    previousInstruction:"Find a map",previousDoneWhen:"",instruction:"Check the imported map",doneWhen:"Coverage verified"})).status,200);
+  assert.equal((await post("run-step",{index:0})).status,200);
+  view=await idle();
+  assert.equal(view.steps[0].status,"done");
+  assert.equal(view.steps[0].previousRuns.length,2);
+  const plan=store.getPlan("place")!;
+  plan.steps[0].summary="Stopped for missing evidence";
+  plan.steps[1]={status:"awaiting_review",proposalId:"p-test",runId:"build-run"};
+  store.savePlan(plan);
+  const reopen={index:0,projectId,subtaskId:"survey",expectedUpdate:plan.updatedAt};
+  for(const status of ["pending","accepted","partial","rejected"]) {
+    store.saveProposal({id:"p-test",runId:"build-run",status,createdAt:"now",summary:"Scaffold",changes:[]});
+    if(status!=="rejected") {
+      assert.deepEqual((await idle()).reopenable,[]);
+      assert.equal((await post("reopen-step",reopen)).status,409);
+    }
+  }
+  assert.deepEqual((await idle()).reopenable,[0]);
+  assert.equal((await post("reopen-step",{...reopen,expectedUpdate:"old"})).status,409);
+  assert.equal((await post("reopen-step",reopen)).status,200);
+  view=await idle();
+  assert.deepEqual(view.steps.map((s:{status:string})=>s.status),["pending","pending","pending"]);
+  assert.deepEqual(view.steps[1].previousRuns,["build-run"]);
+  assert.ok(view.reopenedRuns.includes(plan.steps[0].runId));
+  assert.equal(store.getProposal("p-test")?.status,"rejected");
+  assert.equal((await post("run-step",{index:1})).status,409);
+});
+
+test("Hybrid Studio brokers public evidence during a step and the next shell sees the imported image",
+  {skip:!fs.existsSync("/usr/bin/bwrap")},async t=>{
+  const root=tempDir(),prior=process.env.DEEPSEEK_WEB_TOOLS;
+  process.env.DEEPSEEK_WEB_TOOLS="1";
+  t.after(()=>{if(prior===undefined)delete process.env.DEEPSEEK_WEB_TOOLS;else process.env.DEEPSEEK_WEB_TOOLS=prior});
+  const calls:string[]=[];
+  const image="https://example.com/place.png";
+  const request=globalThis.fetch;
+  const bbox=[2.33,48.86,2.34,48.87];
+  const street={type:"way",id:2,tags:{name:"Test road",highway:"residential"},nodes:[1,2],
+    geometry:[{lon:2.331,lat:48.861},{lon:2.332,lat:48.862}]};
+  const client=Object.assign(new ScriptedClient([
+    {name:"bash",args:{command:"ls /scene/refs"}},
+    {name:"web_search",args:{query:"museum"}},
+    {name:"web_fetch",args:{url:"https://example.com/"}},
+    {name:"add_reference",args:{url:image}},
+    {name:"bash",args:{command:"test -s /scene/refs/ref-0001.png && grep ref-0001 /scene/references.json"}},
+    {name:"load_map",args:{bbox}},
+    {name:"query_map",args:{}},
+    {name:"finish_step",args:{status:"done",summary:"Found a street and a photo."}}
+  ]),{
+    async search(){calls.push("search");return [{url:"https://example.com/",title:"Museum"}]},
+    async fetchPage(){calls.push("fetch");return {title:"Museum",content:image}}
+  });
+  const app=await startAppServer({projectDir:root,port:0,backend:"deepseek",codingWorkspace:"hybrid",makeClient:()=>client});
+  t.after(async()=>{await app.close();fs.rmSync(root,{recursive:true,force:true})});
+  stubImage(t,url=>{assert.equal(String(url),image);return tinyPng()});
+  t.mock.method(globalThis,"fetch",async(input:URL|string)=>{
+    assert.equal(new URL(input).hostname,"overpass-api.de");
+    calls.push("osm");
+    return Response.json({elements:[street]});
+  });
+  const state=()=>request(app.url+"/api/state").then(r=>r.json());
+  assert.equal((await state()).providers.deepseek.web,true);
+  app.store.savePlan({id:"plaza",goal:"Museum",createdAt:"now",updatedAt:"now",status:"approved",
+    request:{text:"Build the plaza",referenceIds:[]},steps:[{status:"pending"},{status:"pending"}],
+    subtasks:[{id:"survey",title:"Survey",instruction:"Obtain OSM and photos"},{id:"build",title:"Build",instruction:"Use the survey"}]});
+  const start=await (await request(app.url+"/api/plans/plaza/run-step",{method:"POST",body:"{}"})).json();
+  const done=await waitFor(async()=>{const s=await state();return s.activeRun?null:s});
+  const run=app.store.getRun(start.runId)!;
+  assert.deepEqual(run.toolCalls.filter(c=>c.error).map(c=>c.error),[]);
+  assert.deepEqual(calls,["search","fetch","osm"]);
+  assert.equal(done.maps.length,1);
+  assert.equal(done.references.length,1);
+  assert.match(run.toolCalls[6].resultText!,new RegExp(done.maps[0].id));
+  assert.equal(done.plans[0].steps[0].status,"done");
 });

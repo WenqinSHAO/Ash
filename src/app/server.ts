@@ -232,7 +232,9 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
   const codexModel=configuredCodexModel(),deepseekModel=configuredDeepSeekModel();
   const model = mock ? "mock-apartment" : backend==="codex" ? codexModel : backend==="codex-deepseek" ? CODEX_DEEPSEEK_MODEL : deepseekModel;
   const visionCapable = mock ? true : modelSupportsVision(model);
-  const webEnabled = !codingWorkspace && webToolsEnabledFromEnv();
+  // The app brokers research. The shell still runs without networking.
+  const webEnabled = !mock && !options.trialGuide && !options.trialPrompts &&
+    codingWorkspace!=="sdk" && webToolsEnabledFromEnv();
   const environmentModule = stripTypeScriptTypes(fs.readFileSync(path.join(HERE, "../core/environment.ts"), "utf8"));
   const fixturesModule = stripTypeScriptTypes(fs.readFileSync(path.join(HERE, "../core/fixtures.ts"), "utf8"));
   const cameraModule = stripTypeScriptTypes(fs.readFileSync(path.join(HERE, "../core/camera.ts"), "utf8"));
@@ -383,7 +385,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       revision: { snapshotId, current: info.currentRevision, max: info.maxRevision, revisions: store.listRevisions() },
       world: { metersPerUnit: mpu, objects, instances, maxHeightM, groupCount: world.groups?.length ?? 0 },
       proposals: proposals.map(p => ({ ...p, reviewItems: reviewItems(p, world) })),
-      plans:plans.map(p=>({...p,blockedBy:planBlocker(plans,p)})),
+      plans:plans.map(p=>({...p,blockedBy:planBlocker(plans,p),reopenable:reopenable(p)})),
       objectEdits,
       chat: chat.messages,sceneDrafts,
       references,maps:store.maps(),
@@ -727,6 +729,15 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
     }
   }
 
+  // Re-run a survey and its dependent work only where no scene decisions
+  // would be undone. Evaluate proposal statuses again on the mutation.
+  function reopenable(plan:PlanRecord) {
+    if(plan.status!=="approved" || plan.steps.some(s=>s.status==="running" || s.status==="awaiting_review"))return [];
+    const start=plan.steps.findLastIndex(s=>s.status==="accepted" || s.status==="partial" ||
+      (s.proposalId && s.status!=="rejected"));
+    return plan.steps.flatMap((step,i)=>i>start && step.status==="done" && !step.proposalId ? [i] : []);
+  }
+
   function planViewFor(plan: PlanRecord): PlanRecord {
     return planView(plan, proposalStatusMap());
   }
@@ -775,7 +786,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       runId,
       userText: plan.request.text,
       viewport,
-      planStep: { planId: plan.id, index, splitOnly, resumeRunId },
+      planStep: { planId: plan.id, index, splitOnly, resumeRunId, requireOutcome:!mock && codingWorkspace!=="sdk" },
       client,
       webEnabled,
       onActivity: (entry) => {
@@ -807,7 +818,9 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
             summary: clipServer(proposal?.summary ?? result.answer ?? "", 500),
           });
         } else {
-          finishStep({ status: "done", summary: clipServer(result.answer ?? "", 500) });
+          const outcome=result.run.stepOutcome;
+          finishStep({ status: outcome?.status ?? (mock || codingWorkspace==="sdk" ? "done" : "blocked"),
+            summary: clipServer(outcome?.summary ?? result.answer ?? "", 500) });
         }
       })
       .catch((err: unknown) => {
@@ -1788,7 +1801,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       }
     }
 
-    const planRoute = /^\/api\/plans\/([A-Za-z0-9_-]+)\/(approve|reject|run-step|split-step|skip-step|cancel|comment|edit-step)$/.exec(url.pathname);
+    const planRoute = /^\/api\/plans\/([A-Za-z0-9_-]+)\/(approve|reject|run-step|split-step|skip-step|cancel|comment|edit-step|reopen-step)$/.exec(url.pathname);
     if (planRoute) {
       const [, planId, action] = planRoute;
       const editing=action==="edit-step";
@@ -1804,7 +1817,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         if (body.projectId!==path.basename(projectDir) || !sub || sub.id!==body.subtaskId ||
             (activeRun && (activeRun.planId!==planId || activeRun.subtaskId===sub.id)) ||
             !["pending_approval","approved"].includes(raw.status) ||
-            !["pending","failed"].includes(step.status) || step.proposalId ||
+            !["pending","failed","blocked"].includes(step.status) || step.proposalId ||
             (step.runId??null)!==body.previousRun || sub.instruction!==body.previousInstruction ||
             (sub.doneWhen??"")!==body.previousDoneWhen) {
           throw new HttpError(409,"This step changed or is no longer editable. Reopen the plan before saving.");
@@ -1824,11 +1837,33 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       if (typeof body.index==="number" && body.subtaskId!==undefined && raw.subtasks[body.index]?.id!==body.subtaskId) {
         throw new HttpError(409,"This step has changed. Refresh the plan.");
       }
-      if (["approve","run-step","split-step","skip-step"].includes(action)) {
+      if (["approve","run-step","split-step","skip-step","reopen-step"].includes(action)) {
         const statuses=proposalStatusMap();
         const plans=store.listPlans().map(p=>planView(p,statuses));
         const blocker=planBlocker(plans,raw);
         if(blocker)throw new HttpError(409,blocker.reason+" "+blocker.id);
+      }
+      if(action==="reopen-step") {
+        const index=body.index;
+        const view=planViewFor(raw);
+        if(body.projectId!==path.basename(projectDir) || body.expectedUpdate!==raw.updatedAt ||
+            typeof index!=="number" || !reopenable(view).includes(index) ||
+            raw.subtasks[index].id!==body.subtaskId || store.loadStepDraft(planId))
+          throw new HttpError(409,"Cannot reopen this step. Check the plan, proposal decisions and any saved draft.");
+        const reopened=new Set(raw.reopenedRuns);
+        for(let i=index;i<raw.steps.length;i++) {
+          const s=raw.steps[i];
+          if(s.status==="pending" || s.status==="skipped")continue;
+          const previousRuns=[...(s.previousRuns??[])];
+          if(s.runId)previousRuns.push(s.runId);
+          for(const id of previousRuns)reopened.add(id);
+          raw.steps[i]={status:"pending",previousRuns};
+        }
+        raw.reopenedRuns=[...reopened];
+        raw.updatedAt=new Date().toISOString();
+        store.savePlan(raw);
+        sendJson(res,200,{ok:true,planId,index});
+        return;
       }
       if (action === "approve") {
         if (raw.status !== "pending_approval") throw new HttpError(400, "plan is not awaiting approval");
@@ -1852,7 +1887,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         }
         const now = new Date().toISOString();
         for (const step of raw.steps) {
-          if (step.status === "pending" || step.status === "failed") {
+          if (step.status === "pending" || step.status === "failed" || step.status === "blocked") {
             step.status = "skipped";
             step.summary = "Plan cancelled";
             step.finishedAt = now;
@@ -1879,7 +1914,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         if (target === undefined) {
           for (let i = 0; i < eff.steps.length; i++) {
             const st = eff.steps[i].status;
-            if (st === "pending" || st === "failed") {
+            if (st === "pending" || st === "failed" || st === "blocked") {
               target = i;
               break;
             }
@@ -1912,7 +1947,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
           if (st === "running") throw new HttpError(409, `Step ${target + 1} is already running.`);
           if (st === "awaiting_review") throw new HttpError(400, `Review the pending proposal for step ${target + 1} first.`);
           if (isResolvedStepStatus(st)) throw new HttpError(400, `Step ${target + 1} is already complete (${st}).`);
-          if (st !== "pending" && st !== "failed") throw new HttpError(400, `Step ${target + 1} cannot run (${st}).`);
+          if (st !== "pending" && st !== "failed" && st !== "blocked") throw new HttpError(400, `Step ${target + 1} cannot run (${st}).`);
         }
         if (action==="split-step" && !canSplit(eff,target)) throw new HttpError(400,"This step cannot be split.");
         const viewport=action==="run-step" && body.viewport!==undefined ? messageContext(body).viewport : undefined;

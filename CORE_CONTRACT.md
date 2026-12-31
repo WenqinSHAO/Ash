@@ -37,9 +37,9 @@ A player asks for a result and can review a plan or proposal. A **turn** is one 
 
 The server keeps one active agent per project server. Scene edits, proposal decisions, revision changes, project switches and model calls are exclusive. Reference uploads, annotation changes, instructions, saved views and lighting use direct routes. A reference correction preview still needs the agent slot. [Mutation checks](src/app/server.ts) run after reading the request body. Marks and lighting check the accepted snapshot and record version. Instructions check their own version. Studio sends the previous pin ID (or null) when pinning a photo. A conflict requires a refresh.
 
-Step edits check the project, step identity, previous run, instruction and completion check. The active step and completed steps are locked. An active plan can accept edits to its later pending steps. Completion reloads the plan before writing results. Studio sends the plan update stamp with approval and execution requests.
+Step edits check the project, step identity, previous run, instruction and completion check. The running step is locked. Pending, failed and blocked steps are editable. A separate reopen action can queue a completed check and later unaccepted steps again, once all reviews are resolved. It cannot cross accepted or partially accepted work, discard a private draft or start an agent. Completion reloads the plan before writing results. Studio sends the plan update stamp with approval and execution requests.
 
-A save does not inject a message into the working context. The prompt may already be built and the read-only indexes remain fixed after the first shell access. Later calls may see newer metadata. A queued player message would require explicit delivery semantics.
+A save does not inject a message into the working context. The prompt may already be built. Chat, revision and instruction indexes stay fixed after the first shell access. A native image import refreshes the reference index on the next shell command. Later calls may see newer metadata. A queued player message would require explicit delivery semantics.
 
 ## Use Hybrid in Studio
 
@@ -49,7 +49,7 @@ On Linux with Bubblewrap and user namespaces, Bash, Python 3, Git and Node 24+, 
 DEEPSEEK_API_KEY="$DS_API_KEY" npm run app -- --hybrid --backend deepseek --project projects/myworld
 ```
 
-If you already export `DEEPSEEK_API_KEY`, omit the assignment. The normal launch still uses Native. Hybrid runs commands in an isolated workspace and disables web tools. The selected provider can read project chat, revision summaries, confirmed instructions, reference evidence and working files through tools. Keep credentials outside projects.
+If you already export `DEEPSEEK_API_KEY`, omit the assignment. The normal launch still uses Native. Bash always runs offline. Studio offers separate research tools through direct DeepSeek in Native, Workspace and Hybrid. Set `DEEPSEEK_WEB_TOOLS=0` before launch for saved sources only. Codex backends, controlled trials, planning-only calls and read-only inspections have no research downloads. The selected provider can read project chat, revision summaries, confirmed instructions, reference evidence and working files through tools. Keep credentials outside projects.
 
 Use `--workspace` instead of `--hybrid` for the Core SDK alone. Both launches check the runtime at startup. Commands have no network and can persist files only in the project’s `coding/` checkout. Each process gets 20 CPU seconds and a command has 25 seconds elapsed. A longer request cannot extend either. Bash enables `pipefail` so a killed fit piped into `tail` surfaces as a failure. A producer can also fail with SIGPIPE if `head` exits early. Files there survive rejection, undo and provider changes. Use trusted projects and monitor disk usage. The sandbox limits individual files and commands, with no total disk or memory quota. Planning-only requests, reference inspection and the single-model editor retain specialized tools.
 
@@ -62,7 +62,7 @@ The model sees the remaining seconds at the start and on crossing 50%, 75% and 9
 ### Provider settings
 
 - **Assistant** chooses the provider for the next request. Reloading restores the launch default (`--backend` or `ASH_BACKEND`). Hover to check the model. The selected provider receives request context, images and tool results. Real requests consume provider usage.
-- **DeepSeek direct** uses Ash's conversation loop with Chat Completions. It defaults to `deepseek-flash`. Set `DEEPSEEK_MODEL` or `DEEPSEEK_BASE_URL` to override it. Use a vision model for images. `DEEPSEEK_WEB_TOOLS=0` disables search and fetch.
+- **DeepSeek direct** uses Ash's conversation loop with Chat Completions. It defaults to `deepseek-flash`. Set `DEEPSEEK_MODEL` or `DEEPSEEK_BASE_URL` to override it. Use a vision model for images. `DEEPSEEK_WEB_TOOLS=0` disables search, page fetch, URL image imports and new OSM downloads.
 - **DeepSeek via Codex** (`--backend codex-deepseek`) uses the Codex app-server with DeepSeek Flash, high effort and the DeepSeek Responses endpoint. Each request uses a temporary Codex home with no OpenAI login. Ash passes the key to the provider process by environment variable and keeps it out of the coding sandbox. Both DeepSeek routes need the actual `DEEPSEEK_API_KEY` exported before starting Ash. Restart after changing it.
 - Codex uses the local CLI login (`codex login`), `gpt-6.3-astra` and high reasoning effort. Override with `ASH_CODEX_BIN` or `ASH_CODEX_MODEL`. Each request starts a fresh thread. Both providers can use saved photos and cached maps. Codex lacks web search, URL import and new map downloads in Ash.
 
@@ -117,13 +117,14 @@ This is the union of tools eligible for ordinary Scene builds and approved execu
 | `validate_scene`, `render_view`, `present_view`, `submit_proposal` | Check the session draft against its base, inspect a Studio render, offer an inspected **base** view in chat or send a draft for player review. |
 | `scene_lighting` | Inspect fixtures and control the Studio lighting preview. |
 | `read_reference`, `reference_geometry`, `compare_reference` | Retrieve reference images and use Ash’s image measurements and comparisons. Direct DeepSeek sees the latter two after a reference is available to the model. |
+| `web_search`, `web_fetch`, `add_reference`, `load_map` | Search and retrieve public pages through DeepSeek. Ash imports direct image URLs into Refs and downloads small public OSM extracts for geographic requests. New images are available in the next shell command. |
 | `query_map`, `align_map`, `compare_map` | Query, register and check geographic evidence when the request or saved map enables it. |
 | `read_history`, `remember_instruction` | Retrieve earlier chat or suggest an explicit continuing instruction for player review in Instructions. Only exact quotes are eligible. No instruction capture during approved steps. |
-| `plan_tasks`, `refine_step`, `read_artifact`, `save_artifact` | Propose a plan when permitted, split an eligible step or exchange evidence in a plan. The four actions have different availability. |
+| `plan_tasks`, `refine_step`, `finish_step`, `read_artifact`, `save_artifact` | Propose a plan when permitted, split an eligible step or exchange evidence in a plan. For a read-only step, report verified completion or a blocker with `finish_step`. |
 
 **SDK-first subset.** The eligible tools are `bash`, `view_image`, `build_object`, `read_reference`, `render_view`, `edit_scene`, `submit_proposal`, `plan_tasks`, `refine_step` and `read_artifact`.
 
-Planning-only turns, reference inspection, step splitting and the object editor have specialized menus. Web tools are disabled for coding launches. Studio renews under pressure with a tool-free note. The voluntary `handoff` tool belongs only to a [context study](RETROSPECTIVE.md#prepare-a-continuation-when-a-restart-is-unavoidable).
+Planning-only turns, reference inspection, step splitting and the object editor have specialized menus. Only execution can acquire new evidence. If a Studio step returns prose alone without edits, Ash asks once for a structured outcome. Unconfirmed steps remain blocked. When a player reopens a check, earlier runs remain in history. Their artifacts become stale even if the scene snapshot is unchanged. Studio renews under pressure with a tool-free note. The voluntary `handoff` tool belongs only to a [context study](RETROSPECTIVE.md#prepare-a-continuation-when-a-restart-is-unavoidable).
 
 File tools accept paths relative to `/work` or absolute paths inside it. The read-only import sandbox resolves symlinks. Parent traversal and targets outside the checkout fail. For a generated preview, `view_image` accepts non-interlaced 8-bit RGB or RGBA PNG up to 1024 × 1024 and 2 MiB. Its other inputs are reference files under `/scene/refs` and the current run’s render paths.
 

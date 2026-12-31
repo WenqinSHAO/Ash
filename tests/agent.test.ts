@@ -1,3 +1,4 @@
+import {stubImage} from "./image-fixture.ts";
 import { changeMarks, evidence, markContext, markPage, searchMarks } from "../src/agent/annotations.ts";
 import { sceneFocus } from "../src/agent/scene-focus.ts";
 import test from "node:test";
@@ -799,82 +800,67 @@ test("M1 plan revision: a plan comment turn produces a superseding plan", async 
   assert.equal(planOut.supersedes, oldPlan.id);
 });
 
-test("M1: web search, fetch, and showing a reference image", async () => {
+test("M1: web search, fetch, and showing a reference image", async t => {
   const store = tempStore();
   const png = encodePng(makeImage(4, 4, parseColor("#ff0000")));
-  const origFetch = globalThis.fetch;
-  globalThis.fetch = (async (input: unknown, init?: unknown) => {
-    if (String(input) === "https://example.com/pic.png") {
-      return new Response(new Uint8Array(png), {
-        status: 200,
-        headers: { "content-type": "image/png", "content-length": String(png.length) },
-      });
-    }
-    return (origFetch as typeof fetch)(input as string, init as RequestInit);
-  }) as typeof fetch;
-  try {
-    const client = new ScriptedClient([
-      { name: "web_search", args: { query: "scandinavian bedroom interior reference", count: 3 } },
-      { name: "add_reference", args: { url: "https://example.com/pic.png", title: "Reference", caption: "Warm wood room" } },
-      { name: "web_fetch", args: { url: "https://example.com/page" } },
-      "Here are some references.",
-    ]);
-    const res = await runAgentTurn({
-      store,
-      userText: "Find a reference for a warm bedroom",
-      client,
-      webEnabled: true,
-    });
-    assert.equal(res.run.status, "ok");
-    assert.equal(res.run.toolCalls.length, 3);
-    assert.equal(res.run.toolCalls.every((t) => !t.error), true, JSON.stringify(res.run.toolCalls.map((t) => t.error)));
-    // the model saw the search result on its next step
-    assert.match(JSON.stringify(client.seen[1]), /Ref A/);
-    assert.deepEqual(client.searchCalls, [{ query: "scandinavian bedroom interior reference", count: 3 }]);
-    assert.deepEqual(client.fetchCalls, ["https://example.com/page"]);
-    const refs = store.listReferences();
-    assert.equal(refs.length, 1);
-    assert.equal(refs[0].kind, "web");
-    assert.equal(refs[0].title, "Reference");
-    assert.equal(refs[0].sourceUrl, "https://example.com/pic.png");
-    assert.ok(fs.existsSync(store.referencePath(refs[0])));
-    const chat = store.loadChat();
-    const assistant = chat.messages[chat.messages.length - 1];
-    assert.deepEqual(assistant.referenceIds, [refs[0].id]);
-
-    const commons="https://commons.wikimedia.org/wiki/Special:FilePath/D%C3%B4me_01.jpg?width=1280";
-    const original="https://upload.wikimedia.org/wikipedia/commons/4/4c/D%C3%B4me_01.jpg";
-    const other=encodePng(makeImage(8,8,parseColor("#333")));
-    store.addReference({bytes:other,mime:"image/png",kind:"web",sourceUrl:commons});
-    const larger=encodePng(makeImage(16,16,parseColor("#333")));
-    globalThis.fetch=async()=>new Response(new Uint8Array(larger));
-    const repeats=new ScriptedClient([
-      {name:"add_reference",args:{url:original}},
-      {name:"add_reference",args:{url:original,keepVariant:true}},
-      {name:"add_reference",args:{url:"https://example.com/another.png"}},
-      "Reused."
-    ]);
-    const result=await runAgentTurn({store,userText:"Check similar photos",client:repeats,webEnabled:true});
-    assert.match(result.run.toolCalls[0].resultText!,/Same Commons photo/);
-    assert.match(result.run.toolCalls[2].resultText!,/Identical image/);
-    assert.equal(store.listReferences().length,3);
-    assert.deepEqual(store.loadChat().messages.at(-1)?.referenceIds,["ref-0002","ref-0003"]);
-
-    // web tools disabled
-    const disabled = new ScriptedClient([{ name: "web_search", args: { query: "x" } }, "No web."]);
-    const res2 = await runAgentTurn({ store, userText: "search", client: disabled, webEnabled: false });
-    assert.match(res2.run.toolCalls[0].error ?? "", /disabled/);
-
-    // private-network image URLs are refused
-    const blocked = new ScriptedClient([
-      { name: "add_reference", args: { url: "http://127.0.0.1:4399/secret.png" } },
-      "Could not add it.",
-    ]);
-    const res3 = await runAgentTurn({ store, userText: "show image", client: blocked });
-    assert.match(res3.run.toolCalls[0].error ?? "", /private network/i);
-  } finally {
-    globalThis.fetch = origFetch;
-  }
+  let bytes=png;
+  stubImage(t,()=>bytes);
+  const client = new ScriptedClient([
+    { name: "web_search", args: { query: "scandinavian bedroom interior reference", count: 3 } },
+    { name: "add_reference", args: { url: "https://example.com/pic.png", title: "Reference", caption: "Warm wood room" } },
+    { name: "web_fetch", args: { url: "https://example.com/page" } },
+    "Here are some references.",
+  ]);
+  const res = await runAgentTurn({
+    store,
+    userText: "Find a reference for a warm bedroom",
+    client,
+    webEnabled: true,
+  });
+  assert.equal(res.run.status, "ok");
+  assert.equal(res.run.toolCalls.length, 3);
+  assert.equal(res.run.toolCalls.every((t) => !t.error), true, JSON.stringify(res.run.toolCalls.map((t) => t.error)));
+  // the model saw the search result on its next step
+  assert.match(JSON.stringify(client.seen[1]), /Ref A/);
+  assert.deepEqual(client.searchCalls, [{ query: "scandinavian bedroom interior reference", count: 3 }]);
+  assert.deepEqual(client.fetchCalls, ["https://example.com/page"]);
+  const refs = store.listReferences();
+  assert.equal(refs.length, 1);
+  assert.equal(refs[0].kind, "web");
+  assert.equal(refs[0].title, "Reference");
+  assert.equal(refs[0].sourceUrl, "https://example.com/pic.png");
+  assert.ok(fs.existsSync(store.referencePath(refs[0])));
+  const chat = store.loadChat();
+  const assistant = chat.messages[chat.messages.length - 1];
+  assert.deepEqual(assistant.referenceIds, [refs[0].id]);
+  const commons="https://commons.wikimedia.org/wiki/Special:FilePath/D%C3%B4me_01.jpg?width=1280";
+  const original="https://upload.wikimedia.org/wikipedia/commons/4/4c/D%C3%B4me_01.jpg";
+  const other=encodePng(makeImage(8,8,parseColor("#333")));
+  store.addReference({bytes:other,mime:"image/png",kind:"web",sourceUrl:commons});
+  const larger=encodePng(makeImage(16,16,parseColor("#333")));
+  bytes=larger;
+  const repeats=new ScriptedClient([
+    {name:"add_reference",args:{url:original}},
+    {name:"add_reference",args:{url:original,keepVariant:true}},
+    {name:"add_reference",args:{url:"https://example.com/another.png"}},
+    "Reused."
+  ]);
+  const result=await runAgentTurn({store,userText:"Check similar photos",client:repeats,webEnabled:true});
+  assert.match(result.run.toolCalls[0].resultText!,/Same Commons photo/);
+  assert.match(result.run.toolCalls[2].resultText!,/Identical image/);
+  assert.equal(store.listReferences().length,3);
+  assert.deepEqual(store.loadChat().messages.at(-1)?.referenceIds,["ref-0002","ref-0003"]);
+  // web tools disabled
+  const disabled = new ScriptedClient([{ name: "web_search", args: { query: "x" } }, "No web."]);
+  const res2 = await runAgentTurn({ store, userText: "search", client: disabled, webEnabled: false });
+  assert.match(res2.run.toolCalls[0].error ?? "", /disabled/);
+  // private-network image URLs are refused
+  const blocked = new ScriptedClient([
+    { name: "add_reference", args: { url: "http://127.0.0.1:4399/secret.png" } },
+    "Could not add it.",
+  ]);
+  const res3 = await runAgentTurn({ store, userText: "show image", client: blocked });
+  assert.match(res3.run.toolCalls[0].error ?? "", /private network/i);
 });
 
 test("M1: script errors, inspect_object ASCII slice, atomic edit_scene and empty proposals", async () => {
@@ -2536,7 +2522,7 @@ test("an unedited step can spend its final reserve on a split, keeping approval 
   const result=await runAgentTurn({store,client,userText:plan.request.text,
     planStep:{planId:plan.id,index:0},budgets:{maxToolCalls:1}});
   assert.equal(result.error,undefined);
-  assert.deepEqual(client.toolNamesSeen[1],["save_artifact","refine_step"]);
+  assert.deepEqual(client.toolNamesSeen[1],["finish_step","save_artifact","refine_step"]);
   assert.match(JSON.stringify(client.seen[1].at(-1)),/refine_step alone now/);
   assert.equal(result.refinement?.children.length,2);
   assert.equal(store.listProposals().length,0);
@@ -2557,7 +2543,7 @@ test("a survey can checkpoint on its last call and report without a proposal, in
       planStep:{planId:plan.id,index:0},budgets:{maxToolCalls:1}});
     assert.equal(result.error,undefined);
     assert.equal(result.answer,"Survey saved. Check seams.");
-    assert.deepEqual(client.toolNamesSeen[1],leaf?["save_artifact"]:["save_artifact","refine_step"]);
+    assert.deepEqual(client.toolNamesSeen[1],leaf?["finish_step","save_artifact"]:["finish_step","save_artifact","refine_step"]);
     assert.deepEqual(client.toolNamesSeen[2],[]);
     assert.deepEqual(result.run.toolBudget,{limit:1,used:1,reserveUsed:true});
     assert.deepEqual(store.planArtifacts(plan.id)[0].rows,rows);
@@ -2834,4 +2820,76 @@ test("Ash can render and present a bottom-up view",async()=>{
   const camera=run.presentation?.views[0].camera;
   assert.ok(camera && camera.projection!=="perspective");
   assert.equal(camera.elevation,-90);
+});
+
+test("offline and managed sessions cannot invoke unadvertised research even by name",async()=>{
+  for(const settings of [{webEnabled:false},{codingWorkspace:"hybrid" as const},{codingWorkspace:"hybrid" as const,webEnabled:true,nativeTools:true}]) {
+    const store=tempStore();
+    const calls=[
+      {name:"web_search",args:{query:"museum"}},
+      {name:"web_fetch",args:{url:"https://example.com/"}},
+      {name:"add_reference",args:{url:"https://example.invalid/photo.png"}},
+      {name:"load_map",args:{bbox:[0,0,.001,.001]}},
+    ];
+    const client=Object.assign(new ScriptedClient([...calls,"No web."]),{nativeTools:settings.nativeTools});
+    const result=await runAgentTurn({store,userText:"Find the map",client,...settings});
+    assert.equal(result.error,undefined);
+    assert.ok(client.toolNamesSeen[0].includes("query_map"));
+    assert.deepEqual(client.toolNamesSeen[0].filter(n=>calls.some(c=>c.name===n)),[]);
+    assert.equal(result.run.toolCalls.length,4);
+    for(const c of result.run.toolCalls)assert.match(c.error!,/disabled/);
+    assert.deepEqual(client.searchCalls,[]);
+    assert.deepEqual(client.fetchCalls,[]);
+    assert.deepEqual(store.listReferences(),[]);
+    assert.deepEqual(store.maps(),[]);
+  }
+});
+
+test("reopening a survey retires old artifact results even against unchanged geometry",async()=>{
+  const store=tempStore(),plan=workPlan(store);
+  const prior=await runAgentTurn({store,planStep:{planId:plan.id,index:0},userText:"Audit",client:new ScriptedClient([
+    {name:"save_artifact",args:{id:"old",summary:"OBSOLETE_SURVEY",rows:{missing:true}}},
+    {name:"finish_step",args:{status:"done",summary:"Old report"}}
+  ])});
+  plan.reopenedRuns=[prior.runId];
+  plan.steps[0]={status:"running",previousRuns:[prior.runId]};
+  store.savePlan(plan);
+  const client=new ScriptedClient([{name:"read_artifact",args:{id:"old"}},
+    {name:"finish_step",args:{status:"blocked",summary:"Need map"}}]);
+  const result=await runAgentTurn({store,planStep:{planId:plan.id,index:0},userText:"Audit",client});
+  assert.equal(result.run.stepOutcome?.status,"blocked");
+  assert.doesNotMatch(JSON.stringify(client.seen[0]),/OBSOLETE_SURVEY/);
+  const entry=JSON.parse(result.run.toolCalls[0].resultText!);
+  assert.equal(entry.stale,true);
+  assert.match(entry.reason,/reopened/);
+});
+
+test("finishing a step cannot swallow an unsubmitted edit",async()=>{
+  const store=tempStore(),plan=workPlan(store);
+  const client=new ScriptedClient([
+    {name:"run_script",args:{name:"box",code:'const s=stack();s.box([0,0,0],[1,1,1],"#00f");return s;'}},
+    {name:"finish_step",args:{status:"done",summary:"All done"}},
+    {name:"finish_step",args:{status:"blocked",summary:"Need evidence"}},
+    "Done."
+  ]);
+  const result=await runAgentTurn({store,userText:"Build",planStep:{planId:plan.id,index:0,requireOutcome:true},client});
+  assert.equal(result.run.stepOutcome,undefined);
+  assert.match(result.error!,/unfinished edits/);
+  assert.ok(store.loadStepDraft(plan.id));
+  for(const c of result.run.toolCalls.slice(1))assert.match(c.error!,/without edits/);
+});
+
+test("Studio can still declare a blocker after spending the last reserved call saving survey evidence",async()=>{
+  const store=tempStore(),plan=workPlan(store);
+  const client=new ScriptedClient([
+    {name:"query_scene",args:{}},
+    {name:"save_artifact",args:{id:"survey",summary:"Record gaps",rows:{missing:"camera"}}},
+    {name:"finish_step",args:{status:"blocked",summary:"Supply the camera position."}}
+  ]);
+  const result=await runAgentTurn({store,client,userText:plan.request.text,
+    planStep:{planId:plan.id,index:0,requireOutcome:true},budgets:{maxToolCalls:1}});
+  assert.equal(result.error,undefined);
+  assert.deepEqual(client.toolNamesSeen[2],["finish_step"]);
+  assert.equal(result.run.stepOutcome?.status,"blocked");
+  assert.equal(store.planArtifacts(plan.id)[0].id,"survey");
 });

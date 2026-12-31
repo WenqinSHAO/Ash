@@ -19,6 +19,7 @@ export type PlanStepStatus =
   | "awaiting_review"
   | "done"
   | "failed"
+  | "blocked"
   | "skipped"
   // derived from the step's proposal status
   | "accepted"
@@ -58,6 +59,8 @@ export interface PlanRecord {
   runId?: string;
   supersedes?: string;
   supersededBy?: string;
+  /** Reports retained as history but invalidated by an explicit reopen. */
+  reopenedRuns?:string[];
   splits?: Array<{ parent:PlannedSubtask; previousRuns?:string[]; reason:string; runId:string; children:string[] }>;
 }
 
@@ -178,7 +181,7 @@ export function buildStepSystemPrompt(baseSystemPrompt: string): string {
 - Save small, reusable checkpoints BEFORE editing with save_artifact({id,summary,rows}). Group measurements by shared dependencies. Specify models only if those models and their placements fully determine the result. Include units, sources and uncertainties. After editing, notes are provisional only. Skip bookkeeping for simple edits.
 - For independent measurements use rowModels per row instead of models. Use calculate({input:"survey-id",inputKeys:["roof"],code:"return rows.roof.heightM;"}) to load only fresh rows. If stale, use read_artifact for freshKeys and geometryChanges (examples only, excluding annotation changes). Recheck affected rows against the scene. Never build calculator objects.
 - Use tools economically for this step (build/replace objects, place/move instances, annotate semantic parts, focused draft renders from the visible side and an oblique angle for detailed work), then call submit_proposal once with a concise summary of this step's changes (dimensions, positions, density, assumptions). The user reviews and accepts/rejects this step's proposal in the viewport before any later step runs.
-- If the step needs no change (for example a question or verification), give a short final answer without submitting a proposal.
+- If the step needs no change (for example a question or verification), report the evidence with finish_step.
 - Stay consistent with the plan goal, earlier accepted steps and reference images; mention any deviation in your proposal summary.`;
 }
 
@@ -189,6 +192,7 @@ export function planProgressLines(plan: PlanRecord, currentIndex?: number): stri
     awaiting_review: "needs review",
     done: "done",
     failed: "failed",
+    blocked: "waiting for input",
     skipped: "skipped",
     accepted: "accepted",
     partial: "partially accepted",
@@ -258,7 +262,7 @@ export function milestoneCount(plan:PlanRecord) {
 
 export function canSplit(plan:PlanRecord, index:number) {
   return plan.status==="approved" && !!plan.subtasks[index] && !plan.subtasks[index].parentId &&
-    ["pending","failed","running"].includes(plan.steps[index]?.status) && plan.steps.length<24 &&
+    ["pending","failed","blocked","running"].includes(plan.steps[index]?.status) && plan.steps.length<24 &&
     plan.steps.slice(0,index).every(s=>isResolvedStepStatus(s.status)) &&
     plan.steps.slice(index+1).every(s=>s.status==="pending");
 }

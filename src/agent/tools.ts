@@ -474,7 +474,7 @@ export function buildToolSchemas(webEnabled: boolean, planningOnly = false): Ope
   );
   if (planningOnly) return tools.filter(t =>
     ["plan_tasks","remember_instruction","read_history","read_reference"].includes(t.function.name));
-  return tools;
+  return webEnabled ? tools : tools.filter(t=>t.function.name!=="add_reference");
 }
 
 const OBJECT_EDIT_TOOL_NAMES = new Set([
@@ -596,6 +596,15 @@ export async function runWebFetch(
 
 // Available only inside approved plan steps. Independent requests pay no
 // schema or catalog cost.
+export function finishStepTool() {
+  return fn("finish_step","Call alone for a step without scene edits. Use done only after verifying all required evidence and checks. Use blocked for missing prerequisites. Say what is missing and how to resume. Ends the step.",{
+    type:"object",additionalProperties:false,required:["status","summary"],properties:{
+      status:{type:"string",enum:["done","blocked"]},
+      summary:{type:"string",minLength:1,maxLength:2000,description:"Short report in the user's language. Lead with the evidence IDs or missing input."}
+    }
+  });
+}
+
 export function planTools(splittable:boolean) {
   const name = {type:"string",maxLength:63};
   const save = {

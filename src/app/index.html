@@ -229,6 +229,7 @@
   .plan-step.child { margin-left:12px; border-left:2px solid var(--amber); }
   .plan-step.current { border-color: #4a6070; }
   .plan-step.status-accepted, .plan-step.status-done { border-color: #3e6247; }
+  .plan-step.status-blocked { border-color:var(--amber); }
   .plan-step.status-rejected, .plan-step.status-failed { border-color: #5a3a3a; }
   .plan-step.status-awaiting_review { border-color: #7a6330; }
   .step-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
@@ -1628,7 +1629,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     const provider = d.providers?.[picker.value];
     const label = picker.selectedOptions[0].textContent;
     pill.textContent = provider ? [label, provider.model, provider.effort,
-      provider.web && "web", !provider.vision && "text only · images ignored"].filter(Boolean).join(" · ") : "mock demo backend";
+      provider.web ? "web + OSM" : "saved sources only", !provider.vision && "text only · images ignored"].filter(Boolean).join(" · ") : "mock demo backend";
     pill.style.color = provider?.vision === false ? "var(--amber)" : "";
     picker.title = pill.textContent + " · Applies to the next request in this tab";
   }
@@ -1700,7 +1701,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     const counts = {};
     for (const st of steps) counts[st.status] = (counts[st.status] || 0) + 1;
     const parts = [];
-    for (const st of ["accepted", "partial", "rejected", "done", "awaiting_review", "running", "failed", "skipped", "pending"]) {
+    for (const st of ["accepted", "partial", "rejected", "done", "awaiting_review", "running", "failed", "blocked", "skipped", "pending"]) {
       if (counts[st]) parts.push(`${counts[st]} ${planStatusLabel(st)}`);
     }
     return `${steps.length} step${steps.length === 1 ? "" : "s"}${parts.length ? ` · ${parts.join(", ")}` : ""}`;
@@ -5540,6 +5541,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       accepted: "accepted",
       partial: "partially accepted",
       failed: "failed",
+      blocked: "waiting for input",
       skipped: "skipped",
     };
     return labels[status] || status;
@@ -5552,7 +5554,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   function planNextAction(plan) {
     for (let i = 0; i < plan.steps.length; i++) {
       const st = plan.steps[i].status;
-      if (st === "pending" || st === "failed") return { kind: "run", index: i, retry: st === "failed" };
+      if (["pending","failed","blocked"].includes(st)) return { kind: "run", index:i, retry:st!=="pending", blocked:st==="blocked" };
       if (st === "running") return { kind: "running", index: i };
       if (st === "awaiting_review") return { kind: "review", index: i };
       if (!planResolvedStep(st)) return { kind: "blocked", index: i, status: st };
@@ -5560,16 +5562,21 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     return null;
   }
 
-  function editStep(plan,editable) {
+  function editStep(plan,editable,reopen=false) {
     const dialog=$("stepEditor"),choice=$("stepChoice"),instruction=$("stepText"),check=$("stepCheck");
     const projectId=state.data.project.id;
     let index;
+    $("stepHeading").textContent=reopen?"Reopen a completed check":"Edit step";
+    $("saveStep").textContent=reopen?"Reopen step":"Save step";
+    instruction.readOnly=check.readOnly=reopen;
     choice.replaceChildren(...editable.map(i=>new Option((plan.subtasks[i].label??i+1)+" · "+plan.subtasks[i].title,i)));
     function load(i) {
       index=i;
       instruction.value=plan.subtasks[i].instruction;
       check.value=plan.subtasks[i].doneWhen??"";
-      $("stepWarning").textContent=plan.recovery?.index===i
+      $("stepWarning").textContent=reopen
+        ?"This step and later reports, failed attempts and rejected proposals will be queued again. Skipped steps stay skipped. History and the accepted scene stay intact. Edit the instructions before running if needed."
+        :plan.recovery?.index===i
         ?"Resume keeps the existing draft. Choose Start fresh instead if your new instruction replaces that work."
         :"Changes apply when this step runs. Saving leaves the scene and other steps alone.";
     }
@@ -5587,10 +5594,11 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       $("stepForm").inert=true;
       $("saveStep").disabled=true;
       try {
-        await fetchJson("/api/plans/"+encodeURIComponent(plan.id)+"/edit-step",{
-          method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+        await fetchJson("/api/plans/"+encodeURIComponent(plan.id)+(reopen?"/reopen-step":"/edit-step"),{
+          method:"POST",headers:{"Content-Type":"application/json"},
+          body:JSON.stringify(reopen?{projectId,index,subtaskId:sub.id,expectedUpdate:plan.updatedAt}:body)});
         dialog.close();
-        toast("Saved step "+(sub.label??index+1));
+        toast((reopen?"Reopened step ":"Saved step ")+(sub.label??index+1));
         await refreshState();
       } catch(err) {
         $("stepWarning").textContent=err.message;
@@ -5768,6 +5776,12 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
             actions.append(btn);
           }
         } else if (next.kind === "run") {
+          if(next.blocked) {
+            const note=document.createElement("span");
+            note.className="plan-hint";
+            note.textContent=clipText(plan.steps[next.index].summary || "Missing input. Check this step before retrying.",150);
+            actions.append(note);
+          }
           if(plan.steps[next.index-1]?.status==="partial") {
             const note=document.createElement("span");
             note.className="plan-hint";
@@ -5828,7 +5842,15 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       if (next?.kind !== "review" || next.index < plan.steps.length-1) actions.appendChild(cancel);
       dock.appendChild(actions);
     }
-    const editable=plan.steps.flatMap((s,i)=>["pending","failed"].includes(s.status) && !s.proposalId ? [i] : []);
+    if(!busy && !plan.recovery && plan.reopenable?.length && dock.lastElementChild) {
+      const reopen=document.createElement("button");
+      reopen.id="reopenPlanStep";
+      reopen.textContent="Reopen step…";
+      reopen.dataset.advance="true";
+      reopen.onclick=()=>editStep(plan,plan.reopenable,true);
+      dock.lastElementChild.append(reopen);
+    }
+    const editable=plan.steps.flatMap((s,i)=>["pending","failed","blocked"].includes(s.status) && !s.proposalId ? [i] : []);
     if(dock.lastElementChild && editable.length && (!busy || state.data.activeRun?.planId===plan.id)) {
       const edit=document.createElement("button");
       edit.textContent="Edit step…";

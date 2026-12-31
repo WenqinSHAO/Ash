@@ -6,7 +6,7 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {runAgentTurn} from "../src/agent/harness.ts";
 import {acceptAllRemaining} from "../src/agent/review.ts";
-import {buildToolSchemas,geographicTools,planTools,procedureTools,type OpenAITool} from "../src/agent/tools.ts";
+import {buildToolSchemas,geographicTools,finishStepTool,planTools,procedureTools,type OpenAITool} from "../src/agent/tools.ts";
 import {codingTools} from "../src/agent/coding-workspace.ts";
 import {ProjectStore} from "../src/store/project.ts";
 
@@ -189,8 +189,8 @@ function catalogue(heading:string) {
 }
 
 test("documented native menus match the union of eligible coding tools",()=>{
-  const schemas=[...buildToolSchemas(false),...procedureTools(true,false),...planTools(true),...geographicTools(false)];
-  const names=(sdkFirst:boolean)=>codingTools(schemas,sdkFirst).map(t=>t.function.name).sort();
+  const schemas=[...buildToolSchemas(true),...procedureTools(true,false),...planTools(true),finishStepTool(),...geographicTools(true)];
+  const names=(sdkFirst:boolean)=>codingTools(schemas,sdkFirst,true).map(t=>t.function.name).sort();
   assert.deepEqual(catalogue("Hybrid native tool catalogue"),names(false));
   const subset=contract.split("**SDK-first subset.**")[1].split("\n\n")[0];
   assert.deepEqual([...subset.matchAll(/`(\w+)`/g)].map(m=>m[1]).sort(),names(true));

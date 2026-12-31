@@ -178,7 +178,8 @@ export function planWorkspace(store:ProjectStore, plan:PlanRecord, index:number,
       const deps=group.models.length ? {models:group.models} : {models:[],groups:true,all:true};
       const current=group.fingerprint ? fingerprint(world,deps) : undefined;
       let reason:string;
-      if (a.provisional) reason="Draft observation only. Verify against the accepted scene and save a new ID.";
+      if (plan.reopenedRuns?.includes(a.runId)) reason="Step reopened. Recheck evidence and save verified results under a new ID.";
+      else if (a.provisional) reason="Draft observation only. Verify against the accepted scene and save a new ID.";
       else if (a.recoveredFrom) reason="Recovered without a verified snapshot.";
       else if (group.fingerprint ? current!==group.fingerprint : a.snapshot!==snapshot)
         reason="Accepted scene dependencies changed.";
@@ -311,7 +312,7 @@ export function planWorkspace(store:ProjectStore, plan:PlanRecord, index:number,
     // draft edits, or tools other than the final blocked JSON handoff.
     recoverBlockedNotes() {
       const prior=plan.steps[index].previousRuns?.at(-1);
-      if(!prior)return;
+      if(!prior || plan.reopenedRuns?.includes(prior))return;
       const run=store.getRun(prior);
       if(!run || run.id!==prior || run.status!=="error" || run.proposalId ||
           run.request.planId!==plan.id || run.request.subtaskId!==step)return;

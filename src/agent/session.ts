@@ -1,3 +1,4 @@
+import {downloadImage} from "./public-image.ts";
 import {applyPlacements, parseNumberTriple} from "../core/placements.ts";
 import {commonsPhoto} from "./reference-source.ts";
 import {referencePixels} from "./reference-pixels.ts";
@@ -131,17 +132,6 @@ function checkOptions(args: Record<string, unknown>): CheckOptions {
 
 function fmtMetres(n: number): string {
   return (Math.round(n * 1000) / 1000).toString();
-}
-
-function isPrivateHost(hostname: string): boolean {
-  const host = hostname.toLowerCase();
-  if (host === "localhost" || host === "::1" || host.endsWith(".localhost")) return true;
-  if (/^127\./.test(host) || /^10\./.test(host) || /^192\.168\./.test(host) || /^169\.254\./.test(host) || host === "0.0.0.0") {
-    return true;
-  }
-  const m = /^172\.(\d+)\./.exec(host);
-  if (m && Number(m[1]) >= 16 && Number(m[1]) <= 31) return true;
-  return false;
 }
 
 export class TurnSession {
@@ -834,25 +824,12 @@ export class TurnSession {
     } catch {
       return err("add_reference: invalid URL.");
     }
-    if (url.protocol !== "http:" && url.protocol !== "https:") return err("add_reference: only http/https URLs are allowed.");
-    if (url.username || url.password) return err("add_reference: URL must not contain credentials.");
-    if (isPrivateHost(url.hostname)) return err("add_reference: local/private network URLs are not allowed.");
-    let res: Response;
+    let bytes:Buffer;
     try {
-      res = await fetch(url, { signal: AbortSignal.timeout(15000), redirect: "follow" });
-    } catch (e) {
+      bytes=await downloadImage(url);
+    } catch(e) {
       return err(`add_reference: could not fetch image (${e instanceof Error ? e.message : String(e)})`);
     }
-    if (!res.ok) return err(`add_reference: image URL returned HTTP ${res.status}.`);
-    const lenHeader = Number(res.headers.get("content-length") ?? "0");
-    if (lenHeader > 5 * 1024 * 1024) return err("add_reference: image is larger than 5 MB.");
-    let bytes: Buffer;
-    try {
-      bytes = Buffer.from(await res.arrayBuffer());
-    } catch (e) {
-      return err(`add_reference: could not read image (${e instanceof Error ? e.message : String(e)})`);
-    }
-    if (bytes.length > 5 * 1024 * 1024) return err("add_reference: image is larger than 5 MB.");
     const mime = sniffImageMime(bytes);
     if (!mime) return err("add_reference: URL did not return a PNG/JPEG/WebP/GIF image. Use web_fetch to find a direct image URL.");
     const base = url.pathname.split("/").filter(Boolean).pop() || "web-image";
