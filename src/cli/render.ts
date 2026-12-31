@@ -63,9 +63,9 @@ function parseArgs(argv: string[]): Options {
         [
           "Usage: npm run render -- <script-name-or-path> [options]",
           "",
-          "  --view <name>        iso (default), front, back, left, right, top",
+          "  --view <name>        iso (default), front, back, left, right, top, bottom",
           "  --yaw <deg>          override camera yaw (0 = front, grows toward east)",
-          "  --elevation <deg>    override camera elevation (0 horizon .. 90 top)",
+          "  --elevation <deg>    override camera elevation (-90 bottom .. 0 level .. 90 top)",
           "  --target x,y,z       look-at point in object coordinates",
           "  --scale <n>          output pixels per voxel (default: auto-fit)",
           "  --clip z0,z1         only show voxels with layer z in [z0, z1)",

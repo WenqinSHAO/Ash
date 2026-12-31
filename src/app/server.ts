@@ -1788,14 +1788,39 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       }
     }
 
-    const planRoute = /^\/api\/plans\/([A-Za-z0-9_-]+)\/(approve|reject|run-step|split-step|skip-step|cancel|comment)$/.exec(url.pathname);
+    const planRoute = /^\/api\/plans\/([A-Za-z0-9_-]+)\/(approve|reject|run-step|split-step|skip-step|cancel|comment|edit-step)$/.exec(url.pathname);
     if (planRoute) {
-      if (activeRun) throw new HttpError(409, "The agent is already working on a request. Wait for it to finish.");
       const [, planId, action] = planRoute;
-      const body = await mutationBody(req);
+      const editing=action==="edit-step";
+      const body = await mutationBody(req,editing ? "metadata" : "exclusive");
       const raw = store.getPlan(planId);
       if (!raw) throw new HttpError(404, "plan not found");
       if(raw.steps.some(s=>s.status==="running"))reconcileRunning(raw,store.listProposals() as ProposalRecord[]);
+      if (editing) {
+        // A running step installs its result on a fresh plan from disk.
+        // Permit edits only to other steps in that plan, never the active one.
+        const index=typeof body.index==="number" && Number.isInteger(body.index) ? body.index : -1;
+        const sub=raw.subtasks[index],step=raw.steps[index];
+        if (body.projectId!==path.basename(projectDir) || !sub || sub.id!==body.subtaskId ||
+            (activeRun && (activeRun.planId!==planId || activeRun.subtaskId===sub.id)) ||
+            !["pending_approval","approved"].includes(raw.status) ||
+            !["pending","failed"].includes(step.status) || step.proposalId ||
+            (step.runId??null)!==body.previousRun || sub.instruction!==body.previousInstruction ||
+            (sub.doneWhen??"")!==body.previousDoneWhen) {
+          throw new HttpError(409,"This step changed or is no longer editable. Reopen the plan before saving.");
+        }
+        const instruction=typeof body.instruction==="string" ? body.instruction.trim() : "";
+        if (!instruction || instruction.length>6000 || typeof body.doneWhen!=="string" || body.doneWhen.length>600)
+          throw new HttpError(400,"Write an instruction of 1–6000 characters and a completion check of up to 600.");
+        sub.instruction=instruction;
+        sub.doneWhen=body.doneWhen.trim() || undefined;
+        raw.updatedAt=new Date().toISOString();
+        store.savePlan(raw);
+        sendJson(res,200,{ok:true});
+        return;
+      }
+      if(body.expectedUpdate!==undefined && raw.updatedAt!==body.expectedUpdate)
+        throw new HttpError(409,"The plan has changed. Check the latest instructions and try again.");
       if (typeof body.index==="number" && body.subtaskId!==undefined && raw.subtasks[body.index]?.id!==body.subtaskId) {
         throw new HttpError(409,"This step has changed. Refresh the plan.");
       }

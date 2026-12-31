@@ -417,3 +417,12 @@ test("review camera sees the changed face even when the last inspected side was 
   const camera=reviewCamera(before,world,{min:[4,0,4],max:[8,1,8]},[{yaw:0,elevation:0}]);
   assert.equal(camera?.yaw,180);
 });
+
+test("orbit sees the actual underside and rejects elevations beyond the poles",()=>{
+  const slab=obj('const s=stack({w:1,d:1,h:2});s.set(0,0,0,"#ff0000");s.set(0,0,1,"#0000ff");return s;', "slab");
+  for(const [elevation,expected] of [[-90,"#ff0000"],[-50,"#ff0000"],[90,"#0000ff"]] as const){
+    const r=renderObject(slab,{camera:{elevation},size:[51,51]});
+    assert.equal(toHex(r.pixels[25*51+25]),expected);
+  }
+  assert.throws(()=>renderObject(slab,{camera:{elevation:-91}}),/elevation/);
+});

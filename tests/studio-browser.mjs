@@ -144,12 +144,24 @@ try {
   await click("#sceneGroups summary");
   await until("groupList.innerText.includes('Room floor')");
   await click("#sceneGroups summary");
+  await click('[data-preset="bottom"]');
+  await until("vpStats.innerText.includes('elev -90')");
+  await click("#gridGuide");
+  await until("vpOverlay.getContext('2d').getImageData(0,0,vpOverlay.width,vpOverlay.height).data.some(n=>n>0)");
+  await click("#gridGuide");
+  await click('[data-preset="iso"]');
+  await until("vpStats.innerText.includes('elev 35')");
   // Save a link during an in-flight build, then review an Ash suggestion.
   await run("chatInput.value='Check the scene';chatInput.dispatchEvent(new Event('input'));sendBtn.click()");
   await until("agentBackend.disabled && !briefBtn.disabled && !attachBtn.disabled");
   await click("#briefBtn");
   await until("briefDialog.open && !briefDuring.hidden");
   await click("#briefClose");
+  await click("#lightButton");
+  await until("saveSceneLight.offsetWidth && !saveSceneLight.disabled && lightHelp.innerText.includes('while Ash works')");
+  await click("#saveSceneLight");
+  await waitFor(()=>app.store.loadSceneLight().version===1,"lighting saved during build");
+  assert(await run("agentBackend.disabled"));
   await click('[data-tab="references"]');
   assert.equal(await run("sceneGroups.hidden"),true);
   await click(".ref-item");
@@ -545,6 +557,11 @@ try {
   await click("#briefClose");
   await run("chatInput.value='Plan two lamps'; chatInput.dispatchEvent(new Event('input')); sendBtn.click()");
   await until("planActions.querySelector('button.primary:enabled') !== null");
+  await click("#editPlanStep");
+  await until("stepEditor.open && stepChoice.options.length===2");
+  await run("stepChoice.value='1'; stepChoice.dispatchEvent(new Event('change'));stepText.value='Measure the gap';stepCheck.value='Report metres';saveStep.click()");
+  await until("!stepEditor.open && plansPanel.textContent.includes('Report metres')");
+  assert.equal(app.store.listPlans()[0].subtasks[1].instruction,"Measure the gap");
   await click("#plansPanel summary");
   assert.ok(await run("!plansPanel.querySelector('button') && messages.clientHeight > 120 && plansPanel.getBoundingClientRect().bottom <= messages.getBoundingClientRect().top"));
   await click("#planActions .primary");
@@ -593,6 +610,7 @@ try {
   const camera = mode => click('#cameraModes [data-mode="'+mode+'"]');
   await camera("walk");
   await until("vpStats.innerText.includes('proposal preview · walk') && !reviewPanel.hidden");
+  assert.equal(await run("gridGuide.textContent"),"Horizon");
   await click("#reviewFocus");
   await until("vpStats.innerText.includes('pitch -')");
   await click('[data-tab="views"]');
@@ -830,7 +848,7 @@ try {
   }
   await click("#lightButton");
   await click("#saveSceneLight");
-  await waitFor(()=>app.store.loadSceneLight().version===1,"scene lighting saved");
+  await waitFor(()=>app.store.loadSceneLight().version===2,"scene lighting saved");
   assert.equal(app.store.loadSceneLight().lighting.lamps.length,128);
   await send("Page.reload",{ignoreCache:true});
   await sleep(350);
@@ -858,7 +876,7 @@ try {
   await until("document.querySelector('.light-preview')");
   await click(".light-preview");
   await until("fixtureCount.innerText.startsWith('0 / 128') && vpStats.innerText.endsWith(' · lit')");
-  assert.equal(app.store.loadSceneLight().version,1);
+  assert.equal(app.store.loadSceneLight().version,2);
   await click(".light-preview");
   await until("vpStats.innerText.includes('128 lights')");
   turns.push([

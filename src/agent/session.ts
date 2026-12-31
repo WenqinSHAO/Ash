@@ -31,7 +31,7 @@ import {
   type World,
   type Yaw,
 } from "../core/model.ts";
-import { CAMERA_PRESETS, cameraBasis, verticalFov, equivalentLens } from "../core/camera.ts";
+import { CAMERA_PRESET_NAMES, CAMERA_PRESETS, cameraBasis, verticalFov, equivalentLens } from "../core/camera.ts";
 import { boxesWorldBoundsMetres, partVolume, validatePartInputs, type SemanticPart } from "../core/semantic.ts";
 import { reviewCamera } from "./review-camera.ts";
 import { renderObject, renderWorld } from "../core/render.ts";
@@ -387,7 +387,7 @@ export class TurnSession {
       size = [args.size[0] as number, args.size[1] as number];
     }
     const view = args.view === undefined ? undefined : String(args.view);
-    const validViews = ["iso", "front", "back", "left", "right", "top"];
+    const validViews: string[] = CAMERA_PRESET_NAMES;
     if (view !== undefined && !validViews.includes(view)) {
       return err(`view must be one of ${validViews.join(", ")}.`);
     }
@@ -601,11 +601,11 @@ export class TurnSession {
     const rel = this.store.saveRender(this.runId, `render-${this.renderCount}.png`, png);
     const dataUrl = `data:image/png;base64,${png.toString("base64")}`;
     if(of==="draft" && !result.meta.perspective && result.meta.opaquePixels && this.hasNewEdits() &&
-       result.meta.elevation>=0 && result.meta.elevation<=90) {
+       result.meta.elevation>=-90 && result.meta.elevation<=90) {
       this.draftAngles.push({yaw:result.meta.yaw,elevation:result.meta.elevation});
     }
     let viewId:string|undefined;
-    if(!this.referenceWorld && result.meta.opaquePixels && (result.meta.perspective || result.meta.elevation>=0 && result.meta.elevation<=90) && (of==="base" ||
+    if(!this.referenceWorld && result.meta.opaquePixels && (result.meta.perspective || result.meta.elevation>=-90 && result.meta.elevation<=90) && (of==="base" ||
         (of==="draft" && !this.revisingProposalId && !this.hasNewEdits())) && !focusGroup?.proposalId) {
       const clip=args.camera==="user" && this.viewport?.projection!=="perspective"?this.viewport?.clipMetres:args.clip;
       viewId="view-"+this.renderCount;

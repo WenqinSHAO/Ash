@@ -2819,3 +2819,19 @@ test("suggestions are inactive, editable and dismissible, and a stale replacemen
   assert.deepEqual(store.loadBrief().entries,[edited]);
   assert.deepEqual(store.loadBrief().suggestions,[]);
 });
+
+test("Ash can render and present a bottom-up view",async()=>{
+  const store=tempStore();
+  await setupAcceptedCube(store);
+  const client=new ScriptedClient([
+    {name:"render_view",args:{of:"base",view:"bottom"}},
+    {name:"present_view",args:{viewId:"view-1",title:"Below",reason:"Check the underside."}},
+    "Here is the underside."
+  ]);
+  const {run}=await runAgentTurn({store,client,userText:"Show the underside."});
+  assert.equal(run.error,undefined);
+  assert.deepEqual(run.toolCalls.map(t=>t.error),[undefined,undefined]);
+  const camera=run.presentation?.views[0].camera;
+  assert.ok(camera && camera.projection!=="perspective");
+  assert.equal(camera.elevation,-90);
+});

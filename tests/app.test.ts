@@ -1813,3 +1813,46 @@ test("during a build, metadata stays editable while stale writes, revisions and 
     assert.equal(store.listViews().length,1);
   } finally {release();await app.close()}
 });
+
+test("a later step can be edited during a build without changing the running step or losing a newer edit", async()=>{
+  let release!:()=>void;
+  const gate=new Promise<void>(r=>{release=r});
+  const prompts:string[]=[];
+  const app=await startAppServer({projectDir:tempDir(),port:0,mock:true,makeClient:()=>({
+    model:"fixture",backend:"scripted",async chat(messages){
+      prompts.push(JSON.stringify(messages));
+      await gate;
+      return {content:"Done",toolCalls:[],finish:"stop"};
+    }
+  })});
+  const state=async()=>await (await fetch(app.url+"/api/state")).json();
+  const post=(route:string,data:object={})=>fetch(app.url+"/api/plans/revise/"+route,{
+    method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)
+  });
+  try {
+    app.store.savePlan({id:"revise",goal:"Survey",createdAt:"now",updatedAt:"now",status:"pending_approval",
+      request:{text:"Check two sides",referenceIds:[]},steps:[{status:"pending"},{status:"pending"}],
+      subtasks:[{id:"north",title:"North",instruction:"See north"},{id:"south",title:"South",instruction:"See south"}]});
+    const projectId=(await state()).project.id;
+    const change={projectId,index:1,subtaskId:"south",previousInstruction:"See south",previousDoneWhen:"",
+      previousRun:null,instruction:"Measure roof opening",doneWhen:"Report the span"};
+    assert.equal((await post("edit-step",{...change,projectId:"elsewhere"})).status,409);
+    assert.equal((await post("edit-step",{...change,instruction:"  "})).status,400);
+    assert.equal((await post("approve")).status,200);
+    const before=await state();
+    const active={...change,index:0,subtaskId:"north",previousInstruction:"See north",previousRun:before.activeRun.id};
+    assert.equal((await post("edit-step",active)).status,409);
+    assert.equal((await post("edit-step",change)).status,200);
+    assert.equal((await post("edit-step",change)).status,409);
+    assert.equal(prompts.length,1);
+    release();
+    await waitFor(async()=>!(await state()).activeRun);
+    assert.equal((await post("edit-step",active)).status,409);
+    assert.equal((await post("run-step",{index:1,expectedUpdate:"now"})).status,409);
+    assert.equal((await post("run-step",{index:1})).status,200);
+    await waitFor(async()=>!(await state()).activeRun);
+    assert.match(prompts[1],/Measure roof opening/);
+    assert.match(prompts[1],/Report the span/);
+    assert.doesNotMatch(prompts[1],/See south/);
+  } finally {release();await app.close()}
+});

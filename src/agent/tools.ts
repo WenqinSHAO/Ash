@@ -1,3 +1,4 @@
+import { CAMERA_PRESET_NAMES } from "../core/camera.ts";
 import { shapes, intents } from "./annotations.ts";
 import { artifactSummaryLimit } from "./workspace.ts";
 // Tool schemas offered to the model, plus the DeepSeek web tools.
@@ -148,8 +149,8 @@ export function buildToolSchemas(webEnabled: boolean, planningOnly = false): Ope
     fn(
       "render_view",
       "Render an image you can see: `of:\"draft\"` (default, the working world), `of:\"base\"` (accepted world) or `of:\"object\"` with `objectId` (one object alone, transparent background). " +
-        "Presets: iso, front, back, left, right, top; or explicit yaw/elevation degrees. For world renders, `target` is [x,y,z] in metres and `clip` is [z0,z1] metres (only show geometry below z1) — use clip to inspect rooms without ceilings. For object renders, target is local voxels and clip is [z0,z1] layer indices. " +
-        "Returns a PNG (default 480×360; max 640×640) plus metadata. Budget: 12 renders per turn.",
+        "Presets: iso, front, back, left, right, top, bottom. Or use yaw and elevation in degrees (-90 from below, 0 level, 90 from above). For world renders, `target` is [x,y,z] in metres and `clip` is [z0,z1] metres (only show geometry below z1) — use clip to inspect rooms without ceilings. For object renders, target is local voxels and clip is [z0,z1] layer indices. " +
+        "Returns a PNG (default 480×360; max 640×640) plus metadata.",
       {
         type: "object",
         additionalProperties: false,
@@ -166,9 +167,9 @@ export function buildToolSchemas(webEnabled: boolean, planningOnly = false): Ope
           camera: { type: "string", enum: ["user"], description: "Use the supplied viewport framing, including Walk/Fly perspective, for draft or base. Omit view, target and selection." },
           of: { type: "string", enum: ["draft", "base", "object"] },
           objectId: { type: "string" },
-          view: { type: "string", enum: ["iso", "front", "back", "left", "right", "top"] },
+          view: { type: "string", enum: CAMERA_PRESET_NAMES },
           yaw: { type: "number" },
-          elevation: { type: "number" },
+          elevation: { type: "number", minimum: -90, maximum: 90 },
           target: { type: "array", items: { type: "number" }, minItems: 3, maxItems: 3 },
           clip: { type: "array", items: { type: "number" }, minItems: 2, maxItems: 2 },
           size: { type: "array", items: { type: "integer" }, minItems: 2, maxItems: 2 },

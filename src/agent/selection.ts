@@ -129,7 +129,7 @@ export function validateCameraMetres(v: unknown): PickCameraMetres {
   if (!isRecord(v)) throw new Error("camera must be an object with the rendered view parameters");
   const yaw = num(v.yaw, "camera.yaw");
   const elevation = num(v.elevation, "camera.elevation");
-  if (elevation < 0 || elevation > 90) throw new Error("camera.elevation must be between 0 and 90");
+  if (elevation < -90 || elevation > 90) throw new Error("camera.elevation must be between -90 and 90");
   const centerMetres = triple(v.centerMetres, "camera.centerMetres");
   const scalePxPerM = num(v.scalePxPerM, "camera.scalePxPerM");
   if (scalePxPerM <= 0) throw new Error("camera.scalePxPerM must be > 0");

@@ -2,11 +2,11 @@
 //
 // World axes: +x east (right), +y south (front), +z up.
 // Camera yaw 0 sits at +y (south) looking north, with +x on the right.
-// Yaw grows toward the +x/east side. Elevation 0 is the horizon, 90 is top-down.
+// Yaw grows toward the +x/east side. Elevation ranges from -90 (below) through 0 (level) to 90 (top).
 
 export type Vec3 = [number, number, number];
 
-export type CameraPreset = "front" | "back" | "left" | "right" | "top" | "iso";
+export type CameraPreset = "front" | "back" | "left" | "right" | "top" | "bottom" | "iso";
 
 export interface CameraSpec {
   preset?: CameraPreset;
@@ -22,6 +22,7 @@ export const CAMERA_PRESETS: Record<CameraPreset, { yaw: number; elevation: numb
   right: { yaw: 90, elevation: 0 },
   left: { yaw: 270, elevation: 0 },
   top: { yaw: 0, elevation: 90 },
+  bottom: { yaw: 0, elevation: -90 },
   iso: { yaw: 45, elevation: 35.264389682754654 },
 };
 
@@ -59,7 +60,7 @@ export function resolveCamera(input: CameraInput): { yaw: number; elevation: num
   const elevRaw = spec.elevation ?? base?.elevation ?? (spec.yaw !== undefined ? 0 : CAMERA_PRESETS.iso.elevation);
   if (!Number.isFinite(yawRaw)) throw new Error("camera yaw must be a finite number");
   if (!Number.isFinite(elevRaw)) throw new Error("camera elevation must be a finite number");
-  if (elevRaw < 0 || elevRaw > 90) throw new Error("camera elevation must be between 0 and 90 degrees");
+  if (elevRaw < -90 || elevRaw > 90) throw new Error("camera elevation must be between -90 and 90 degrees");
   const yaw = ((yawRaw % 360) + 360) % 360;
   return { yaw, elevation: elevRaw, spec };
 }

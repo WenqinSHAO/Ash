@@ -536,6 +536,12 @@
     header.top { gap:6px 10px; }
     .top .meta { white-space:normal; }
   }
+  #stepEditor { width:min(580px,94vw); max-height:88vh; background:var(--panel); color:var(--text); border:1px solid var(--line); }
+  #stepEditor::backdrop { background:#10100fba; }
+  #stepEditor label { display:block; margin:12px 0; color:var(--muted); }
+  #stepEditor textarea,#stepEditor select { width:100%; margin-top:5px; background:var(--bg); color:var(--text); padding:8px; border:1px solid var(--line); font:inherit; line-height:1.45; }
+  #stepEditor textarea { resize:vertical; }
+  #stepWarning { color:var(--amber); }
   #briefDialog { width:min(520px,94vw); max-height:86vh; padding:18px; border:1px solid var(--line); background:var(--panel); color:var(--text); }
   #briefDialog::backdrop { background:#10100fba; }
   #briefDialog p { color:var(--muted); margin:8px 0 14px; }
@@ -820,6 +826,7 @@
         <button type="button" id="capturePng" title="Download the settled view · 1024 px long edge · no overlays">↓ PNG</button>
         <div class="seg" id="viewModes"></div>
         <div class="seg" id="presets"></div>
+        <button id="gridGuide" type="button" aria-pressed="false" title="Ground grid at Z = 0 in Orbit · horizon in Walk and Fly · excluded from exports">Grid</button>
         <span id="hideMap" hidden style="font-size:11px"></span>
         <button id="frameSelection" type="button" title="Frame the selected geometry (F)">Focus</button>
         <button id="resetView" type="button" title="Reset camera">Reset</button>
@@ -947,6 +954,17 @@
     </section>
   </div>
 </div>
+<dialog id="stepEditor" aria-labelledby="stepHeading">
+  <form id="stepForm">
+    <strong id="stepHeading">Edit step</strong>
+    <label>Step<select id="stepChoice"></select></label>
+    <label>Instruction<textarea id="stepText" rows="9" maxlength="6000" required></textarea></label>
+    <label>Done when<textarea id="stepCheck" rows="3" maxlength="600" placeholder="How should Ash check this step?"></textarea></label>
+    <p id="stepWarning" role="status"></p>
+    <div class="row"><button id="saveStep" class="primary" type="submit">Save step</button>
+    <button id="cancelStep" type="button">Cancel</button></div>
+  </form>
+</dialog>
 <dialog id="briefDialog" aria-labelledby="briefTitle">
   <div class="modal-head"><strong id="briefTitle">Project instructions</strong><button id="briefClose" aria-label="Close instructions">×</button></div>
   <p>Project instructions apply across the scene. Model and group instructions apply when targeted. Your current request takes priority. Suggestions stay inactive until you keep them.</p>
@@ -1001,6 +1019,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     ["front", "Front", 0, 0],
     ["right", "Right", 90, 0],
     ["top", "Top", 0, 90],
+    ["bottom", "Bottom", 0, -90],
     ["back", "Back", 180, 0],
     ["left", "Left", 270, 0],
   ];
@@ -3011,6 +3030,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     $("lightButton").classList.toggle("active",lit && !diff);
     if (!open) return;
     $("lightHelp").textContent = diff ? "Diff stays unlit. Switch to Before or After to see these settings."
+      : state.data.activeRun ? "Save for scene is available while Ash works. This build may still use the previous lighting."
       : "Save as the scene default or with a camera in Views.";
     $("unlit").classList.toggle("active",!lit);
     $("lit").classList.toggle("active",lit);
@@ -3486,6 +3506,8 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     updatePhotoPins();
     if (state.data) renderViews();
     const walk = state.cameraMode === "walk";
+    $("gridGuide").textContent=walk?"Horizon":"Grid";
+    $("gridGuide").hidden=vp.mode==="object";
     minimap.refresh();
     document.body.classList.toggle("walk-mode", walk);
     const bar = $("walkBar");
@@ -4805,6 +4827,59 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     return chip;
   }
 
+  $("gridGuide").onclick=()=>{
+    const active=$("gridGuide").classList.toggle("active");
+    $("gridGuide").setAttribute("aria-pressed",String(active));
+    drawOverlay();
+  };
+
+  function drawGridGuide(ctx,meta) {
+    const {width:w,height:h}=meta;
+    const px=w/800;
+    ctx.save();
+    ctx.lineWidth=Math.max(1,px);
+    const line=(y,name)=>{
+      ctx.strokeStyle="#f5c376";
+      ctx.setLineDash([6*px,4*px]);
+      ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(w,y);ctx.stroke();
+      drawOverlayTag(ctx,(y<0?"↑ ":y>h?"↓ ":"")+name,6,y+3,"#f5c376",px);
+    };
+    if(meta.projection==="perspective") {
+      // Only a perspective camera has a finite vanishing line.
+      line(h/2*(1+Math.tan(meta.pitch*Math.PI/180)/Math.tan(meta.fov*Math.PI/360)),"Horizon");
+    } else if(meta.center && meta.scale>0) {
+      const {scale,center,elevation,yaw}=meta;
+      const {up,right}=basis(yaw,elevation);
+      const slope=Math.sin(elevation*Math.PI/180);
+      if(Math.abs(slope)<.025) {
+        line(projectMetres(center.slice(0,2).concat(0),meta)[1],"Z = 0 m");
+      } else {
+        // Find the ground under the centre ray. Use world-aligned lines with
+        // 1/2/5 spacing, coarsening as the grid becomes edge-on.
+        const want=44*px/(scale*Math.abs(slope));
+        const decade=10**Math.floor(Math.log10(want));
+        const step=decade*([1,2,5,10].find(v=>v*decade>=want)??10);
+        const extent=Math.hypot(w,h)/(scale*Math.abs(slope));
+        const origin=center.slice(0,2).map((v,i)=>v+up[i]*center[2]*up[2]/(slope*slope));
+        for(const axis of [0,1]) {
+          const j=1-axis;
+          const start=Math.floor(origin[axis]/step);
+          const n=Math.ceil(extent/step);
+          for(let offset=-n;offset<=n;offset++){
+            const index=start+offset;
+            const distance=index*step-origin[axis];
+            const x=w/2+scale*right[axis]*distance,y=h/2-scale*up[axis]*distance;
+            const dx=right[j]*extent*scale,dy=-up[j]*extent*scale;
+            ctx.strokeStyle=index===0?(axis?"#f5b98b":"#83dfc8"):"rgba(110,170,201,.45)";
+            ctx.beginPath();ctx.moveTo(x-dx,y-dy);ctx.lineTo(x+dx,y+dy);ctx.stroke();
+          }
+        }
+        drawOverlayTag(ctx,"Z = 0 · "+Number(step.toPrecision(3))+" m grid",6,h-26*px,"#91c7d8",px);
+      }
+    }
+    ctx.restore();
+  }
+
   function drawOverlay() {
     $("heightHandle").hidden = true;
     renderPlacementTools();
@@ -4815,6 +4890,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     const meta = vp.meta;
     if(!$("pairReview").hidden)alignment.review.sceneReady(vp.mode==="accepted" && !!cameraForSelection());
     if (!meta || vp.displayKey !== viewportContextKey() || meta.sceneKey !== sceneKey(currentProposalViewId()) || (vp.mode !== "accepted" && vp.mode !== "proposal")) return;
+    if($("gridGuide").getAttribute("aria-pressed")==="true")drawGridGuide(ctx,meta);
     geoMaps.draw(ctx,meta,projectMetres,perspectiveBasisJS);
     const scaleF = Math.max(0.8, meta.width / 800);
     if (state.marquee) {
@@ -5210,7 +5286,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     setPresetActive(null);
     if (d.mode === "orbit") {
       vp.nav.yaw = (((vp.nav.yaw - dx * 0.45) % 360) + 360) % 360;
-      vp.nav.elevation = clamp(vp.nav.elevation + dy * 0.32, 0, 90);
+      vp.nav.elevation = clamp(vp.nav.elevation + dy * 0.32, -90, 90);
     } else {
       const meta = vp.meta;
       const rect = canvasEl.getBoundingClientRect();
@@ -5484,9 +5560,52 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     return null;
   }
 
+  function editStep(plan,editable) {
+    const dialog=$("stepEditor"),choice=$("stepChoice"),instruction=$("stepText"),check=$("stepCheck");
+    const projectId=state.data.project.id;
+    let index;
+    choice.replaceChildren(...editable.map(i=>new Option((plan.subtasks[i].label??i+1)+" · "+plan.subtasks[i].title,i)));
+    function load(i) {
+      index=i;
+      instruction.value=plan.subtasks[i].instruction;
+      check.value=plan.subtasks[i].doneWhen??"";
+      $("stepWarning").textContent=plan.recovery?.index===i
+        ?"Resume keeps the existing draft. Choose Start fresh instead if your new instruction replaces that work."
+        :"Changes apply when this step runs. Saving leaves the scene and other steps alone.";
+    }
+    const dirty=()=>instruction.value!==plan.subtasks[index].instruction || check.value!==(plan.subtasks[index].doneWhen??"");
+    const discard=()=>!dirty() || confirm("Discard unsaved changes to this step?");
+    choice.onchange=()=>{if(discard())load(Number(choice.value));else choice.value=index};
+    $("cancelStep").onclick=()=>{if(discard())dialog.close()};
+    dialog.oncancel=e=>{if($("saveStep").disabled || !discard())e.preventDefault()};
+    $("stepForm").onsubmit=async e=>{
+      e.preventDefault();
+      const sub=plan.subtasks[index];
+      const body={projectId,index,subtaskId:sub.id,previousInstruction:sub.instruction,
+        previousDoneWhen:sub.doneWhen??"",previousRun:plan.steps[index].runId??null,
+        instruction:instruction.value,doneWhen:check.value};
+      $("stepForm").inert=true;
+      $("saveStep").disabled=true;
+      try {
+        await fetchJson("/api/plans/"+encodeURIComponent(plan.id)+"/edit-step",{
+          method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+        dialog.close();
+        toast("Saved step "+(sub.label??index+1));
+        await refreshState();
+      } catch(err) {
+        $("stepWarning").textContent=err.message;
+        await refreshState();
+      } finally { $("stepForm").inert=false; $("saveStep").disabled=false; }
+    };
+    load(editable[0]);
+    dialog.showModal();
+  }
+
   async function planAction(planId, action, body, btn) {
     if (btn) btn.disabled = true;
     try {
+      const plan=state.data.plans.find(p=>p.id===planId);
+      if(plan)body={...body,expectedUpdate:plan.updatedAt};
       const viewport = (action==="approve" || action==="run-step") && vp.mode==="accepted" && cameraForSelection();
       if (viewport) body={...body,viewport,sceneKey:vp.meta.sceneKey,view:"accepted"};
       const data = await fetchJson(`/api/plans/${encodeURIComponent(planId)}/${action}`, {
@@ -5708,6 +5827,14 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       cancel.addEventListener("click", () => void planAction(plan.id, "cancel", {}, cancel));
       if (next?.kind !== "review" || next.index < plan.steps.length-1) actions.appendChild(cancel);
       dock.appendChild(actions);
+    }
+    const editable=plan.steps.flatMap((s,i)=>["pending","failed"].includes(s.status) && !s.proposalId ? [i] : []);
+    if(dock.lastElementChild && editable.length && (!busy || state.data.activeRun?.planId===plan.id)) {
+      const edit=document.createElement("button");
+      edit.textContent="Edit step…";
+      edit.id="editPlanStep";
+      edit.onclick=()=>editStep(plan,editable);
+      dock.lastElementChild.append(edit);
     }
     return card;
   }
