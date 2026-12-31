@@ -1723,3 +1723,44 @@ test("recovery respects pending locks, exact snapshots after undo, and start fre
     assert.equal(store.loadCurrentWorld().instances.length,0);
   } finally {await app.close()}
 });
+
+test("Hybrid loop protection saves private edits and resumes the original request once, with snapshot checks",
+  {skip:!fs.existsSync("/usr/bin/bwrap")},async t=>{
+  const root=tempDir();
+  const fail={name:"inspect_object",args:{objectId:"missing"}};
+  const first=new ScriptedClient([
+    {name:"bash",args:{command:`echo 'const s=stack();s.box([0,0,0],[1,1,1],"#00f");return s;' > cube.js`}},
+    {name:"build_object",args:{name:"cube",file:"cube.js"}},
+    {name:"edit_scene",args:{ops:[{op:"place",objectId:"cube",id:"cube1",at:[0,0,0]}]}},
+    fail,fail,fail
+  ]);
+  const second=new ScriptedClient([{name:"submit_proposal",args:{summary:"Blue cube"}},"Ready"]);
+  const clients=[first,second];
+  const app=await startAppServer({projectDir:root,port:0,backend:"deepseek",codingWorkspace:"hybrid",makeClient:()=>clients.shift()!});
+  t.after(async()=>{await app.close();fs.rmSync(root,{recursive:true,force:true})});
+  const post=(body:unknown)=>fetch(app.url+"/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+  const idle=()=>waitFor(async()=>{
+    const s=await (await fetch(app.url+"/api/state")).json();
+    return s.activeRun?null:s;
+  });
+  const start=await (await post({text:"Place a blue cube."})).json();
+  const state=await idle();
+  assert.equal(app.store.getRun(start.runId)?.resources?.stop,"repeated-failure");
+  assert.equal(state.sceneDrafts.length,1);
+  assert.equal(state.sceneDrafts[0].count,2);
+  assert.equal(state.proposals.length,0);
+  assert.equal(state.world.instances.length,0);
+  const resume={resumeDraft:state.sceneDrafts[0].id,runId:start.runId,projectId:state.project.id,text:"Injected replacement"};
+  assert.equal((await post({...resume,projectId:"elsewhere"})).status,409);
+  app.store.addRevision(app.store.loadCurrentWorld(),{reason:"other edit"});
+  assert.equal((await post(resume)).status,409);
+  app.store.undo();
+  assert.equal((await post(resume)).status,200);
+  const done=await idle();
+  assert.equal(done.sceneDrafts.length,0);
+  assert.equal(done.proposals.length,1);
+  assert.equal(done.world.instances.length,0);
+  assert.match(JSON.stringify(second.seen[0]),/PRIVATE DRAFT RESTORED/);
+  assert.doesNotMatch(JSON.stringify(second.seen[0]),/Injected replacement/);
+  assert.equal((await post(resume)).status,409);
+});

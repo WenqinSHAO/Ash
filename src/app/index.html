@@ -6106,6 +6106,23 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
 
       if (m.role === "user") {
         markMentions(text,m);
+        const recovery=d.sceneDrafts?.find(item=>item.messageId===m.id);
+        if(recovery){
+          const resume=document.createElement("button");
+          resume.className="primary";
+          resume.textContent="Resume private draft · "+recovery.count+(recovery.count===1?" edit":" edits");
+          resume.title="Continue this request with direct DeepSeek. Review before accepting.";
+          resume.onclick=async()=>{
+            resume.disabled=true;
+            try{
+              await fetchJson("/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},
+                body:JSON.stringify({projectId:d.project.id,resumeDraft:recovery.id,runId:recovery.runId})});
+              await refreshState();
+              startPolling();
+            }catch(e){resume.disabled=false;toast(e.message,true)}
+          };
+          div.append(resume);
+        }
         const suggestion=d.brief.suggestions.find(s=>s.source===m.id);
         if(suggestion){
           const review=document.createElement("button");

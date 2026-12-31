@@ -149,7 +149,11 @@ export interface RunRecord {
   status: "ok" | "error";
   error?: string;
   steps: number;
-  toolBudget?: { limit: number; used: number; reserveUsed: boolean };
+  resources?:ReturnType<typeof import("../agent/resources.ts").usageSummary> & {
+    windowTokens:number;peakEstimate:number;warnings:number;maxMs:number;elapsedMs:number;toolMs:number;
+    stop?:"time"|"repeated-failure";handoffCalls:number;
+  };
+  toolBudget?: { limit: number|null; used: number; reserveUsed: boolean };
   refinement?: {reason:string; children:string[]; trigger:"agent"|"user"|"output-limit"};
   planningReason?: "explicit" | "multi-reference" | "reconstruction" | "output-limit";
   sceneContext?: {
@@ -666,6 +670,11 @@ export class ProjectStore {
   private stepDraftPath(id:string) {
     if (!/^[A-Za-z0-9_-]+$/.test(id)) throw Error("Invalid plan ID.");
     return path.join(this.root,"workspace","drafts",id+".json");
+  }
+
+  sceneDraftKeys(){
+    const dir=path.join(this.root,"workspace","drafts");
+    return fs.existsSync(dir) ? fs.readdirSync(dir).filter(f=>/^scene-[a-zA-Z0-9_-]+\.json$/.test(f)).map(f=>f.slice(0,-5)) : [];
   }
 
   loadStepDraft(id:string):StepDraft|null {

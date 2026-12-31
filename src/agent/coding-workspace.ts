@@ -1,7 +1,7 @@
 // A persistent project checkout. The host never walks its contents or runs Git
 // there. Even importing a file goes through the same mount and PID namespaces.
 import {spawn} from "node:child_process";
-import {copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync} from "node:fs";
+import {readFileSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {arch} from "node:process";
 import {join, resolve} from "node:path";
@@ -74,7 +74,7 @@ export class CodingWorkspace {
   private scene?:string;
   private initialized=false;
   private studio:boolean;
-  private frames=new Map<string,string>();
+  private frames=new Set<string>();
   private exported = new Map<string,string>();
   private session:TurnSession;
 
@@ -114,7 +114,7 @@ export class CodingWorkspace {
     if(!this.initialized){
       mkdirSync(join(scene,"objects"));
       mkdirSync(join(scene,"refs"));
-      mkdirSync(join(scene,"renders"));
+      mkdirSync(join(scene,"renders"),{recursive:true});
       if(this.sdk || this.mode==="hybrid") {
         writeFileSync(join(scene,"locks.json"),JSON.stringify([...this.session.locked.keys()]));
         copyFileSync(join(src,"agent/scene-sdk.mjs"),join(scene,"ash.mjs"));
@@ -142,10 +142,6 @@ export class CodingWorkspace {
       }
       writeFileSync(join(scene,"references.json"),JSON.stringify({refs,annotations:store.loadAnnotations(),photos},null,2));
       this.initialized=true;
-    }
-    for(const [file,data] of this.frames) {
-      const path=join(scene,file.slice("/scene/".length));
-      if(!existsSync(path))writeFileSync(path,Buffer.from(data.split(",")[1],"base64"));
     }
     const {objects,...world}=this.session.currentWorld();
     const models=Object.entries(objects).map(([id,{voxels,script,...meta}])=>{
@@ -233,14 +229,20 @@ export class CodingWorkspace {
   rememberRender(result:ToolResult) {
     if(!result.imageDataUrl || result.error)return;
     const shellPath="/scene/renders/render-"+this.session.renderCount+".png";
-    this.frames.set(shellPath,result.imageDataUrl);
+    // Keep an allowlist, not a second in-memory copy of every render in a long build.
+    const dir=join(this.directory(),"renders");
+    mkdirSync(dir,{recursive:true});
+    writeFileSync(join(this.directory(),shellPath.slice("/scene/".length)),Buffer.from(result.imageDataUrl.split(",")[1],"base64"));
+    this.frames.add(shellPath);
     result.text=JSON.stringify({...JSON.parse(result.text),shellPath});
   }
 
   async preview(file:unknown):Promise<ToolResult> {
     if(typeof file==="string") {
-      const frame=this.frames.get(file);
-      if(frame)return {text:"Earlier render from this turn.",imageDataUrl:frame};
+      if(this.frames.has(file)){
+        const frame=readFileSync(join(this.directory(),file.slice("/scene/".length)));
+        return {text:"Earlier render from this turn.",imageDataUrl:"data:image/png;base64,"+frame.toString("base64")};
+      }
       if(file.startsWith("/scene/refs/")) {
         const ref=this.session.store.listReferences().find(r=>file==="/scene/refs/"+r.filename);
         if(!ref)throw Error("Unknown reference file.");

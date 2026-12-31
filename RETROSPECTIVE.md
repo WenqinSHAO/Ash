@@ -389,6 +389,14 @@ Both resumed the same draft, left one proposal pending and kept the accepted sce
 
 **History lookup cost.** On the local 90-revision Saint-Louis project, five repeated revision listings took 356–388 ms each before caching. Matching file metadata now allows Ash to reuse summary fields in 0.42–0.87 ms per repeated listing. The initial read still took 376 ms. This measures only listing revisions, excluding rendering, conversation and model latency.
 
+### Which limits actually interrupted construction?
+
+In the saved direct DeepSeek runs before Hybrid, 51 of 71 apartment runs and 126 of 134 Saint-Louis runs reported prompt usage. The largest observed input was 162,317 and 236,723 tokens respectively. Fifteen Saint-Louis runs used all 64 ordinary tools. Two stopped with tool budget errors at 112,035 and 116,092 peak prompt tokens. Another three failed on a final split or artifact request. Those were argument errors and extra calls alone might not have fixed them. Six apartment runs and five Saint-Louis runs encountered a render cap. These counts describe the old harness.
+
+**31 December change.** [Direct Hybrid](README.md#use-hybrid-in-studio) now uses a time ceiling with checkpoint recovery and context renewal. A scripted integration test reached 69 model replies, 68 tools, 17 object builds and 13 renders, then produced one reviewable proposal. Artificial readings tested the 80% warning and 85% handoff. No million-token request was purchased.
+
+**Live accounting check.** One fresh synthetic sign request with a two-minute safety ceiling finished in 16.8 seconds. Nine provider calls, ten tools, 12,480 peak prompt tokens, 78,592 cached input, 10,783 uncached input and 2,560 output. The [published rate range](https://api-docs.deepseek.com/quick_start/pricing/) gave an estimated $0.0034–$0.0068. The only proposed change was the sign move. No handoff was needed. This checks accounting and ordinary completion. To measure quality gains, repeat difficult builds against the fixed-budget control and include failed attempts, recovery cost and review outcomes.
+
 ## Next experiments in order
 
 **1. Can Ash reuse the right evidence after something changes?** Start with a real survey in every condition. Give Ash the same scene, normal coding tools, current draft, chat and checkout. Compare ordinary access with an additional searchable record of scene changes, including the player’s edits. Keep the answer out of the follow-up prompt. Repeat with no change, an unrelated edit, a moved blocker and an undo. Include two similar sites. Check the selected source, revision, eye and nearest failing row against an independent replay. Count stale uses, unnecessary sweeps and verification of the actual draft separately. A journal earns its place if it prevents wrong reuse or missed corrections at acceptable cost.

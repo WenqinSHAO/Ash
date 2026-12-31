@@ -45,7 +45,7 @@ export interface AgentClient {
   readonly nativeTools?: boolean;
   readonly effort?: string;
   close?():void;
-  chat(messages: ModelMessage[], tools: unknown[]): Promise<ModelReply>;
+  chat(messages: ModelMessage[], tools: unknown[], remainingMs?:number): Promise<ModelReply>;
   search?(query: string, count: number): Promise<SearchItem[]>;
   fetchPage?(url: string): Promise<{ title: string; content: string }>;
 }
@@ -170,7 +170,7 @@ export class DeepSeekClient implements AgentClient {
     }
   }
 
-  async chat(messages: ModelMessage[], tools: unknown[]): Promise<ModelReply> {
+  async chat(messages: ModelMessage[], tools: unknown[], remainingMs?:number): Promise<ModelReply> {
     const problem=deepSeekKeyProblem(this.apiKey);
     if(problem)throw Error(problem);
     const controller = new AbortController();
@@ -183,8 +183,9 @@ export class DeepSeekClient implements AgentClient {
       );
     };
     const totalTimer = setTimeout(
-      () => controller.abort(new Error("DeepSeek reached the 20-minute turn limit.")),
-      this.totalMs,
+      () => controller.abort(new Error(remainingMs!==undefined && remainingMs<=this.totalMs
+        ? "Ash reached the request time limit." : "DeepSeek reached the model call time limit.")),
+      Math.min(this.totalMs,remainingMs??Infinity),
     );
     armIdle();
 

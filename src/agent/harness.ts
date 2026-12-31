@@ -15,6 +15,7 @@ import type { Lighting } from "../core/lighting.ts";
 // Thin in-process agent harness: build context, run the model/tool loop against
 // a turn draft, execute the tools, record everything, return the result.
 
+import { usageSummary } from "./resources.ts";
 import { SessionWindow } from "./session-window.ts";
 import { briefText, historyText, readHistory, referenceText, rememberInstruction } from "./context.ts";
 import { sceneFocus } from "./scene-focus.ts";
@@ -52,7 +53,7 @@ import {
   type PlannedSubtask,
 } from "./plan.ts";
 import { describeSelectionForContext, type SelectionGroup, type SelectionCameraMetres } from "./selection.ts";
-import {checkpointStep, readStepDraft, restoreStepDraft} from "./recovery.ts";
+import {checkpointDraft, checkpointStep, readSceneDraft, readStepDraft, restoreStepDraft} from "./recovery.ts";
 import { TurnSession, type ToolResult, type TurnBudgets } from "./session.ts";
 import { correctionTool, buildObjectEditToolSchemas, buildToolSchemas, planTools, procedureTools, runWebFetch, runWebSearch } from "./tools.ts";
 
@@ -81,6 +82,9 @@ export interface ActivityEntry {
 
 export interface RunAgentTurnOptions {
   studioWindowTokens?:number;
+  resumeScene?:{id:string;runId:string};
+  studioMaxMs?:number;
+  studioFlashPricing?:boolean;
   studyWindow?: SessionWindow;
   codingWorkspace?: boolean | "sdk" | "hybrid";
   alignment?:AlignmentFeedback;
@@ -133,13 +137,13 @@ function fmt(n: number, digits = 2): string {
   return (Math.round(n * k) / k).toString();
 }
 
-function turnLimits(opts: RunAgentTurnOptions) {
-  const maxToolCalls = opts.budgets?.maxToolCalls ?? (opts.objectEdit ? 48 : 64);
+function turnLimits(opts: RunAgentTurnOptions, flexible=false) {
+  const maxToolCalls = opts.budgets?.maxToolCalls ?? (flexible ? Infinity : opts.objectEdit ? 48 : 64);
   return {
     // Native tools yield one RPC per step. Allow the same call budget plus closure and report.
-    maxSteps: opts.budgets?.maxSteps ?? (opts.client.nativeTools ? maxToolCalls + 2 : 48),
+    maxSteps: opts.budgets?.maxSteps ?? (flexible ? Infinity : opts.client.nativeTools ? maxToolCalls + 2 : 48),
     maxToolCalls,
-    maxTotalMs: opts.budgets?.maxTotalMs ?? 20 * 60_000,
+    maxTotalMs: opts.budgets?.maxTotalMs ?? (flexible ? opts.studioMaxMs : undefined) ?? 20 * 60_000,
   };
 }
 
@@ -563,7 +567,7 @@ function compactImages(messages: ModelMessage[]): number {
 }
 
 async function chatStep(client: AgentClient, messages: ModelMessage[], tools: unknown[],
-  calls: NonNullable<RunRecord["modelCalls"]>, hint?: string) {
+  calls: NonNullable<RunRecord["modelCalls"]>, hint?: string, remainingMs?:number) {
   const retained = compactImages(messages);
   const latest = messages.at(-1)?.content;
   // App-server already holds prior images. Count only those sent on this exchange.
@@ -580,7 +584,7 @@ async function chatStep(client: AgentClient, messages: ModelMessage[], tools: un
   const started = Date.now();
   const metrics:NonNullable<RunRecord["modelCalls"]>[number] = {ms:0,images};
   try {
-    const reply = await client.chat(messages, tools);
+    const reply = await client.chat(messages, tools, remainingMs);
     metrics.requestBytes = reply.requestBytes;
     metrics.usage = reply.usage;
     return reply;
@@ -666,9 +670,9 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
   const locked = pendingLockMap(proposalsBefore.filter((p) => p.id !== revisingProposalId));
 
   const newRequest = !stepPlan && !revisingProposal && !revisingPlan;
-  const skipPlan = inspecting || (newRequest && planningOptOut(opts.userText));
+  const skipPlan = !!opts.resumeScene || inspecting || (newRequest && planningOptOut(opts.userText));
   const refCount = new Set([...(opts.referenceIds ?? []), ...(opts.userText.match(/ref-\d+/g) ?? [])]).size;
-  let planReason: RunRecord["planningReason"] = newRequest && !inspecting ? planningReason(opts.userText, refCount) : undefined;
+  let planReason: RunRecord["planningReason"] = newRequest && !inspecting && !opts.resumeScene ? planningReason(opts.userText, refCount) : undefined;
   if(revisingProposal && !inspecting && planningReason(opts.userText,refCount)==="explicit")planReason="explicit";
   const history = correcting ? [] : store.loadChat().messages;
   const previous = history.at(-2);
@@ -740,8 +744,18 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
   const selections = opts.selections?.length ? opts.selections : priorRequest?.selections ?? [];
   const modelRefs = (opts.modelRefs?.length ? opts.modelRefs : priorRequest?.modelRefs ?? []).filter(id => initialWorld.objects[id]);
 
+  const useCoding=!!opts.codingWorkspace && !inspecting && !planReason && !revisingPlan && !splitMode;
+  const flexible=useCoding && opts.codingWorkspace==="hybrid" && !!opts.studioWindowTokens && !client.nativeTools && !opts.studyWindow;
+  const userMessageId=newId("m");
+  const saveScene=flexible && newRequest;
+  const sceneKey=opts.resumeScene?.id ?? "scene-"+userMessageId;
   const resumeRunId=opts.planStep?.resumeRunId;
   let restored;
+  if(opts.resumeScene){
+    if(!saveScene || proposalsBefore.some(p=>p.runId===opts.resumeScene!.runId))throw Error("Cannot resume this draft.");
+    restored=readSceneDraft(store,sceneKey,opts.resumeScene.runId,baseSnapshot,locked);
+    if(restored.sceneRequest.text!==opts.userText)throw Error("The original request changed.");
+  }
   if (resumeRunId) {
     const state=stepPlan?.steps[stepIndex];
     if (!stepPlan || splitMode || revisingProposal || state?.status!=="running" ||
@@ -763,15 +777,20 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
     locked,
     selections,
     ...(revisingProposalId ? { revisingProposalId } : {}),
-    budgets: opts.budgets,
+    budgets: flexible ? {maxScripts:Infinity,maxRenders:Infinity,...opts.budgets} : opts.budgets,
   });
 
+  let sketch: ChatMessage["sketch"];
   let savedChanges:number|undefined;
   let checkpointFailed=false;
   const checkpoint = () => {
-    if(!stepPlan || session.submitted || splitMode)return;
+    if((!stepPlan && !saveScene) || session.submitted || splitMode)return;
     try {
-      savedChanges=checkpointStep(session,stepPlan,stepIndex,baseSnapshot);
+      savedChanges=stepPlan ? checkpointStep(session,stepPlan,stepIndex,baseSnapshot) :
+        checkpointDraft(session,{planId:sceneKey,stepId:userMessageId,sceneRequest:{
+          text:opts.userText,referenceIds:attachedIds,selection,selections,modelRefs,alignment,
+          sketch,viewport:opts.viewport,lighting:opts.lighting
+        }},baseSnapshot);
       checkpointFailed=false;
     } catch {
       checkpointFailed=true;
@@ -780,7 +799,7 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
   };
   if(restored) {
     restoreStepDraft(session,restored);
-    checkpoint();
+    if(stepPlan)checkpoint();
     emit("info","Resuming private draft",restored.changes.length+" changes from "+restored.runId);
   }
   if(alignment?.corrections)session.alignmentFeedback=alignment;
@@ -788,7 +807,7 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
   const geographic=!draft && (mapAudit || /\b(osm|openstreetmap|overpass|real.world|cityscape|geographic|georeferenc\w*|map|satellite|streets?|cathedral|neighbou?rhood|city|district|town|avenue|boulevard|urban|quartier|rue|ville)\b|地图|街区|街道|卫星/i.test(
     [opts.userText,stepPlan?.goal,stepSub?.instruction,stepPlan?.request.text].join(" ")) || store.maps().length>0);
   const maps=geographic ? mapRuntime(store,webEnabled && !inspecting) : undefined;
-  const coding=opts.codingWorkspace && !inspecting && !planReason && !revisingPlan && !splitMode ? openCheckout(session) : undefined;
+  const coding=useCoding ? openCheckout(session) : undefined;
   const gitBefore=await coding?.head();
   const programs = procedureRuntime(session,workspacePlan?.id,workspace,maps?.scratch,
     coding || inspecting || planReason || opts.planStep?.splitOnly ? undefined : history);
@@ -843,7 +862,7 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
   if(restored) {
     prompt+="\nPRIVATE DRAFT RESTORED on the accepted scene above. Already applied in the draft only: "+
       clipText(restored.changes.map(c=>c.summary).join("\n"),2600)+
-      "\nInspect the draft, compare with base and verify remaining work and support before submit_proposal. Do not duplicate these edits. Prior tool calls were not replayed. Use read_artifact for saved evidence.";
+      "\nInspect the draft, compare with base and verify remaining work and support before submit_proposal. Do not duplicate these edits. Prior tool calls were not replayed. Check saved evidence in the workspace.";
     sizes.contextBytes=Buffer.byteLength(prompt);
   }
   const extra=alignment ? alignmentContext(alignment,baseSnapshot,evidenceBook.marks)+"\n"+investigation({
@@ -891,7 +910,6 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
       "\nFeature IDs are local to an extract. Map X east, Y south, metres. Compare only after fitting stable independent anchors. Verify on held-out points. Never fit the feature being audited as proof of its own accuracy. Centre lines are not road edges, derived blocks are not parcels. Cross-check photographs and user corrections. Scratch calculate: scene.map(mapId,{kind,find,id,geometry:true,offset}).rows returns query_map data without transcription.";
     sizes.contextBytes=Buffer.byteLength(prompt);
   }
-  let sketch: ChatMessage["sketch"];
   if (opts.sketch) {
     const {png, ...trace} = opts.sketch;
     sketch = {...trace, path: store.saveRender(runId,"sketch.png",png)};
@@ -947,8 +965,7 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
 
   if(opts.studyWindow && (!coding || coding.mode!=="hybrid" || client.nativeTools || !skipPlan))
     throw Error("Session study requires a direct Hybrid task with no plan.");
-  const window=opts.studyWindow ?? (opts.studioWindowTokens && coding?.mode==="hybrid" && !client.nativeTools
-    ? new SessionWindow("pressure",opts.studioWindowTokens) : undefined);
+  const window=opts.studyWindow ?? (flexible ? new SessionWindow("pressure",opts.studioWindowTokens) : undefined);
   window?.start(messages,tools);
 
   function switchToSplit() {
@@ -971,7 +988,7 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
     ...(sketch ? {sketch} : {}),
     ...(opts.alignment?{alignment:opts.alignment}:{}),
     ...(workspaceStep ? {workspaceStep} : {}),
-    id: newId("m"),
+    id: userMessageId,
     role: "user",
     text: userMessageText,
     photoNotes,
@@ -984,8 +1001,12 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
     ...(opts.revisingPlanId ? { revisesPlanId: opts.revisingPlanId } : {}),
   };
   if(!draft)store.appendChatMessage(userMessage);
+  if(opts.resumeScene)checkpoint();
 
-  const { maxSteps, maxToolCalls, maxTotalMs } = turnLimits(opts);
+  const { maxSteps, maxToolCalls, maxTotalMs } = turnLimits(opts,flexible);
+  const timeLeft=()=>maxTotalMs-(Date.now()-startedMs);
+  let stop:"time"|"repeated-failure"|undefined;
+  let handoffCalls=0, repeatedFailures=0, previousFailure="";
   const recordedCalls: RunRecord["toolCalls"] = [];
   const modelCalls: NonNullable<RunRecord["modelCalls"]> = [];
   let planCreatedId: string | undefined;
@@ -1202,6 +1223,8 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
       result = { text: "Error: call plan_tasks alone, not together with other tools.", error: true };
     } else if (session.submitted) {
       result = { text: "Error: a proposal was already submitted this turn; plan_tasks cannot be used now.", error: true };
+    } else if(saveScene && session.hasNewEdits()){
+      result={text:"Error: a private draft is in progress. Verify and submit it for review before planning more work.",error:true};
     } else if (planCreatedId) {
       result = { text: "Error: a plan was already created this turn; finish with a short message describing it.", error: true };
     } else {
@@ -1281,8 +1304,9 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
   emit("info", planReason ? "Planning for approval" : "Agent started");
   let reminded = false;
 
-  while (true) {
-    if (Date.now() - startedMs > maxTotalMs) {
+  work: while (true) {
+    if (timeLeft() <= 0) {
+      stop="time";
       error = `Agent reached the ${Math.round(maxTotalMs / 60_000)}-minute turn limit.`;
       break;
     }
@@ -1296,9 +1320,12 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
     try {
       if(window && coding && !planReason && !splitMode && !planCreatedId && !session.submitted) {
         const count=window.events.length;
+        const warnings=window.warnings;
         const meter=window.before(messages,coding,modelCalls,session.hasNewEdits(),
-          "Global budget remaining: "+(maxSteps-steps+1)+" replies, "+(maxToolCalls-toolCallCount)+" tools.",
+          flexible ? "" : "Global budget remaining: "+(maxSteps-steps+1)+" replies, "+(maxToolCalls-toolCallCount)+" tools.",
           atToolLimit || steps>=maxSteps);
+        if(window.warnings>warnings)emit("info","Context nearing renewal",meter);
+        if(window.closing)handoffCalls++;
         if(window.events.length>count){
           emit("info","Continuing with fresh context",window.events.at(-1)?.reason);
           const captures=recordedCalls.filter(c=>c.name==="remember_instruction" && !c.error).map(c=>c.index);
@@ -1307,14 +1334,14 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
         if(window.closing)emit("info","Preparing a continuation");
         budgetHint=window.closing && window.mode==="pressure" ? meter : [budgetHint,meter].filter(Boolean).join(" ");
       }
-      const remainingTools=atToolLimit ? reserveOptions() : window?.closing ? (window.mode==="pressure"?[]:["handoff"]) : undefined;
+      const remainingTools=flexible && (session.submitted || planCreatedId) ? [] : atToolLimit ? reserveOptions() : window?.closing ? (window.mode==="pressure"?[]:["handoff"]) : undefined;
       const offered = planReason ? planningTools : remainingTools ? tools.filter(t=>remainingTools.includes(t.function.name)) : tools;
       // A real user-role control message keeps the handoff request distinct
       // from untrusted tool output. Do not retain it in the next session.
       const closing=window?.mode==="pressure" && window.closing;
       const request=closing?[...messages,{role:"user",content:budgetHint}]:messages;
       reply = await chatStep(client, request, client.nativeTools || session.seenReferences.size ? offered :
-        offered.filter(t=>!["suggest_marks","reference_geometry","compare_reference","present_alignment"].includes(t.function.name)), modelCalls, closing ? undefined : budgetHint);
+        offered.filter(t=>!["suggest_marks","reference_geometry","compare_reference","present_alignment"].includes(t.function.name)), modelCalls, closing ? undefined : budgetHint, flexible ? Math.max(1,timeLeft()) : undefined);
       // chatStep compacts older images before sending them. Only offer
       // frames that survived in at least one successful model request.
       for(const m of messages) if(m.role==="tool" && Array.isArray(m.content)) {
@@ -1323,7 +1350,8 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
       }
       budgetHint = undefined;
     } catch (e) {
-      if(window?.mode==="pressure" && window.closing && e instanceof OutputLengthError){
+      if(flexible && (timeLeft()<=0 || (e instanceof Error && e.message==="Ash reached the request time limit.")))stop="time";
+      if(!stop && window?.mode==="pressure" && window.closing && e instanceof OutputLengthError){
         // No construction tools were offered. Fall back to the exchange archive.
         budgetHint=undefined;
         continue;
@@ -1377,6 +1405,7 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
         error="Notes saved, but the step ended without a final report. Retry to verify the saved work.";
       break;
     }
+    if(flexible && (session.submitted || planCreatedId))break;
     const normalized = normalizeCalls(calls, String(steps));
     messages.push({
       role: "assistant",
@@ -1384,10 +1413,26 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
       tool_calls: normalized,
     });
     for (const tc of normalized) {
+      if(flexible && timeLeft()<=0){
+        stop="time";
+        error="Ash reached the request time limit.";
+        break work;
+      }
       if (!inspecting && !stepPlan && !skipPlan && tc.function.name === "plan_tasks") {
         await handlePlanToolCall(tc, normalized.length);
       } else {
         await executeToolCall(tc, messages,normalized.length);
+      }
+      if(flexible){
+        const record=recordedCalls.at(-1)!;
+        const failure=record.error ? JSON.stringify([record.name,record.arguments,record.error]) : "";
+        repeatedFailures=failure && failure===previousFailure ? repeatedFailures+1 : failure ? 1 : 0;
+        previousFailure=failure;
+        if(repeatedFailures>=3){
+          stop="repeated-failure";
+          error="Ash stopped after three identical failed "+record.name+" calls without progress.";
+          break work;
+        }
       }
     }
     if(preview) {answer="Review the suggested correction.";break;}
@@ -1429,7 +1474,7 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
     }
     const remaining = maxToolCalls - toolCallCount;
     const stepsLeft = maxSteps - steps;
-    if(stepPlan && !splitMode && stepsLeft>0 && !checkedScope &&
+    if(!flexible && stepPlan && !splitMode && stepsLeft>0 && !checkedScope &&
        (remaining<=maxToolCalls*.55 || stepsLeft<=maxSteps*.55 || Date.now()-startedMs>=maxTotalMs*.45)) {
       checkedScope=true;
       budgetHint="Scope check: "+remaining+" tool calls and "+stepsLeft+" model replies left. "+
@@ -1437,7 +1482,7 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
         "Reserve time to inspect the draft against the requested evidence. Report remaining gaps explicitly. Do not replace missing detail with generic geometry.");
       emit("info","Step scope check",budgetHint);
     }
-    if (stepsLeft > 0 && (remaining <= 8 || stepsLeft <= 3)) {
+    if (!flexible && stepsLeft > 0 && (remaining <= 8 || stepsLeft <= 3)) {
       budgetHint = draft ? "Return a single revise_mark preview or explain what is unclear." : inspecting ? "Finish the comparison with the available evidence." : splitMode ? "Call refine_step alone now." : planReason ? "Call plan_tasks now." : canSaveNotes() ?
         "Finish a read-only report. If notes are outstanding, use save_artifact({id,summary,rows}) now."+
           (canStillSplit()?" For unfinished construction call refine_step alone now.":"")+" Do not rush a simplified build." : `Ash budget — ${remaining} regular tool calls and ${stepsLeft} model steps left. ` +
@@ -1448,15 +1493,19 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
 
   const proposal = session.submitted;
   const proposalId = proposal?.id;
-  if (!proposal && !planCreatedId && (stepPlan || error || toolCallCount >= maxToolCalls || steps >= maxSteps)
+  if (!proposal && !planCreatedId && (stepPlan || saveScene || error || toolCallCount >= maxToolCalls || steps >= maxSteps)
       && session.hasNewEdits()) {
-    if(stepPlan && (!savedChanges || checkpointFailed))checkpoint();
-    error = (error ?? (stepPlan ? "This step ended with unfinished edits." : "The turn reached its budget.")) +
+    if((stepPlan || saveScene) && (!savedChanges || checkpointFailed))checkpoint();
+    error = (error ?? (stepPlan ? "This step ended with unfinished edits." : "The request ended with unfinished edits.")) +
       " No new proposal was saved. " + (savedChanges ?
         (checkpointFailed ? "Unsubmitted draft saved only through an earlier checkpoint. The latest edits could not be saved." :
-         "Unsubmitted draft saved privately ("+savedChanges+(savedChanges===1?" change":" changes")+"). Resume it from this step or retry from the accepted scene.") :
+         "Unsubmitted draft saved privately ("+savedChanges+(savedChanges===1?" change":" changes")+"). "+(stepPlan?"Resume it from this step or retry from the accepted scene.":"Resume the draft from chat.")) :
         "Unsubmitted edits did not carry over.");
     answer = "";
+  }
+  if(saveScene && (proposal || planCreatedId || !error) && (savedChanges || opts.resumeScene || checkpointFailed)){
+    savedChanges=undefined;
+    try {store.clearStepDraft(sceneKey)} catch {emit("error","Could not clear obsolete draft")}
   }
   if(stepPlan && (proposal || !error)) {
     savedChanges=undefined;
@@ -1503,7 +1552,7 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
     ...(coding ? {codingWorkspace:coding.mode,gitBefore,gitAfter:await coding.head()} : {}),
     ...(window?.events.length ? {contextRenewals:window.events.map(({afterCall,reason,draft})=>({afterCall,reason,draft}))} : {}),
     ...(client.diagnostics ? {diagnostics:{...client.diagnostics}} : {}),
-    ...(resumeRunId || savedChanges ? {stepDraft:{resumedFrom:resumeRunId,savedChanges}} : {}),
+    ...(resumeRunId || opts.resumeScene || savedChanges ? {stepDraft:{resumedFrom:resumeRunId ?? opts.resumeScene?.runId,savedChanges}} : {}),
     ...(lightPreview && !error ? {lightPreview} : {}),
     id: runId,
     createdAt,
@@ -1528,7 +1577,10 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
     status: error ? "error" : "ok",
     ...(error ? { error } : {}),
     steps,
-    toolBudget: { limit: maxToolCalls, used: toolCallCount, reserveUsed: usedReserve },
+    toolBudget: { limit: Number.isFinite(maxToolCalls)?maxToolCalls:null, used: toolCallCount, reserveUsed: usedReserve },
+    ...(flexible && window ? {resources:{...usageSummary(modelCalls,opts.studioFlashPricing && client.backend==="deepseek-thin" && client.model==="deepseek-flash"),
+      windowTokens:window.limit,peakEstimate:window.peakEstimate,warnings:window.warnings,handoffCalls,
+      maxMs:maxTotalMs,elapsedMs:Date.now()-startedMs,toolMs:recordedCalls.reduce((n,c)=>n+c.ms,0),stop}} : {}),
     ...(refinement ? {refinement:{reason:refinement.split.reason,children:refinement.split.children,trigger:splitMode ?? "agent"}} : {}),
     ...(planReason ? { planningReason: planReason } : {}),
     ...(presentation?{presentation}:{}),

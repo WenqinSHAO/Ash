@@ -22,7 +22,8 @@ import {
   webToolsEnabledFromEnv,
   type AgentClient,
 } from "../agent/deepseek.ts";
-import { readStepDraft } from "../agent/recovery.ts";
+import { hybridSettings } from "../agent/resources.ts";
+import { readSceneDraft, readStepDraft } from "../agent/recovery.ts";
 import { changeBrief } from "../agent/context.ts";
 import { runAgentTurn, type ActivityEntry } from "../agent/harness.ts";
 import { canSplit, installRefinement, isResolvedStepStatus, planBlocker, planView, type PlanRecord, type PlanStepState } from "../agent/plan.ts";
@@ -216,10 +217,8 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
   }
   const codingWorkspace=!options.mock && (options.codingWorkspace ?? false);
   // Keep the controlled study runners on their original prompt and tool surface.
-  const studioWindowTokens=codingWorkspace==="hybrid" && !options.trialGuide && !options.trialPrompts
-    ? Number(process.env.ASH_CONTEXT_TOKENS ?? 256000) : undefined;
-  if(studioWindowTokens!==undefined && (!Number.isSafeInteger(studioWindowTokens) || studioWindowTokens<32000))
-    throw Error("ASH_CONTEXT_TOKENS must be a whole number of at least 32000.");
+  const studioHybrid=codingWorkspace==="hybrid" && !options.trialGuide && !options.trialPrompts
+    ? hybridSettings(configuredDeepSeekModel()) : undefined;
   if(codingWorkspace) {
     if(!["localhost","127.0.0.1","::1"].includes(host))throw Error("The coding workspace requires a loopback host.");
     await checkCodingRuntime();
@@ -338,6 +337,14 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       photo:photoEvidence(photos.get(r.id),snapshotId),url: `/references/${r.filename}` }));
     const proposalStatusById = new Map(proposals.map((p) => [p.id, p.status]));
     const locks=pendingLockMap(proposals);
+    const sceneDrafts=studioHybrid && !activeRun ? store.sceneDraftKeys().flatMap(id=>{
+      try{
+        const draft=store.loadStepDraft(id);
+        if(!draft || proposals.some(p=>p.runId===draft.runId))return [];
+        readSceneDraft(store,id,draft.runId,snapshotId,locks);
+        return [{id,runId:draft.runId,messageId:draft.stepId,count:draft.changes.length}];
+      }catch{return []}
+    }):[];
     const plans = store
       .listPlans()
       .slice()
@@ -378,7 +385,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       proposals: proposals.map(p => ({ ...p, reviewItems: reviewItems(p, world) })),
       plans:plans.map(p=>({...p,blockedBy:planBlocker(plans,p)})),
       objectEdits,
-      chat: chat.messages,
+      chat: chat.messages,sceneDrafts,
       references,maps:store.maps(),
       activeRun,
       mock,
@@ -620,6 +627,14 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
     return map;
   }
 
+  function restoreSketch(sketch:import("../agent/sketch.ts").Sketch){
+    const {path:rel,...trace}=sketch;
+    const file=store.resolveProjectFile(rel);
+    if(!file || !/^renders\/[A-Za-z0-9_-]+\/sketch\.png$/.test(rel) || !fs.existsSync(file))
+      throw new HttpError(409,"The original sketch is unavailable.");
+    return {...trace,png:fs.readFileSync(file)};
+  }
+
   function messageContext(body: Record<string, unknown>, proposalId?: string) {
     let viewport;
     if (body.viewport !== undefined) {
@@ -755,7 +770,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       fresh.updatedAt = at;
       store.savePlan(fresh);
     };
-    void runAgentTurn({codingWorkspace,studioWindowTokens,
+    void runAgentTurn({codingWorkspace,...studioHybrid,
       store,
       runId,
       userText: plan.request.text,
@@ -1562,26 +1577,42 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
     if (url.pathname === "/api/chat") {
       if (activeRun) throw new HttpError(409, "The agent is already working on a request. Wait for it to finish.");
       const body = await mutationBody(req);
-      const text = typeof body.text === "string" ? body.text.trim() : "";
+      let resumeScene,prior;
+      if(body.resumeDraft!==undefined){
+        if(!studioHybrid || (req.headers["x-ash-backend"]??backend)!=="deepseek")
+          throw new HttpError(409,"Choose direct DeepSeek in Hybrid to resume a private draft.");
+        if(typeof body.resumeDraft!=="string" || typeof body.runId!=="string" || body.projectId!==path.basename(projectDir))
+          throw new HttpError(409,"Project or draft changed. Refresh first.");
+        const proposals=store.listProposals() as unknown as ProposalRecord[];
+        if(proposals.some(p=>p.runId===body.runId))throw new HttpError(409,"This draft was submitted.");
+        resumeScene={id:body.resumeDraft,runId:body.runId};
+        try{
+          prior=readSceneDraft(store,resumeScene.id,resumeScene.runId,store.snapshotId(),pendingLockMap(proposals)).sceneRequest;
+        }catch(e){throw new HttpError(409,e instanceof Error?e.message:"Cannot resume this draft.")}
+      }
+      const text = prior?.text ?? (typeof body.text === "string" ? body.text.trim() : "");
       if (!text) throw new HttpError(400, "Write a request first.");
       if (text.length > 12000) throw new HttpError(400, "Request is too long.");
-      let selection: { instanceId?: string; objectId?: string } | undefined;
-      if (typeof body.selection === "object" && body.selection !== null) {
+      let selection: { instanceId?: string; objectId?: string } | undefined = prior?.selection;
+      if (!prior && typeof body.selection === "object" && body.selection !== null) {
         const sel = body.selection as Record<string, unknown>;
         const next: { instanceId?: string; objectId?: string } = {};
         if (typeof sel.instanceId === "string" && sel.instanceId) next.instanceId = sel.instanceId;
         if (typeof sel.objectId === "string" && sel.objectId) next.objectId = sel.objectId;
         if (next.instanceId || next.objectId) selection = next;
       }
-      const { selectionGroups, modelRefs, refIds, viewport, alignment, sketch } = messageContext(body);
+      const { selectionGroups, modelRefs, refIds, viewport, alignment, sketch } = prior ? {
+        selectionGroups:prior.selections??[],modelRefs:prior.modelRefs??[],refIds:prior.referenceIds,
+        viewport:prior.viewport,alignment:prior.alignment,sketch:prior.sketch?restoreSketch(prior.sketch):undefined
+      } : messageContext(body);
       if(alignment && /^\/compare\b/i.test(text) && text.match(/^\/compare\s+(ref-\d+)\b/i)?.[1]?.toLowerCase()!==alignment.ref)
         throw new HttpError(400,"Compare the attached alignment reference or clear it first.");
-      const {lighting} = presentation(body.lighting,undefined);
+      const {lighting} = presentation(prior?prior.lighting:body.lighting,undefined);
       const runId = newId("run");
       const client = makeClient(req);
       activeRun = { id: runId, startedAt: new Date().toISOString(), request: text.slice(0, 300), activity: [] };
       const myActive = activeRun;
-      void runAgentTurn({codingWorkspace,studioWindowTokens,
+      void runAgentTurn({codingWorkspace,...studioHybrid,resumeScene,
         store,
         runId,
         userText: text,
@@ -1697,7 +1728,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
           objectEditId: objectId,
         };
         const myActive = activeRun;
-        void runAgentTurn({codingWorkspace,studioWindowTokens,
+        void runAgentTurn({codingWorkspace,...studioHybrid,
           store,
           runId,
           userText: text,
@@ -1911,7 +1942,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         const { selectionGroups, modelRefs, refIds, viewport, alignment, sketch } = messageContext(body);
         activeRun = { id: runId, startedAt: new Date().toISOString(), request: `Revise plan ${planId}: ${text.slice(0, 240)}`, activity: [] };
         const myActive = activeRun;
-        void runAgentTurn({codingWorkspace,studioWindowTokens,
+        void runAgentTurn({codingWorkspace,...studioHybrid,
           store,
           runId,
           userText: text,
@@ -1977,7 +2008,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       const client = makeClient(req);
       activeRun = { id: runId, startedAt: new Date().toISOString(), request: `Revise ${proposalId}: ${text.slice(0, 240)}`, activity: [] };
       const myActive = activeRun;
-      void runAgentTurn({codingWorkspace,studioWindowTokens,
+      void runAgentTurn({codingWorkspace,...studioHybrid,
         store,
         runId,
         userText: text,

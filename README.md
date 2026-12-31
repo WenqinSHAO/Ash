@@ -38,8 +38,18 @@ DEEPSEEK_API_KEY="$DS_API_KEY" npm run app -- --hybrid --backend deepseek --proj
 If you already export `DEEPSEEK_API_KEY`, omit the assignment. The normal launch still uses Native. Hybrid runs commands in the [isolated workspace](#compare-the-coding-workspace) and disables web tools. The selected provider can read project chat, revision summaries, confirmed instructions, reference evidence and working files through tools. Keep credentials outside projects.
 
 - Open **Brief** to add, edit, remove or undo an instruction. Choose the whole project, a model or a scene group. The current request takes precedence. Ash’s new suggestions stay inactive until you select **Keep** or **Replace**. Review the original quote, edit first or dismiss it. You can also open a pending suggestion from its chat message. Accepting a model change and keeping a preference are independent decisions.
-- Direct Hybrid builds can continue in a fresh model context under pressure. The same draft, checkout, goal, review and budgets carry through. Ash requests one short note, offering no tools for that reply. Empty or truncated notes fall back to the exchange archive. There is no extra call on ordinary short requests. Codex manages its own conversation.
-- `ASH_CONTEXT_TOKENS` sets a working estimate for direct Hybrid (default 256000, minimum 32000). Renewal starts near 87.5% of that value. Choose a value within the selected provider’s context capacity. The estimate cannot protect an oversized initial request or increase the provider’s output limit.
+- Direct Hybrid scene builds and approved building steps can use as many model replies, tool calls, model builds and renders as fit in the request time. The default ceiling is 20 minutes. Set `ASH_RUN_MINUTES` to a positive whole number to change it. Ash stops after three consecutive identical failures. Individual sandbox and model calls retain their own timeouts. A running tool may finish after the deadline.
+- The official `deepseek-flash` endpoint defaults to a 1,000,000-token working context. Ash warns the model near 80% and requests a short tool-free continuation near 85%. This preserves the goal, private draft, checkout, review and deadline. Empty or truncated notes fall back to the exchange archive. Ordinary short requests incur no handoff call. Codex manages its own conversation.
+- `ASH_CONTEXT_TOKENS` overrides the working estimate (minimum 32000). Other models and custom endpoints default to 256000. Choose a value within the selected provider’s capacity. The estimate cannot protect an oversized initial request or increase the provider’s output limit.
+- If construction stops after changes, choose **Resume private draft** on the original chat request or **Resume step** in a plan. Resume starts a new timed run, restores checkpointed geometry and still requires proposal review. The same accepted snapshot and compatible locks are required. A fresh request starts from accepted geometry. Corrections to a pending proposal keep their existing review flow.
+
+### Measure a build
+
+```sh
+npm run eval:project -- projects/myworld --history
+```
+
+This offline report groups runs by provider, model, interface and working limits. Compare outcomes, errors, checks and resumes alongside time and tokens. Peak prompt size measures context pressure. Cumulative input can be much larger because each call includes earlier context. In `history[].resources`, `reported` counts observations available for that metric. Cached input, uncached input and output totals exclude incomplete runs. `estimatedUSD` uses the recorded [DeepSeek Flash off-peak and peak rates](https://api-docs.deepseek.com/quick_start/pricing/) for fully measured calls on the official endpoint. It is an estimate, and missing usage is never billed as zero in the report. Raw runs retain individual call measurements and the rate date.
 
 ## Which tools can the agent use?
 
@@ -77,7 +87,7 @@ ASH_TRIAL_ROOT=out/plaza-a npm run sessions -- review
 
 Open `review.html` in the chosen directory. Compare the drafts at matched cameras, inspect the prompt size at each model call and expand the handoff notes. Each condition writes a JSON summary and a project with the original run log. No proposals are accepted. The default root is `out/session-study`. To repeat only the handoff condition, use `sessions -- handoff` with a fresh root and the same key assignment. To include it as a fourth column, pass that directory after `sessions -- review` with the original root selected.
 
-The reference keeps its working transcript. Recovery starts fresh under context pressure. Handoff also lets the agent choose a boundary and pass a note. All three keep the same request, private draft, checkout, references and access to earlier tool exchanges within their own run. The renewal policy is experimental and applies only to this command. The artificial 32k window uses provider-reported input plus an estimate for new tool exchanges. The limit is approximate. No automatic retries spend credits after failure.
+The reference keeps its working transcript. Recovery starts fresh under context pressure. Handoff also lets the agent choose a boundary and pass a note. All three keep the same request, private draft, checkout, references and access to earlier tool exchanges within their own run. These experimental settings apply only to this command. The artificial 32k window uses provider-reported input plus an estimate for new tool exchanges. The limit is approximate. No automatic retries spend credits after failure.
 
 ## Compare a solved survey with and without the original journal
 

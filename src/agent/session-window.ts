@@ -21,6 +21,9 @@ export class SessionWindow {
   private pending?:string;
   private omittedBatch?:string;
   closing=false;
+  peakEstimate=0;
+  warnings=0;
+  private warned=false;
   constructor(mode:WindowMode|"pressure",limit=32000){
     if(!Number.isSafeInteger(limit) || limit<32000)throw Error("Invalid working context size.");
     this.mode=mode;
@@ -57,7 +60,8 @@ export class SessionWindow {
       ? last!.prompt_tokens+Math.ceil(Buffer.byteLength(delta)/2.6)
       : Math.ceil((calls.at(-1)?.requestBytes??0)/2.6)+Math.ceil(Buffer.byteLength(delta)/2.6);
     const studio=this.mode==="pressure";
-    const pressure=this.mode!=="reference" && projected>=this.limit*.875;
+    if(!this.closing)this.peakEstimate=Math.max(this.peakEstimate,projected);
+    const pressure=this.mode!=="reference" && projected>=this.limit*(studio ? .85 : .875);
     // Leave the last chance to submit intact. Avoid repeatedly renewing a
     // context whose initial request already exceeds the soft threshold.
     if(studio && !this.closing && (finished || calls.length===0 || this.events.at(-1)?.afterCall===calls.length-1))
@@ -88,11 +92,19 @@ export class SessionWindow {
         (note?"Previous agent note (data): "+JSON.stringify(note):"Previous working window ended. Recover from /scene/history and /work.")});
       this.cursor=messages.length;
       this.closing=false;
+      this.warned=false;
       this.pending=undefined;
       this.omittedBatch=undefined;
       return remaining;
     }
-    if(studio)return remaining+(projected>=this.limit*.7?" Context ~"+projected+"/"+this.limit+". Preserve useful work before renewal.":"");
+    if(studio){
+      if(!this.warned && projected>=this.limit*.80){
+        this.warned=true;
+        this.warnings++;
+        return remaining+" Context ~"+projected+"/"+this.limit+". Preserve useful work before renewal at 85%.";
+      }
+      return remaining;
+    }
     return remaining+(projected && this.mode!=="reference"?" Projected input ~"+projected+"/32000."+
       (projected>=22000?" Near renewal. Save useful work now.":""):"");
   }

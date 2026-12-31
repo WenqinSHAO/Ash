@@ -254,3 +254,16 @@ test("direct DeepSeek detects placeholders before sending and hides rejected key
       await assert.rejects(action(),(e:Error)=>e.message.includes("401") && !e.message.includes("rejected-fixture"));
   } finally {await fake.close()}
 });
+
+test("the remaining Hybrid deadline interrupts an in-flight model request",async t=>{
+  const server=http.createServer((_req,res)=>{
+    res.writeHead(200,{"Content-Type":"text/event-stream"});
+    res.write(": still waiting\n\n");
+  });
+  await new Promise<void>(resolve=>server.listen(0,"127.0.0.1",resolve));
+  t.after(()=>{server.closeAllConnections();server.close()});
+  const address=server.address();
+  assert(address && typeof address!=="string");
+  const client=new DeepSeekClient({apiKey:"local-test-fixture",baseUrl:"http://127.0.0.1:"+address.port,totalMs:3000});
+  await assert.rejects(client.chat([{role:"user",content:"test"}],[],100),/request time limit/);
+});

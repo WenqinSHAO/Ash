@@ -68,7 +68,8 @@ function history(root: string, store: ReturnType<typeof ProjectStore.readOnly>) 
     if (!file.endsWith(".json")) continue;
     const run = store.getRun(file.slice(0,-5));
     if (!run || run.request.objectEditId) continue;
-    const key = JSON.stringify([run.backend, run.model, run.sceneContext?.version]);
+    const key = JSON.stringify([run.backend, run.model, run.sceneContext?.version,run.codingWorkspace,
+      run.resources?.windowTokens,run.resources?.maxMs]);
     if (!buckets.has(key)) buckets.set(key,[]);
     buckets.get(key)!.push(run);
   }
@@ -76,6 +77,8 @@ function history(root: string, store: ReturnType<typeof ProjectStore.readOnly>) 
     const first = runs[0];
     const calls = runs.flatMap(r => r.modelCalls ?? []);
     const tools = runs.flatMap(r => r.toolCalls);
+    const resources=runs.flatMap(r=>r.resources?[r.resources]:[]);
+    const complete=resources.filter(r=>r.calls===r.reported && r.calls>0);
     const toolCounts = new Map<string,number>();
     for (const t of tools) toolCounts.set(t.name,(toolCounts.get(t.name) ?? 0)+1);
     const outcomes = { accepted:0, partial:0, rejected:0, superseded:0, pending:0, missing:0, noProposal:0 };
@@ -98,6 +101,24 @@ function history(root: string, store: ReturnType<typeof ProjectStore.readOnly>) 
     }
     return { backend:first.backend, model:first.model, context:first.sceneContext?.version ?? "unversioned",
       runs:runs.length, errors:runs.filter(r => r.status === "error").length, outcomes, promotions,
+      interface:first.codingWorkspace===true?"workspace":first.codingWorkspace||"native",
+      resources:resources.length?{
+        windowTokens:resources[0].windowTokens,maxMs:resources[0].maxMs,
+        warnings:metric(resources.map(r=>r.warnings)),
+        noteCalls:metric(resources.map(r=>r.handoffCalls)),
+        prepared:runs.flatMap(r=>r.contextRenewals??[]).filter(e=>e.reason==="pressure").length,
+        recoveredWithoutNote:runs.flatMap(r=>r.contextRenewals??[]).filter(e=>e.reason==="recovery").length,
+        deadlineStops:resources.filter(r=>r.stop==="time").length,
+        repeatedFailureStops:resources.filter(r=>r.stop==="repeated-failure").length,
+        checkpoints:runs.filter(r=>r.stepDraft?.savedChanges).length,
+        resumes:runs.filter(r=>r.stepDraft?.resumedFrom).length,
+        elapsedMs:metric(resources.map(r=>r.elapsedMs)),modelMs:metric(resources.map(r=>r.modelMs)),
+        toolMs:metric(resources.map(r=>r.toolMs)),peakEstimate:metric(resources.map(r=>r.peakEstimate)),
+        missingUsageCalls:resources.reduce((n,r)=>n+r.calls-r.reported,0),
+        cached:metric(complete.map(r=>r.cached)),uncached:metric(complete.map(r=>r.uncached)),
+        output:metric(complete.map(r=>r.output)),
+        estimatedUSD:{low:metric(complete.map(r=>r.estimatedUSD?.low)),high:metric(complete.map(r=>r.estimatedUSD?.high))},
+      }:undefined,
       budget: {
         reported:runs.filter(r => r.toolBudget).length,
         reserveUsed:runs.filter(r => r.toolBudget?.reserveUsed).length,
