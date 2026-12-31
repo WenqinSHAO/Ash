@@ -32,7 +32,7 @@ export function buildToolSchemas(webEnabled: boolean, planningOnly = false): Ope
   };
   const tools: OpenAITool[] = [
     fn("remember_instruction",
-      "Suggest an explicit standing design instruction for future edits. Quote only the durable clause verbatim from the current user message. Never infer a preference from a temporary edit, example, plan, reference or previous message. Set replaceId only for an explicit supersession in the same scope. Pending until the player confirms in Brief. Never claim it is saved.", {
+      "Suggest an explicit standing design instruction for future edits. Quote only the durable clause verbatim from the current user message. Never infer a preference from a temporary edit, example, plan, reference or previous message. Set replaceId only for an explicit supersession in the same scope. Pending until the player confirms in Instructions. Never claim it is saved.", {
         type:"object", additionalProperties:false, required:["quote","scope"], properties:{
           quote:{type:"string",maxLength:360},
           scope:{type:"string",description:"project, model:<existing object ID> or group:<existing group ID>"},

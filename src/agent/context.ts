@@ -24,7 +24,7 @@ export function changeBrief(store: ProjectStore, world: World, input: Record<str
   const suggestions = brief.suggestions ?? [];
   const suggestion = suggestions.find(s => s.id === input.suggestionId);
   if (input.suggestionId !== undefined && (!suggestion || source || !["save","dismiss"].includes(String(input.action))))
-    throw Error("Unknown brief suggestion.");
+    throw Error("Unknown instruction suggestion.");
   const remaining = suggestions.filter(s => s !== suggestion);
   if (input.action === "dismiss" && suggestion) {
     store.saveBrief({...brief,version:brief.version+1,suggestions:remaining});
@@ -42,8 +42,8 @@ export function changeBrief(store: ProjectStore, world: World, input: Record<str
   }
   if (suggestion?.replaces && (entries[index]?.text !== suggestion.replaces.text ||
       entries[index].scope !== suggestion.replaces.scope || scope !== suggestion.replaces.scope))
-    throw Error("The original instruction changed. Dismiss this suggestion and edit the brief directly.");
-  if (id !== undefined && index < 0) throw Error("Unknown brief entry.");
+    throw Error("The original instruction changed. Dismiss this suggestion and edit the active instruction directly.");
+  if (id !== undefined && index < 0) throw Error("Unknown instruction.");
   let entry: Instruction | undefined;
   if (action === "remove" && index >= 0) {
     entries.splice(index,1);
@@ -65,7 +65,7 @@ export function changeBrief(store: ProjectStore, world: World, input: Record<str
     if (source) {
       const duplicate = suggestions.find(s => s.scope === scope && s.text === text && s.replaces?.id === id);
       if (duplicate) return duplicate;
-      if (suggestions.length >= 24) throw Error("Review outstanding suggestions in Brief first.");
+      if (suggestions.length >= 24) throw Error("Review outstanding suggestions in Instructions first.");
       const proposed = {id:newId("suggestion"),scope,text,source:source.id,...(index>=0?{replaces:entries[index]}:{})};
       store.saveBrief({...brief,version:brief.version+1,suggestions:[...suggestions,proposed]});
       return proposed;
@@ -74,7 +74,7 @@ export function changeBrief(store: ProjectStore, world: World, input: Record<str
       ...(suggestion && scope===suggestion.scope && text===suggestion.text ? {source:suggestion.source} : {}) };
     if (index >= 0) entries[index] = entry;
     else entries.push(entry);
-    if (entries.length > 24) throw Error("Project brief is full. Consolidate the existing instructions.");
+    if (entries.length > 24) throw Error("Instructions are full. Consolidate the existing instructions.");
   } else throw Error("Expected save, remove or undo.");
   store.saveBrief({ version:brief.version+1, entries, previous:brief.entries, suggestions:remaining });
   return entry;

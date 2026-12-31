@@ -96,7 +96,8 @@ export function createAnnotations({locate,state,fetchJson,refreshState,toast,att
   dialog.setAttribute("aria-label","Reference annotations");
   dialog.innerHTML=`<style>${style}</style>
     <div class="bar"><b id="markRef"></b><span class="spacer"></span>
-      <button id="markCompare">Compare scene</button><button id="markAsk">Ask Ash to annotate</button><button id="markAttach">Attach image</button>
+      <button id="markLink" class="primary">Link to scene</button>
+      <button id="markCompare">Compare scene</button><button id="markAttach">Attach to chat</button>
       <button id="markClose" aria-label="Close reference">✕</button></div>
     <div class="work">
       <div class="surface">
@@ -111,6 +112,7 @@ export function createAnnotations({locate,state,fetchJson,refreshState,toast,att
         <div class="guide" id="markHint"></div>
       </div>
       <div class="panel">
+        <p id="markBusy" class="subtle" hidden>Ash is working. You can save links and notes now. Ask for a correction after this request.</p>
         <output id="markError" class="warning" role="alert"></output>
         <div id="markInspection" hidden>
           <div class="title"><strong id="markStatus"></strong><button class="primary" id="markAudit">Ask Ash to compare</button></div>
@@ -122,12 +124,12 @@ export function createAnnotations({locate,state,fetchJson,refreshState,toast,att
           <div class="title"><strong id="markKind"></strong><small id="markSource"></small>
             <span id="markStep"><button id="markPrev" aria-label="Previous mark">‹</button> <button id="markNext" aria-label="Next mark">›</button></span></div>
           <div id="markDraw" class="actions"><button id="markUndo">Undo corner</button><button id="markFinish">Finish polygon</button></div>
-          <label>Label<textarea rows="1" id="markLabel" maxlength="80" placeholder="Optional with a note or scene link"></textarea></label>
-          <label>Saved guidance<textarea id="markNote" rows="2" maxlength="480" placeholder="What matters here? A few words are enough."></textarea></label>
           <div id="markContext"></div>
           <div class="actions"><button id="markPick">Pick in scene</button><button id="markUnlink">Unlink</button>
             <button id="markRedraw">Redraw</button></div>
           <div id="markChoices" class="actions"></div>
+          <label>Label<textarea rows="1" id="markLabel" maxlength="80" placeholder="Optional with a note or scene link"></textarea></label>
+          <label>Saved guidance<textarea id="markNote" rows="2" maxlength="480" placeholder="What matters here? A few words are enough."></textarea></label>
           <div id="markStale" class="warning"></div>
           <label id="markRelinkBox" hidden><input type="checkbox" id="markRelink"> I checked the changed target</label>
           <div class="actions">
@@ -164,7 +166,10 @@ export function createAnnotations({locate,state,fetchJson,refreshState,toast,att
           </div><hr>
         </div>
         <div class="title"><strong id="markCount">Marks</strong></div>
-        <p class="subtle" id="markIntro">Add a note for the whole image or draw around a detail. Drag a mark to move it. Select a mark to refine it or ask Ash.</p>
+        <div id="markIntro">
+          <p class="subtle">Link the whole photo to a pin, part, model or group. To link just one detail, draw a mark first.</p>
+          <div class="actions"><button id="markAsk">Ask Ash to annotate</button></div>
+        </div>
         <div id="markList"></div>
       </div>
     </div>`;
@@ -216,7 +221,10 @@ export function createAnnotations({locate,state,fetchJson,refreshState,toast,att
     resize();
   }
   el("Pick").onclick=()=>{
-    if(!img.naturalWidth || !frame.clientWidth)return;
+    if(!img.naturalWidth || !frame.clientWidth){
+      el("Error").textContent="Wait for the photo to load before picking a target.";
+      return;
+    }
     const ok=pickScene(()=>{
       const targets=picker.querySelector(".targets");
       targets.replaceChildren();
@@ -485,7 +493,14 @@ export function createAnnotations({locate,state,fetchJson,refreshState,toast,att
   img.onload=resize;
   img.onerror=()=>{if(dialog.open) el("Error").textContent="Image unavailable."};
 
-  async function open(image,id) {
+  function linkPhoto() {
+    if (comparing) stopCompare();
+    if (!draft) edit({shape:"whole",points:[],intent:"observe",label:"",note:""});
+    panel.scrollTop=0;
+    el("Pick").focus();
+  }
+  el("Link").onclick=linkPhoto;
+  async function open(image,id,link=false) {
     const token=++epoch;
     try {
       const result=await fetchJson("/api/annotations?ref="+encodeURIComponent(image.id));
@@ -505,6 +520,7 @@ export function createAnnotations({locate,state,fetchJson,refreshState,toast,att
       state.walkKeys.clear();
       if(!dialog.open) dialog.showModal();
       edit(book.marks.find(m=>m.id===id));
+      if(link)linkPhoto();
       resize();
       if(changed) stage.scrollTo(0,0);
     } catch(e) {
@@ -598,6 +614,11 @@ export function createAnnotations({locate,state,fetchJson,refreshState,toast,att
     }
   }
 
+  function setBusy(busy) {
+    el("Busy").hidden=!busy;
+    el("Ask").disabled=el("Audit").disabled=busy;
+    if(dialog.open)sync();
+  }
   function sync() {
     const fresh=draft?.source==="suggested" && !dirty;
     el("Cancel").textContent=dirty || !draft?.id ? "Cancel" : "All marks";
@@ -605,12 +626,16 @@ export function createAnnotations({locate,state,fetchJson,refreshState,toast,att
     const stale=linked && draft.link!=="current";
     const target=targetValue;
     el("XYZBox").hidden=target!=="xyz";
-    el("Context").textContent=target==="xyz"?"XYZ · "+el("XYZ").value:target?"Linked · "+describe(JSON.parse(target)):"";
+    el("Link").hidden=!!draft;
+    el("Pick").textContent=target?"Change link":"Pick in scene";
+    el("Context").textContent=target==="xyz"?"XYZ · "+el("XYZ").value:target?"Linked · "+describe(JSON.parse(target)):
+      el("Choices").childElementCount?"Use a selection below or pick another target.":"Connect this "+(draft?.shape==="whole"?"photo":"mark")+" to the scene.";
     el("Unlink").hidden=!target;
     el("Redraw").hidden=!draft?.id || draft.shape==="whole" || drawing;
     el("Assist").hidden=!draft?.id;
+    el("Feedback").disabled=!!state.data.activeRun && !el("Feedback").value;
     el("Step").hidden=!draft?.id || book.marks.length<2;
-    el("Revise").disabled=saving || drawing || !el("Feedback").value.trim() || !labelText() ||
+    el("Revise").disabled=!!state.data.activeRun || saving || drawing || !el("Feedback").value.trim() || !labelText() ||
       (stale && (draft.link==="missing" || !el("Relink").checked));
     el("AnchorBox").hidden=draft?.shape!=="point" || (target!=="xyz" && !(target && JSON.parse(target).worldMetres));
     el("Rotation").hidden=drawing || !(draft?.shape==="box" || rotateFrom);
@@ -618,7 +643,7 @@ export function createAnnotations({locate,state,fetchJson,refreshState,toast,att
     if(draft)el("Kind").textContent=tools[draft.shape]+" · "+(draft.id||"New");
     el("Stale").textContent=!stale?"":draft.link==="missing"?"Target missing. Replace or remove the link.":"Target changed since this mark was saved.";
     el("RelinkBox").hidden=!stale || draft.link!=="changed";
-    el("Save").textContent=original?"Save correction":fresh?"Confirm":draft?.id?"Save changes":"Save mark";
+    el("Save").textContent=original?"Save correction":fresh?"Confirm":draft?.id?"Save changes":target?"Save link":"Save mark";
     el("Save").disabled=saving || drawing || !!el("Feedback").value.trim() || !labelText() || (!!draft?.id && !fresh && !dirty) ||
       (stale && (draft.link==="missing" || !el("Relink").checked));
     el("Cite").disabled=el("Use").disabled=dirty;
@@ -883,5 +908,5 @@ export function createAnnotations({locate,state,fetchJson,refreshState,toast,att
     wrap.append(input,results);
     return wrap;
   }
-  return {open,reset,searchBox,locate,returnToMark};
+  return {open,reset,searchBox,locate,returnToMark,setBusy};
 }

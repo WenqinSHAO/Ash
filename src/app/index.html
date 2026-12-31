@@ -87,6 +87,15 @@
   .empty-note { color: var(--muted); padding: 10px 6px; font-size: 12px; }
   .ref-item { display: flex; gap: 8px; align-items: flex-start; padding: 6px; border-radius: 6px; cursor: pointer; }
   .ref-item:hover { background: var(--panel-2); }
+  .ref-item > div { min-width:0; overflow-wrap:anywhere; }
+  .ref-actions { display:flex; flex-wrap:wrap; gap:4px; margin:6px 0; }
+  .ref-actions button { padding:4px 6px; font-size:11px; margin:0; }
+  .ref-actions button:first-child { color:var(--accent); }
+  .history-row summary { cursor:pointer; font-size:12px; }
+  .history-row[open] summary { color:var(--accent); }
+  .history-row p { cursor:auto; font-size:12px; line-height:1.45; white-space:pre-wrap; overflow-wrap:anywhere; }
+  .history-row .sub { margin:4px 0 0 14px; }
+  #briefDuring { color:var(--amber); }
   .ref-item img { width: 64px; height: 64px; object-fit: cover; border-radius: 5px; border: 1px solid var(--line); background: #22252b; flex: none; }
   .ref-item .sub { color: var(--muted); font-size: 12px; word-break: break-word; }
 
@@ -669,7 +678,7 @@
     <div class="brand"><svg viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true"><path fill="#f5894c" d="M2 7h2V5h2V3h2V0h2v4h2v3h2v6h-2v2H4v-2H2z"/><path fill="#ffc37d" d="M4 9h2V7h2V5h2v5h2v3h-2v2H6v-2H4z"/><path fill="#fff1ce" d="M6 11h2V9h1v2h1v4H6z"/></svg>ASH</div>
     <span class="meta" id="projectMeta">loading…</span>
     <button id="projectsBtn" type="button" title="Open an existing project or create a new one">Projects ▾</button>
-    <button id="briefBtn" type="button" title="Standing instructions for this project" disabled>Brief</button>
+    <button id="briefBtn" type="button" title="Standing instructions for this project" disabled>Instructions</button>
     <span class="spacer"></span>
     <button id="undoBtn" type="button" title="Undo accepted change">Undo</button>
     <button id="redoBtn" type="button" title="Redo">Redo</button>
@@ -939,14 +948,15 @@
   </div>
 </div>
 <dialog id="briefDialog" aria-labelledby="briefTitle">
-  <div class="modal-head"><strong id="briefTitle">Project brief</strong><button id="briefClose" aria-label="Close brief">×</button></div>
+  <div class="modal-head"><strong id="briefTitle">Project instructions</strong><button id="briefClose" aria-label="Close instructions">×</button></div>
   <p>Project instructions apply across the scene. Model and group instructions apply when targeted. Your current request takes priority. Suggestions stay inactive until you keep them.</p>
+  <p id="briefDuring" hidden>Ash is working. Changes are saved for future requests. The current build may already be using earlier instructions.</p>
   <div id="briefList"></div>
   <form id="briefForm">
     <label>Apply to <select id="briefScope"></select></label>
     <textarea id="briefText" rows="3" maxlength="360" required aria-label="Standing instruction" placeholder="Keep the lighting warm throughout the project."></textarea>
     <div class="modal-head">
-      <button id="briefUndo" type="button">Undo brief change</button>
+      <button id="briefUndo" type="button">Undo instruction change</button>
       <button id="briefCancel" type="button" hidden>Cancel edit</button>
       <button id="briefSave" class="primary">Add instruction</button>
     </div>
@@ -1335,8 +1345,9 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
         $("briefList").append(row);
       }
     }
-    section("Suggested by Ash",brief.suggestions,true);
     section("Active instructions",brief.entries,false);
+    if (!brief.entries.length) $("briefList").textContent="No active instructions yet.";
+    section("Suggested by Ash · awaiting your approval",brief.suggestions,true);
     $("briefUndo").disabled = !brief.canUndo;
     editRule();
     if (!$("briefDialog").open) $("briefDialog").showModal();
@@ -1417,7 +1428,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     }
     if (prev?.project.id === data.project.id && prev.brief.version !== data.brief.version &&
         data.brief.entries.some(e => e.source && !prev.brief.entries.some(old => old.id === e.id && old.source === e.source))) {
-      toast("Ash saved a standing instruction. Open Brief to review or undo.");
+      toast("Instruction saved. Open Instructions to review or undo.");
     }
     document.title = "Ash · " + data.project.name;
 
@@ -1575,10 +1586,12 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   function renderHeader() {
     const d = state.data;
     const info = d.project;
-    $("briefBtn").disabled = !!d.activeRun;
+    $("briefBtn").disabled = false;
+    $("briefDuring").hidden = !d.activeRun;
+    annotations.setBusy(!!d.activeRun);
     const suggestions = d.brief.suggestions.length;
     $("briefBtn").toggleAttribute("data-review", !!suggestions);
-    $("briefBtn").textContent = suggestions ? "Brief · "+suggestions+" to review" : "Brief · "+d.brief.entries.length;
+    $("briefBtn").textContent = suggestions ? "Instructions · "+suggestions+" to review" : "Instructions · "+d.brief.entries.length;
     $("projectMeta").textContent = `${info.name} · revision ${d.revision.current}/${d.revision.max}`;
     $("undoBtn").disabled = !!d.activeRun || d.revision.current <= 1;
     $("redoBtn").disabled = !!d.activeRun || d.revision.current >= d.revision.max;
@@ -1595,7 +1608,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     picker.disabled = !!d.activeRun;
     const provider = d.providers?.[picker.value];
     const label = picker.selectedOptions[0].textContent;
-    pill.textContent = provider ? [label, d.codingWorkspace==="hybrid" ? "Hybrid" : d.codingWorkspace && "Scene Git", provider.model, provider.effort,
+    pill.textContent = provider ? [label, provider.model, provider.effort,
       provider.web && "web", !provider.vision && "text only · images ignored"].filter(Boolean).join(" · ") : "mock demo backend";
     pill.style.color = provider?.vision === false ? "var(--amber)" : "";
     picker.title = pill.textContent + " · Applies to the next request in this tab";
@@ -1614,9 +1627,10 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   $("tabs").addEventListener("click", (e) => {
     const btn = e.target.closest("button[data-tab]");
     if (!btn) return;
+    const changed = state.tab !== btn.dataset.tab;
     state.tab = btn.dataset.tab;
-    for (const b of $("tabs").querySelectorAll("button")) b.classList.toggle("active", b === btn);
     renderSidebar();
+    if (changed) $("tabBody").scrollTop = 0;
   });
 
   function friendlyText(text, max = 110) {
@@ -1704,7 +1718,10 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     const section = $("sceneGroups");
     const id = currentProposalViewId();
     const change = id && proposalById(id)?.changes.find(c => c.kind === "set_groups" && c.status === "pending" && (!state.reviewId || activeItem(proposalById(id))?.changeIds.includes(c.id)));
-    section.hidden = state.chatTab !== "scene" || vp.mode === "object" || !(change || state.data?.world.groupCount);
+    section.hidden = state.tab !== "instances" || state.chatTab !== "scene" || vp.mode === "object" || !(change || state.data?.world.groupCount);
+    const key = JSON.stringify([state.data?.project.id,sceneKey(id),state.cameraMode]);
+    if (!section.hidden && section.open && section.dataset.key===key) return;
+    section.dataset.key = section.hidden || !section.open ? "" : key;
     const request = ++groupRequest;
     if (section.hidden || !section.open) return;
     const list = $("groupList");
@@ -1740,11 +1757,8 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
         }
         if (row.bounds) {
           const focus = document.createElement("button");
-          focus.textContent = "Focus";
-          focus.onclick = () => {
-            if (state.cameraMode === "walk") exitWalkMode();
-            frameBounds(row.bounds);
-          };
+          focus.textContent = state.cameraMode === "walk" ? "Look at" : "Frame";
+          focus.onclick = () => frameBounds(row.bounds);
           box.appendChild(focus);
         }
         const select = document.createElement("button");
@@ -1764,7 +1778,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
         list.appendChild(removed);
       }
     } catch (e) {
-      if (request === groupRequest) list.textContent = e.message;
+      if (request === groupRequest) { section.dataset.key = ""; list.textContent = e.message; }
     }
   }
   $("sceneGroups").addEventListener("toggle", refreshGroups);
@@ -1855,6 +1869,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
           if (p.watched) {
             const stop=document.createElement("button");
             stop.textContent="Stop automatic checks";
+            stop.disabled=!!data.activeRun;
             stop.onclick=async ()=>{
               stop.disabled=true;
               try {
@@ -1927,6 +1942,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       b.classList.toggle("active", tab === state.tab);
     }
     renderViews();
+    void refreshGroups();
     $("fixtureTools").hidden = state.tab !== "instances";
     if (state.tab === "instances") {
       const {byId,active} = renderFixtures();
@@ -2176,7 +2192,16 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
           line("To correct, describe where this photo was taken in Scene chat with "+r.id+".");
           div.lastElementChild.append(details);
         }
-        div.lastElementChild.append(count,align);
+        div.lastElementChild.append(count);
+        const actions=document.createElement("div");
+        actions.className="ref-actions";
+        const link=document.createElement("button");
+        link.textContent="Link to scene";
+        link.title="Connect this reference to a pin, placement, part, model or group";
+        link.onkeydown=e=>e.stopPropagation();
+        link.onclick=e=>{e.stopPropagation(); if(!alignment.preventSwitch())annotations.open(r,undefined,true)};
+        actions.append(link,align);
+        div.lastElementChild.append(actions);
         const pinned=d.views.find(v=>v.photoLocation && v.referenceId===r.id);
         if(pinned || photo?.ashEstimate) {
           const match=document.createElement("button");
@@ -2184,67 +2209,96 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
           match.textContent=pinned?"Pinned view":photo.ashEstimate.needsRecheck?"Try old angle":"View from here";
           match.onkeydown=e=>e.stopPropagation();
           match.onclick=e=>{e.stopPropagation();openTour(undefined,0,r,undefined,pinned || photo.ashEstimate)};
-          div.lastElementChild.append(match);
+          actions.append(match);
+        }
+        {
+          const pin=document.createElement("button");
+          pin.className="pin-ref";
+          pin.hidden=state.cameraMode!=="walk" || vp.mode!=="accepted";
+          pin.textContent=pinned?"Update photo position":"Pin camera here";
+          pin.title="Save this camera and lens as the photo’s map location";
+          pin.onkeydown=e=>e.stopPropagation();
+          pin.onclick=e=>{e.stopPropagation();pinPhoto(r.id)};
+          actions.append(pin);
         }
         div.addEventListener("click", () => inspectReference(r));
         body.appendChild(div);
       }
     } else if (state.tab === "history") {
-      // Preserve open code and any in-flight fetch across sidebar refreshes.
-      body.replaceChildren(procedureInspector(d));
-      const section = (title) => {
-        const h = document.createElement("div");
-        h.className = "hist-section";
-        h.textContent = title;
-        body.appendChild(h);
-      };
-      section("Recent changes");
-      if (d.revision.revisions.length === 0) {
-        const note = document.createElement("div");
-        note.className = "empty-note";
-        note.textContent = "No accepted changes yet.";
-        body.appendChild(note);
+      renderHistory(body,d);
+    }
+  }
+
+  function renderHistory(body,d) {
+    const procedures=procedureInspector(d);
+    const opened=new Set([...body.querySelectorAll(".history-row[open]")].map(row=>row.dataset.key));
+    const scroll=body.scrollTop;
+    const hint=document.createElement("div");
+    hint.className="tab-hint";
+    hint.textContent="Expand a record to inspect it. Use Undo or Redo to change the scene.";
+    body.replaceChildren(hint);
+    const section=title=>{
+      const h=document.createElement("div");
+      h.className="hist-section";
+      h.textContent=title;
+      body.append(h);
+    };
+    function row(key,title,summary,at,lines,current=false) {
+      const item=document.createElement("details");
+      item.dataset.key=key;
+      item.open=opened.has(key);
+      item.className="history-row list-item"+(current?" selected":"");
+      const heading=document.createElement("summary");
+      heading.textContent=title;
+      const sub=document.createElement("div");
+      sub.className="sub";
+      sub.textContent=friendlyText(summary,98);
+      heading.append(sub);
+      item.append(heading);
+      const time=new Date(at);
+      for(const text of [Number.isFinite(time.getTime()) && time.toLocaleString(), ...lines]) {
+        if(!text)continue;
+        const line=document.createElement("p");
+        line.textContent=text;
+        item.append(line);
       }
-      const revs = d.revision.revisions.slice().reverse();
-      for (const rev of revs) {
-        const div = document.createElement("div");
-        div.className = "list-item" + (rev.number === d.revision.current ? " selected" : "");
-        div.innerHTML =
-          `<div class="title">Revision ${rev.number}${rev.number === d.revision.current ? " · current" : ""}</div>` +
-          `<div class="sub" title="${esc(rev.reason || "")}">${esc(friendlyRevisionReason(rev.reason))}<br />${fmtTime(rev.createdAt)}</div>`;
-        body.appendChild(div);
-      }
-      if (d.proposals.length > 0) {
-        section("Proposals");
-        for (const p of d.proposals) {
-          const div = document.createElement("div");
-          div.className = "list-item";
-          const pendingCh = (p.changes || []).filter((c) => c.status === "pending").length;
-          div.innerHTML =
-            `<div class="title">Proposal <span class="badge ${esc(p.status)}">${esc(p.status)}</span></div>` +
-            `<div class="sub" title="${esc(p.summary || "")}">${esc(friendlyText(p.summary || "—", 105))}<br />${esc(proposalChangeSummary(p))} · ${fmtTime(p.createdAt)}</div>`;
-          if (pendingCh > 0) {
-            div.addEventListener("click", () => {
-              selectReviewProposal(p, true);
-            });
-            div.style.cursor = "pointer";
-            div.title = "Click to review this proposal in the viewport";
-          }
-          body.appendChild(div);
-        }
-      }
-      if (Array.isArray(d.plans) && d.plans.length > 0) {
-        section("Plans");
-        for (const plan of d.plans) {
-          const div = document.createElement("div");
-          div.className = "list-item";
-          div.innerHTML =
-            `<div class="title">Plan <span class="badge ${esc(plan.status)}">${esc(planStatusLabel(plan.status))}</span></div>` +
-            `<div class="sub" title="${esc(plan.goal || "")}">${esc(friendlyText(plan.goal || "—", 95))}<br />${esc(planStepSummary(plan))}${plan.supersedes ? " · revised" : ""} · ${fmtTime(plan.createdAt)}</div>`;
-          body.appendChild(div);
-        }
+      body.append(item);
+      return item;
+    }
+    const proposals=new Map(d.proposals.map(p=>[p.id,p]));
+    const requests=new Map();
+    for(const [i,m] of d.chat.entries()) {
+      if(m.role==="assistant" && m.runId && d.chat[i-1]?.role==="user")
+        requests.set(m.runId,d.chat[i-1].text);
+    }
+    section("Scene revisions");
+    for(const rev of [...d.revision.revisions].reverse()) {
+      const current=rev.number===d.revision.current;
+      const proposal=proposals.get(rev.proposalId);
+      const status=current?" · current":rev.number>d.revision.current?" · redo available":"";
+      const request=proposal && requests.get(proposal.runId);
+      row("revision-"+rev.snapshotId,"Revision "+rev.number+status,friendlyRevisionReason(rev.reason),rev.createdAt,
+        [rev.reason,request && "Request · "+request,proposal && "Proposal · "+proposal.summary],current);
+    }
+    if(d.proposals.length)section("Proposals");
+    for(const p of d.proposals) {
+      const item=row(p.id,"Proposal · "+p.status,p.summary,p.createdAt,
+        [p.summary,proposalChangeSummary(p),...p.reviewItems.map(c=>c.status+" · "+c.title)]);
+      if(pendingItems(p).length) {
+        const review=document.createElement("button");
+        review.textContent="Review in scene";
+        review.onclick=()=>selectReviewProposal(p,true);
+        item.append(review);
       }
     }
+    if(d.plans.length)section("Plans");
+    for(const plan of d.plans) {
+      row(plan.id,"Plan · "+planStatusLabel(plan.status),plan.goal,plan.createdAt,
+        [plan.goal,planStepSummary(plan),...plan.subtasks.map((t,i)=>
+          (t.label || i+1)+" · "+t.title+" · "+planStatusLabel(plan.steps[i]?.status || "pending"))]);
+    }
+    body.append(procedures);
+    body.scrollTop=scroll;
   }
 
   // ------------------------------------------------------------- viewport
@@ -2390,7 +2444,10 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       vp.nav = frameNavOnBounds(bounds,angle.yaw,angle.elevation);
       setPresetActive(null);
     }
-    if (item && itemChanges(p,item).some(c => c.kind === "set_groups")) $("sceneGroups").open = true;
+    if (item && itemChanges(p,item).some(c => c.kind === "set_groups")) {
+      state.tab = "instances";
+      $("sceneGroups").open = true;
+    }
     renderViewModeButtons();
     renderReviewPanel();
     renderComposer();
@@ -2982,7 +3039,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     const target = lampAnchor();
     $("useLamp").disabled = !target;
     $("useLamp").textContent = target ? "Use "+lampLabel(target) : "Select a light source";
-    $("saveSceneLight").disabled = savingLight || !!state.data.activeRun;
+    $("saveSceneLight").disabled = savingLight;
     $("ruleInfo").hidden = !light.rules?.length;
     $("ruleInfo").textContent = (light.rules?.length ?? 0)+" model rules · see Scene → Lights";
     const lamp = selectedLamp();
@@ -3025,9 +3082,9 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     }
     refs.value = pairedRef;
     showReference();
-    $("pinCamera").disabled=viewBusy || !!d.activeRun;
+    $("pinCamera").disabled=viewBusy;
     if (state.tab !== "views") return;
-    $("saveView").disabled = viewBusy || !!d.activeRun;
+    $("saveView").disabled = viewBusy;
     const list = $("savedViews");
     list.replaceChildren();
     if (!d.views.length) list.textContent = "Save a camera angle to revisit it after edits.";
@@ -3045,7 +3102,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       remove.textContent = "×";
       remove.title = "Delete saved view " + v.name;
       remove.setAttribute("aria-label", remove.title);
-      remove.disabled = !!d.activeRun || viewBusy;
+      remove.disabled = viewBusy;
       remove.onclick = () => {
         if (confirm("Delete saved view “"+v.name+"”?")) void changeView({action:"remove",id:v.id});
       };
@@ -3374,14 +3431,15 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   }
 
   const minimap=createMinimap({state,vp,reviewFrame,travel:travelOnMap,visit:visitMapPhoto,toast});
-  $("pinCamera").onclick=()=>{
-    const ref=tour?.views[tour.index]?.alignment?.ref;
+  $("pinCamera").onclick=()=>pinPhoto(tour?.views[tour.index]?.alignment?.ref);
+  function pinPhoto(ref) {
     if(!ref || vp.mode!=="accepted" || state.cameraMode!=="walk")return;
     const camera=settledCamera();
     if(!camera)return;
     void changeView({action:"save",name:ref+" · Photo position",mode:"fly",camera,
-      presetId:state.walkPresetId,referenceId:ref,opacity:.45,photoLocation:true});
-  };
+      presetId:state.walkPresetId,referenceId:ref,opacity:.45,photoLocation:true,
+      previousPin:state.data.views.find(v=>v.photoLocation && v.referenceId===ref)?.id ?? null});
+  }
 
   async function refreshWalkGrid(p, grid) {
     if (refreshingGrid) return;
@@ -3420,7 +3478,12 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     }
   }
 
+  function updatePhotoPins() {
+    for(const button of $("tabBody").querySelectorAll(".pin-ref"))
+      button.hidden=state.cameraMode!=="walk" || vp.mode!=="accepted";
+  }
   function renderCameraModeChrome() {
+    updatePhotoPins();
     if (state.data) renderViews();
     const walk = state.cameraMode === "walk";
     minimap.refresh();
@@ -3741,6 +3804,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   }
 
   function renderViewModeButtons() {
+    updatePhotoPins();
     renderLight();
     void refreshGroups();
     const container = $("viewModes");
@@ -6127,8 +6191,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
         if(suggestion){
           const review=document.createElement("button");
           review.className="brief-review";
-          review.textContent="Suggested for Brief · review";
-          review.disabled=!!d.activeRun;
+          review.textContent="Suggested instruction · review";
           review.onclick=()=>{
             showBrief();
             $("briefList").querySelector('[data-suggestion="'+CSS.escape(suggestion.id)+'"]')?.scrollIntoView({block:"nearest"});
@@ -6584,9 +6647,9 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     const usableModelRefs = inObjectTab ? 0 : state.modelRefs.length;
     const canSend = text || (!inObjectTab && alignment.review.count()) || state.pendingRefs.length > 0 || usableSelections > 0 || usableModelRefs > 0;
     $("sendBtn").disabled = busy || state.uploading || !canSend || ((inObjectTab || state.composerTarget || drawing) && !text);
-    $("attachBtn").disabled = busy || state.uploading;
+    $("attachBtn").disabled = state.uploading;
     const clearBtn = $("clearSelections");
-    if (clearBtn) clearBtn.disabled = busy || state.selections.length === 0;
+    if (clearBtn) clearBtn.disabled = state.selections.length === 0;
   }
 
   async function uploadFile(file) {

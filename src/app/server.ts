@@ -1053,10 +1053,13 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
 
   // Check again after awaiting the request body. Another tab could have
   // switched projects or started a turn while this request was uploading.
-  async function mutationBody(req: http.IncomingMessage) {
+  // Only opt in for independent, synchronous metadata writes. Keep the scene,
+  // review decisions, project switch and agent slot exclusive by default.
+  async function mutationBody(req: http.IncomingMessage, scope: "exclusive" | "metadata" = "exclusive") {
     const original = store;
     const body = await readJsonBody(req);
-    if (original !== store || activeRun) throw new HttpError(409, "Project changed or busy. Refresh and retry.");
+    if (original !== store) throw new HttpError(409, "Project changed. Refresh and retry.");
+    if (activeRun && scope === "exclusive") throw new HttpError(409, "Wait for Ash to finish the current request.");
     return body;
   }
 
@@ -1392,7 +1395,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
     }
 
     if (url.pathname === "/api/scene-light") {
-      const body = await mutationBody(req);
+      const body = await mutationBody(req, "metadata");
       const current = store.loadSceneLight();
       if (body.projectId !== path.basename(projectDir) || body.snapshotId !== store.snapshotId() ||
           body.version !== current.version) throw new HttpError(409,"Scene lighting changed. Refresh and retry.");
@@ -1405,7 +1408,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
     }
 
     if (url.pathname === "/api/views") {
-      const body = await mutationBody(req);
+      const body = await mutationBody(req, "metadata");
       if (body.projectId !== path.basename(projectDir) || body.snapshotId !== store.snapshotId()) {
         throw new HttpError(409, "Project changed. Refresh the view.");
       }
@@ -1438,6 +1441,8 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
           if (!referenceId || camera.projection!=="perspective") throw new HttpError(400,"Pin a perspective view with a photo.");
           // Only an explicit pin replaces the map position. Preserve other bookmarks.
           const index=views.findIndex(v=>v.photoLocation && v.referenceId===referenceId);
+          if (body.previousPin !== undefined && body.previousPin !== (views[index]?.id ?? null))
+            throw new HttpError(409,"The photo position changed. Refresh before replacing it.");
           if(index>=0)views.splice(index,1);
         }
         views.push({ id:newId("view"), name, camera, mode,
@@ -1453,10 +1458,11 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
     }
 
     if (url.pathname === "/api/annotations") {
-      const body=await mutationBody(req);
+      const body=await mutationBody(req, "metadata");
       if (body.projectId!==path.basename(projectDir) || body.snapshot!==store.snapshotId() ||
           body.version!==store.loadAnnotations().version) throw new HttpError(409,"Project, scene or marks changed. Reopen this reference.");
       if(body.action==="preview") {
+        if(activeRun)throw new HttpError(409,"Ash is working. You can save the mark now or request a correction after this build.");
         const feedback=typeof body.feedback==="string"?body.feedback.trim():"";
         if(!feedback || feedback.length>800)throw new HttpError(400,"Give Ash a short correction.");
         const runId=newId("run");
@@ -1476,9 +1482,9 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       return;
     }
     if (url.pathname === "/api/brief") {
-      const body = await mutationBody(req);
+      const body = await mutationBody(req, "metadata");
       if (body.projectId !== path.basename(projectDir) || body.version !== store.loadBrief().version) {
-        throw new HttpError(409, "Project or brief changed. Reopen the brief before saving.");
+        throw new HttpError(409, "Project or instructions changed. Reopen Instructions before saving.");
       }
       try {
         changeBrief(store, store.loadCurrentWorld(), body);

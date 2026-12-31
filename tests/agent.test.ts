@@ -2813,7 +2813,7 @@ test("suggestions are inactive, editable and dismissible, and a stale replacemen
   changeBrief(store,world,{action:"save",id:edited.id,text:"Use candlelight."});
   assert.throws(()=>changeBrief(store,world,{action:"save",suggestionId:second.id}),/original instruction changed/);
   changeBrief(store,world,{action:"dismiss",suggestionId:second.id});
-  assert.throws(()=>changeBrief(store,world,{action:"save",suggestionId:second.id}),/Unknown brief suggestion/);
+  assert.throws(()=>changeBrief(store,world,{action:"save",suggestionId:second.id}),/Unknown instruction suggestion/);
   assert.equal(store.loadBrief().entries[0].text,"Use candlelight.");
   changeBrief(store,world,{action:"undo"});
   assert.deepEqual(store.loadBrief().entries,[edited]);

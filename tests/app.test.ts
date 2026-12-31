@@ -1764,3 +1764,52 @@ test("Hybrid loop protection saves private edits and resumes the original reques
   assert.doesNotMatch(JSON.stringify(second.seen[0]),/Injected replacement/);
   assert.equal((await post(resume)).status,409);
 });
+
+test("during a build, metadata stays editable while stale writes, revisions and a second model call are blocked",async()=>{
+  let release!:()=>void;
+  const gate=new Promise<void>(resolve=>{release=resolve});
+  const app=await startAppServer({projectDir:tempDir(),port:0,mock:true,makeClient:()=>({
+    model:"paused",backend:"fixture",async chat(){
+      await gate;
+      return {content:"Done",toolCalls:[],finish:"stop"};
+    },
+  })});
+  try {
+    const {store}=app;
+    const world=store.loadCurrentWorld();
+    addObject(world,runScript('const s=stack();s.box([0,0,0],[1,1,1],"#aaa");return s;', {name:"floor",density:20}));
+    placeInstance(world,{id:"floor",objectId:"floor",at:[0,0,0]});
+    store.addRevision(world,{reason:"floor"});
+    const ref=store.addReference({bytes:tinyPng(),mime:"image/png",kind:"upload",filename:"floor.png"}).id;
+    const get=async(path="state")=>(await fetch(app.url+"/api/"+path)).json();
+    const post=async(path:string,data:object)=>fetch(app.url+"/api/"+path,{
+      method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data),
+    });
+    assert.equal((await post("chat",{text:"Check the floor"})).status,200);
+    const mid=await get();
+    assert.ok(mid.activeRun?.id);
+    const projectId=mid.project.id,snapshotId=mid.revision.snapshotId;
+    const marks=()=>get("annotations?ref="+ref);
+    const link={...await marks(),action:"save",shape:"whole",label:"Entry",intent:"layout",target:{instanceIds:["floor"]}};
+    assert.equal((await post("annotations",link)).status,200);
+    assert.equal((await post("annotations",link)).status,409);
+    assert.equal((await post("annotations",{...await marks(),action:"preview",feedback:"Move it"})).status,409);
+    const instruction={action:"save",projectId,version:mid.brief.version,scope:"project",text:"Use soft light"};
+    assert.equal((await post("brief",instruction)).status,200);
+    assert.equal((await post("brief",instruction)).status,409);
+    const pin={action:"save",projectId,snapshotId,name:"Floor",mode:"walk",presetId:"adult",
+      referenceId:ref,opacity:.5,photoLocation:true,previousPin:null,
+      camera:{projection:"perspective",eyeMetres:[2,1,1.65],yaw:13,pitch:-15,fov:55,width:480,height:360}};
+    assert.equal((await post("views",pin)).status,200);
+    assert.equal((await post("views",pin)).status,409);
+    assert.equal((await post("chat",{text:"Again"})).status,409);
+    assert.equal((await post("undo",{})).status,409);
+    assert.equal((await get()).activeRun.id,mid.activeRun.id);
+    release();
+    await waitFor(async()=>!(await get()).activeRun);
+    assert.equal(store.snapshotId(),snapshotId);
+    assert.deepEqual((await marks()).marks[0].target.instanceIds,["floor"]);
+    assert.equal(store.loadBrief().entries[0].text,"Use soft light");
+    assert.equal(store.listViews().length,1);
+  } finally {release();await app.close()}
+});

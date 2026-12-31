@@ -13,7 +13,10 @@ import { startAppServer } from "../src/app/server.ts";
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ash-studio-"));
 const models = ["red", "blue"];
+let releaseBuild;
+const building=new Promise(resolve=>{releaseBuild=resolve});
 const turns = [
+  [["wait",{}]],
   [["revise_mark",{label:"Stone floor",shape:"box",points:[[220,200],[600,620]]}]],
   [
     ["render_view",{of:"base",view:"top",focus:{kind:"instances",instanceIds:["floor"]}}],
@@ -58,6 +61,10 @@ const app = await startAppServer({ projectDir:path.join(tmp,"studio"), backend:"
       const next = calls.shift();
       if (!next) return {content:answer,toolCalls:[],finish:"stop"};
       const [name,args] = next;
+      if(name==="wait") {
+        await building;
+        return {content:"Finished checking",toolCalls:[],finish:"stop"};
+      }
       if(name==="interrupt")throw Error("Simulated interruption after placement.");
       return {content:"",finish:"tool_calls",toolCalls:[{id:"t"+calls.length,type:"function",
         function:{name,arguments:JSON.stringify(args)}}]};
@@ -71,6 +78,7 @@ app.store.saveBrief({version:1, entries:[],suggestions:[
 const world = app.store.loadCurrentWorld();
 addObject(world,runScript('const s=stack({w:80,d:80,h:1});s.box([0,0,0],[79,79,0],"#999999");return s;', {name:"floor",density:20}));
 placeInstance(world,{id:"floor",objectId:"floor",at:[-1500,-1000,-50]});
+world.groups=[{kind:"collection",id:"floor-set",label:"Room floor",instanceIds:["floor"]}];
 app.store.addRevision(world,{reason:"floor for walking"});
 app.store.addReference({bytes:encodePng(makeImage(12,9,0xffcccccc)),mime:"image/png",kind:"upload",filename:"photo.png"});
 app.store.appendChatMessage({role:"user",id:"photo",createdAt:"now",text:"ref-0001 was taken from the doorway in daylight.",referenceIds:["ref-0001"]});
@@ -130,10 +138,26 @@ try {
   assert.match(await run("backendPill.innerText"),/Codex .*high/);
   await run("agentBackend.value='deepseek';agentBackend.dispatchEvent(new Event('change'))");
   assert.match(await run("backendPill.innerText"),/DeepSeek/);
-  // Mark the reference, reuse it in the composer, then review an Ash suggestion.
+  assert.equal(await run("briefBtn.textContent.trim()"),"Instructions · 2 to review");
+  await click('[data-tab="instances"]');
+  await until("!sceneGroups.hidden");
+  await click("#sceneGroups summary");
+  await until("groupList.innerText.includes('Room floor')");
+  await click("#sceneGroups summary");
+  // Save a link during an in-flight build, then review an Ash suggestion.
+  await run("chatInput.value='Check the scene';chatInput.dispatchEvent(new Event('input'));sendBtn.click()");
+  await until("agentBackend.disabled && !briefBtn.disabled && !attachBtn.disabled");
+  await click("#briefBtn");
+  await until("briefDialog.open && !briefDuring.hidden");
+  await click("#briefClose");
   await click('[data-tab="references"]');
+  assert.equal(await run("sceneGroups.hidden"),true);
   await click(".ref-item");
   await until("markEditor.open && markFrame.clientWidth>150");
+  assert(await run("markAsk.disabled && !markBusy.hidden && !markLink.disabled"));
+  await click("#markLink");
+  await until("markPick.offsetWidth && markPick.textContent.includes('Pick')");
+  await click("#markCancel");
   await click('#markTools [data-shape="box"]');
   const box=await run("markFrame.getBoundingClientRect().toJSON()");
   const drawAt=(type,x,y)=>send("Input.dispatchMouseEvent",{type,button:"left",clickCount:1,
@@ -151,6 +175,9 @@ try {
   assert.equal(await run("markNote.value"),"Use the muted grey");
   await click("#markSave");
   await until("markList.innerText.includes('Floor colour')");
+  assert(await run("markFeedback.disabled && agentBackend.disabled"));
+  releaseBuild();
+  await until("!markFeedback.disabled && !agentBackend.disabled && markBusy.hidden");
   const mark=app.store.loadAnnotations().marks[0];
   assert.deepEqual(mark.target,{instanceIds:["floor"]});
   assert.equal(mark.intent,"appearance");
@@ -979,6 +1006,8 @@ try {
   await waitFor(()=>!find(copy),"redo direct deletion");
   await until("redoBtn.disabled && !undoBtn.disabled");
   await click('[data-tab="history"]');
+  await click(".history-row > summary");
+  await until("document.querySelector('.history-row[open] p')?.offsetWidth");
   await click("#procedures > summary");
   await click('[data-tab="history"]'); // Rebuild while the lazy request is in flight.
   await until("document.querySelector('#procedures pre')?.textContent.includes('scene.measure')");
@@ -1056,8 +1085,9 @@ try {
   assert.equal(confirmed.referenceId,"ref-0001");
   assert.deepEqual(confirmed.camera.eyeMetres,[0,1.8,2]);
   assert.deepEqual(errors,[]);
-  console.log("Studio passed · minimap, Fly and Walk travel, photo location confirmation, command completion, mentions, scene and scoped After sketches, lens and aspect controls, reference camera, resume private draft, OSM import, feature pick, read-only map overlay, reference geometry, scene picker, pin links, inline correction, comparison, search, reuse, citations, suggestions, move, copy, delete, drag, snap, contacts, collisions, undo, redo, brief, plan, Walk/Fly, time of day, opaque and transparent sky exports, lighting, lamp, fixture batch, agent lighting preview, stable stats, smoothing, bookmarks, overlay, PNG, scoped comment, picks, separate outlines, item comparison, accept, reject, step progression");
+  console.log("Studio passed · concurrent link save, History, Scene groups, minimap, Fly and Walk travel, photo location confirmation, command completion, mentions, scene and scoped After sketches, lens and aspect controls, reference camera, resume private draft, OSM import, feature pick, read-only map overlay, reference geometry, scene picker, pin links, inline correction, comparison, search, reuse, citations, suggestions, move, copy, delete, drag, snap, contacts, collisions, undo, redo, brief, plan, Walk/Fly, time of day, opaque and transparent sky exports, lighting, lamp, fixture batch, agent lighting preview, stable stats, smoothing, bookmarks, overlay, PNG, scoped comment, picks, separate outlines, item comparison, accept, reject, step progression");
 } finally {
+  releaseBuild();
   ws?.close();
   chrome.kill();
   await app.close();
