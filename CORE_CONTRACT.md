@@ -2,7 +2,7 @@
 
 Keep player instructions in the [Studio guide](README.md), open questions in the [roadmap](ROADMAP.md) and dated results in the [retrospective](RETROSPECTIVE.md). This page records invariants that cross module boundaries. When changing a limit or tool, update its implementation, model-facing description and tests together. Avoid maintaining a second tool schema here.
 
-[Request lifecycle](#what-changes-on-a-turn) · [Hybrid tool catalogue](#hybrid-native-tool-catalogue) · [Core SDK](#core-sdk-exports) · [Memory](#which-memory-to-use) · [Verification](#reproduce-a-result) · [Known failures](docs/REVIEW.md)
+[Launch settings](#use-hybrid-in-studio) · [Request lifecycle](#what-changes-on-a-turn) · [Hybrid tool catalogue](#hybrid-native-tool-catalogue) · [Core SDK](#core-sdk-exports) · [Memory](#which-memory-to-use) · [Verification](#reproduce-a-result) · [Known failures](docs/REVIEW.md)
 
 ## What owns the world
 
@@ -22,7 +22,7 @@ A player asks for a result and can review a plan or proposal. A **turn** is one 
 | Context renewal during a direct Hybrid build | Same run, original goal, draft, files, temporary exchanges and deadline | The conversation restarts with a continuation note or recovery notice. |
 | Resume a private draft | Compatible checkpoint, original request, accepted snapshot and project files | A new run starts with a new deadline. The old temporary exchange archive has expired. |
 | Comment on a pending proposal | Accepted base plus the pending changes in the initial draft | A replacement needs submission. [Check the result](docs/REVIEW.md#1-a-correction-can-disappear-after-a-successful-reply) before relying on the reply. |
-| Accept, reject or undo | The coding checkout, chat and Brief have independent histories | Acceptance changes the scene. Rejection changes review status. Undo selects an earlier accepted revision. Recheck saved assumptions. |
+| Accept, reject or undo | The coding checkout, chat and standing instructions have independent histories | Acceptance changes the scene. Rejection changes review status. Undo selects an earlier accepted revision. Recheck saved assumptions. |
 | Start another approved step | The plan, current accepted scene, linked references, artifacts and project files | A focused run starts. [Drawings currently need special care](docs/REVIEW.md#2-the-planner-can-see-a-drawing-that-the-builder-cannot). |
 
 ### Module responsibilities
@@ -32,6 +32,47 @@ A player asks for a result and can review a plan or proposal. A **turn** is one 
 3. [TurnSession](src/agent/session.ts) isolates changes. [Review](src/agent/review.ts) handles locks and decisions. A comment can revise a pending proposal. Keep unrelated pending work and distinguish a superseded record from an independent rejection. Apply decisions at the selected scope and recheck dependencies for partial acceptance.
 4. [Plans](src/agent/plan.ts) organize separate turns. Split before editing. A checkpoint is private. [Recovery](src/agent/recovery.ts) verifies active plan, step, run, snapshot and locks before restoring it. Ordinary prose promising a later submission cannot restore a draft.
 5. [DeepSeek](src/agent/deepseek.ts) can batch calls. [Codex](src/agent/codex.ts) uses an ephemeral app-server thread with Ash tools. Compare completed work and model wait separately from dispatch count. Preserve explicit provider choice and report failures.
+
+### Concurrent changes in Studio
+
+The server keeps one active agent per project server. Scene edits, proposal decisions, revision changes, project switches and model calls are exclusive. Reference uploads, annotation changes, instructions, saved views and lighting use direct routes. A reference correction preview still needs the agent slot. [Mutation checks](src/app/server.ts) run after reading the request body. Marks and lighting check the accepted snapshot and record version. Instructions check their own version. Studio sends the previous pin ID (or null) when pinning a photo. A conflict requires a refresh.
+
+A save does not inject a message into the working context. The prompt may already be built and the read-only indexes remain fixed after the first shell access. Later calls may see newer metadata. A queued player message would require explicit delivery semantics.
+
+## Use Hybrid in Studio
+
+On Linux with Bubblewrap and user namespaces, Bash, Python 3, Git and Node 24+, launch a project with the Extended SDK and direct DeepSeek Flash.
+
+```sh
+DEEPSEEK_API_KEY="$DS_API_KEY" npm run app -- --hybrid --backend deepseek --project projects/myworld
+```
+
+If you already export `DEEPSEEK_API_KEY`, omit the assignment. The normal launch still uses Native. Hybrid runs commands in an isolated workspace and disables web tools. The selected provider can read project chat, revision summaries, confirmed instructions, reference evidence and working files through tools. Keep credentials outside projects.
+
+Use `--workspace` instead of `--hybrid` for the Core SDK alone. Both launches check the runtime at startup. Commands have no network, run for up to 25 seconds and can persist files only in the project’s `coding/` checkout. Files there survive rejection, undo and provider changes. Use trusted projects and monitor disk usage. The sandbox limits individual files and commands, with no total disk or memory quota. Planning-only requests, reference inspection and the single-model editor retain specialized tools.
+
+- Direct Hybrid scene builds and approved building steps can use as many model replies, tool calls, model builds and renders as fit in the request time. The default ceiling is 20 minutes. Set `ASH_RUN_MINUTES` to a positive whole number to change it. Ash stops after three consecutive identical failures. Individual sandbox and model calls retain their own timeouts. A running tool may finish after the deadline.
+- Ash uses a 1,000,000-token working estimate for `deepseek-flash` on the official endpoint. Ash warns the model near 80% and requests a short tool-free continuation near 85%. This preserves the goal, private draft, checkout, review and deadline. Empty or truncated notes fall back to the exchange archive. Ordinary short requests incur no handoff call. Codex manages its own conversation.
+- `ASH_CONTEXT_TOKENS` overrides the working estimate (minimum 32000). Other models and custom endpoints default to 256000. Choose a value within the selected provider’s capacity. The estimate cannot protect an oversized initial request or increase the provider’s output limit.
+
+The model sees the remaining seconds at the start and on crossing 50%, 75% and 90% of the time allowance, between calls. A long call can skip a threshold. A continuation request takes priority. The reminders encourage saving measured results and using an eligible split before edits. They cannot guarantee a handoff or grant extra time.
+
+### Provider settings
+
+- **Assistant** chooses the provider for the next request. Reloading restores the launch default (`--backend` or `ASH_BACKEND`). Hover to check the model. The selected provider receives request context, images and tool results. Real requests consume provider usage.
+- **DeepSeek direct** uses Ash's conversation loop with Chat Completions. It defaults to `deepseek-flash`. Set `DEEPSEEK_MODEL` or `DEEPSEEK_BASE_URL` to override it. Use a vision model for images. `DEEPSEEK_WEB_TOOLS=0` disables search and fetch.
+- **DeepSeek via Codex** (`--backend codex-deepseek`) uses the Codex app-server with DeepSeek Flash, high effort and the DeepSeek Responses endpoint. Each request uses a temporary Codex home with no OpenAI login. Ash passes the key to the provider process by environment variable and keeps it out of the coding sandbox. Both DeepSeek routes need the actual `DEEPSEEK_API_KEY` exported before starting Ash. Restart after changing it.
+- Codex uses the local CLI login (`codex login`), `gpt-6.3-astra` and high reasoning effort. Override with `ASH_CODEX_BIN` or `ASH_CODEX_MODEL`. Each request starts a fresh thread. Both providers can use saved photos and cached maps. Codex lacks web search, URL import and new map downloads in Ash.
+
+### Measure a build
+
+```sh
+npm run eval:project -- projects/myworld --history
+```
+
+This offline report groups runs by provider, model, interface and working limits. Compare outcomes, errors, checks and resumes alongside time and tokens. A run with no proposal can be a valid inspection or planning step. A submitted proposal can coexist with a [failed final report](docs/REVIEW.md#5-an-optional-report-can-make-a-submitted-build-look-failed). Check the saved outcome alongside the error count.
+
+Peak prompt size measures context pressure. Cumulative input can be much larger because each call includes earlier context. In `history[].resources`, `reported` counts observations available for that metric. Cached input, uncached input and output totals exclude incomplete runs. `estimatedUSD` uses the recorded [DeepSeek Flash off-peak and peak rates](https://api-docs.deepseek.com/quick_start/pricing/) for fully measured calls on the official endpoint. It is an estimate, and missing usage is never billed as zero in the report. Raw runs retain individual call measurements and the rate date.
 
 ## Hybrid tools and SDK functions
 
@@ -61,12 +102,14 @@ This is the union of tools eligible for ordinary Scene builds and approved execu
 | `scene_lighting` | Inspect fixtures and control the Studio lighting preview. |
 | `read_reference`, `reference_geometry`, `compare_reference` | Retrieve reference images and use Ash’s image measurements and comparisons. Direct DeepSeek sees the latter two after a reference is available to the model. |
 | `query_map`, `align_map`, `compare_map` | Query, register and check geographic evidence when the request or saved map enables it. |
-| `read_history`, `remember_instruction` | Retrieve earlier chat or suggest an explicit continuing instruction for player review in Brief. Only exact quotes are eligible. No instruction capture during approved steps. |
+| `read_history`, `remember_instruction` | Retrieve earlier chat or suggest an explicit continuing instruction for player review in Instructions. Only exact quotes are eligible. No instruction capture during approved steps. |
 | `plan_tasks`, `refine_step`, `read_artifact`, `save_artifact` | Propose a plan when permitted, split an eligible step or exchange evidence in a plan. The four actions have different availability. |
 
 **SDK-first subset.** The eligible tools are `bash`, `view_image`, `build_object`, `read_reference`, `render_view`, `edit_scene`, `submit_proposal`, `plan_tasks`, `refine_step` and `read_artifact`.
 
 Planning-only turns, reference inspection, step splitting and the object editor have specialized menus. Web tools are disabled for coding launches. Studio renews under pressure with a tool-free note. The voluntary `handoff` tool belongs only to a [context study](RETROSPECTIVE.md#prepare-a-continuation-when-a-restart-is-unavoidable).
+
+File tools accept paths relative to `/work` or absolute paths inside it. The read-only import sandbox resolves symlinks. Parent traversal and targets outside the checkout fail. For a generated preview, `view_image` accepts non-interlaced 8-bit RGB or RGBA PNG up to 1024 × 1024 and 2 MiB. Its other inputs are reference files under `/scene/refs` and the current run’s render paths.
 
 ### Core SDK exports
 
@@ -119,7 +162,7 @@ The distinction also applies to names. `measure` as a Native tool takes tool arg
 
 ### Where to look in Hybrid
 
-The [Studio launch](README.md#use-hybrid-in-studio) builds read-only indexes at first shell access. They last for this run. They omit raw run logs and prior voxel arrays. A program can query the following evidence without loading all of it into the prompt.
+The [Studio launch](#use-hybrid-in-studio) builds read-only indexes at first shell access. They last for this run. They omit raw run logs and prior voxel arrays. A program can query the following evidence without loading all of it into the prompt.
 
 | Question | Source | Limitation |
 |---|---|---|
@@ -130,13 +173,15 @@ The [Studio launch](README.md#use-hybrid-in-studio) builds read-only indexes at 
 | What did I just try? | `/scene/history/` for the current direct Hybrid build | Temporary tool exchanges survive renewal. They expire with the run. |
 | Can I reuse the method? | `/work` including uncommitted files | Git records program history. Review and scene undo operate independently. |
 
+For approved Hybrid steps, Studio points to a possible report immediately before planning in `/scene/chat.jsonl`. It includes the report ID and compares its accepted base with the current snapshot when known. A report might be unrelated or describe a draft. Check inputs, camera, scale and coverage before reusing a result. The pointer never copies the report into the prompt or promotes it to a player instruction. On a failed step retry, inspect untracked files in `/work` and the plan artifact catalogue. A report lookup by step ID can only read earlier steps.
+
 ### Renewal and recovery
 
 The [window manager](src/agent/session-window.ts) uses the last reported prompt size plus an estimate of new content. It normally warns once near 80% and requests a tool-free note near 85%. A large result can jump the warning. See the [post-renewal edge case](docs/REVIEW.md#3-a-large-first-batch-can-defeat-context-renewal). A continuation asks for decisions, unresolved checks, evidence pointers and the next action. Up to 3,200 characters go inline. A longer note stays in the archive. Run records retain the boundary reason, draft flag and call index.
 
 The [resource policy](src/agent/resources.ts) applies to regular direct Hybrid builds and execution steps in Studio. The default 20-minute deadline and a stop after three identical consecutive tool failures replace fixed counts of replies, tools, object builds and renders there. Explicit test budgets, study runners, specialized workflows, Native and Codex retain their own limits.
 
-Standalone direct Hybrid builds checkpoint successful geometry edits. Plan steps have their own recovery path. Restore only with the original project, request, attempt ID, accepted snapshot and compatible locks. Load and validate private object data before applying typed draft changes. A completed proposal supersedes its checkpoint. The [project report](README.md#measure-a-build) separates peak context from cumulative token use, complete price estimates and missing readings.
+Standalone direct Hybrid builds checkpoint successful geometry edits. Plan steps have their own recovery path. Restore only with the original project, request, attempt ID, accepted snapshot and compatible locks. Load and validate private object data before applying typed draft changes. A completed proposal supersedes its checkpoint. The [project report](#measure-a-build) separates peak context from cumulative token use, complete price estimates and missing readings.
 
 ### Standing instructions and saved work
 

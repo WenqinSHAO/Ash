@@ -2,7 +2,7 @@
 
 **Evidence through 31 December 2026.** A harness is the software that decides what a model sees, runs its tools and carries work forward. For Ash the hardest part is keeping a player’s intention connected to a particular scene, reference and view while the agent experiments.
 
-**Current choice.** For development use [Hybrid with direct DeepSeek](README.md#use-hybrid-in-studio). The model can write and test programs, Ash controls changes and the player reviews them. Keep the conversation while it fits. Ask for a continuation as pressure rises. The default launch still uses Native. The [code review](docs/REVIEW.md) covers gaps in the current implementation.
+**Current choice.** For development use [Hybrid with direct DeepSeek](CORE_CONTRACT.md#use-hybrid-in-studio). The model can write and test programs, Ash controls changes and the player reviews them. Keep the conversation while it fits. Ask for a continuation as pressure rises. The default launch still uses Native. The [code review](docs/REVIEW.md) covers gaps in the current implementation.
 
 ## Three observations behind that choice
 
@@ -28,7 +28,7 @@
 |---|---|---|
 | **Use direct DeepSeek Flash with Ash’s own loop for controlled trials.** Keep Codex available. | [The same model through two routes](#keep-the-model-and-the-conversation-loop-separate) showed no consistent advantage to an extra harness. | The routes differed in effort and tooling. A stronger visual model is a separate choice. |
 | **At a forced restart, let the outgoing agent prepare the continuation.** Preserve the draft, files and evidence. | [Market square](#prepare-a-continuation-when-a-restart-is-unavoidable) took 72 replies to recover unaided and 42 in the revised handoff run. | The uninterrupted build took 29. How often is any restart worthwhile? |
-| **Keep player intent distinct from scene state.** Require confirmation for Brief suggestions. Keep the separate observer experimental. | [The photo replay](#what-should-ash-remember-from-a-player-message) found 13 additional facts. The observer also promoted a one-off edit into a standing rule. | Can a later build use the correct reference without inheriting a stale instruction? |
+| **Keep player intent distinct from scene state.** Require confirmation for suggested instructions. Keep the separate observer experimental. | [The photo replay](#what-should-ash-remember-from-a-player-message) found 13 additional facts. The observer also promoted a one-off edit into a standing rule. | Can a later build use the correct reference without inheriting a stale instruction? |
 | **Skip recurring votes on whether to start fresh.** | No early handoffs under the small window. With ample room, [12 of 12 initial votes](#can-the-model-choose-a-useful-restart) kept the journal. | Can a model recognize a useful boundary for itself during a real build? |
 | **Test a focused survey subtask first.** Save measurements when they are made. | [The separate solution pass](#does-solving-the-survey-first-pay-for-itself) used 29% less output overall with the full journal still present. | Did specialization, the solved numbers or a checklist help? Would a separate specialist add anything? |
 
@@ -146,7 +146,7 @@ The first straight-on placement left only 112/336 rays clear on each outer pane 
 
 ## Make evidence retrievable and identifiable
 
-**Four different records.** The checkout stores programs and files the agent wrote. Chat history contains earlier player requests and answers. The scene stores its actual geometry and revisions. The experimental archive holds supplied evidence and tool exchanges for the current task. The [31 December Studio launch](README.md#use-hybrid-in-studio) makes chat and revision headers searchable next to the checkout. The effect on later edits remains unmeasured.
+**Four different records.** The checkout stores programs and files the agent wrote. Chat history contains earlier player requests and answers. The scene stores its actual geometry and revisions. The experimental archive holds supplied evidence and tool exchanges for the current task. The [31 December Studio launch](CORE_CONTRACT.md#use-hybrid-in-studio) makes chat and revision headers searchable next to the checkout. The effect on later edits remains unmeasured.
 
 **Test · Can Ash recover “the Y you found”?** We compared surveying and moving the signs together with stopping after the survey and issuing a new request. In both pairs the new edit request started with zero bytes of recent chat. The model chose to call `read_history` at tool call 3 in the first pair and call 1 in the second. Both recovered the answer. One repeated the full 12-position search. The other read an uncommitted script and checked just the winning row and its neighbour before verifying the draft.
 
@@ -185,6 +185,20 @@ The first straight-on placement left only 112/336 rays clear on each outer pane 
 </details>
 
 **Offline check · Which measurements survive an edit?** In a replay of 25 historical revision pairs, attaching one shared dependency list invalidated all 280 test rows. Separate dependencies preserved 156 unchanged rows. All matched a fresh calculation. These were deliberately independent counts and bounds. A sightline can depend on distant blockers. [Replay design and limits](FIRST_WORLDS.md#plan-evidence-replay).
+
+### When the survey repeated an audit
+
+**Field observation · Saint-Louis, revision 90, 31 December.** The player asked for a plan based on an earlier cathedral audit. The planner retrieved the report, yet the first step combined probing all 75 placements with camera fitting, roof profiles and resolving uncertain heights. The survey reread the report and inspected audit scripts. It generated a new height grid. All 57,035 occupied cells agreed with the earlier grid within 3 mm, consistent with rounding. The camera fits and detailed profiles added evidence. Grid agreement alone cannot establish that the camera fits were good.
+
+| Same accepted snapshot | Tool calls | Peak reported prompt | Outcome |
+| --- | ---: | ---: | --- |
+| Audit | 145 | 231,972 | Report and working files |
+| Survey | 183 | 288,370 | Stopped at 20 minutes |
+| Retry | 199 | 272,908 | Read the saved measurements and reran the survey program. Stopped at 20 minutes |
+
+Neither attempt reached context pressure in the million-token window or called `save_artifact`. The workspace preserved files even without a Git commit. The trace shows rediscovery, partial reuse and repeated computation. It cannot tell us how much time skipping the grid would have saved. Each attempt spent about 16½ minutes in model calls.
+
+**Change to test.** Ask for source and result paths when an audit creates reusable evidence. Give an approved step the preceding report ID and accepted snapshot. Show remaining time separately from context pressure. For this job, validate the saved grid against the current scene, then separate camera work into independently checkable groups. The [follow-up](ROADMAP.md#stabilize-the-current-build) must also test changed inputs.
 
 ## Keep the model and the conversation loop separate
 
@@ -393,14 +407,14 @@ Three otherwise exact drafts missed both eye positions by 35 cm, half the arcade
 
 ### Studio follow-up · 31 December
 
-[Hybrid is now an explicit launch option](README.md#use-hybrid-in-studio). The existing builder can propose instructions in Brief. It takes player confirmation to activate one. This adds no observer call. The original intent benchmark preserves the older immediate-save tool description.
+[Hybrid is now an explicit launch option](CORE_CONTRACT.md#use-hybrid-in-studio). The existing builder can propose instructions in Instructions. It takes player confirmation to activate one. This adds no observer call. The original intent benchmark preserves the older immediate-save tool description.
 
 **Can a preference accidentally enlarge the edit?** Two live direct Flash runs started with the same synthetic plaza. We asked to keep market signs blue going forward, move only sign-1 to a specified position and preserve everything else. We simulated pressure by substituting 28,500 for the reported input count after the first `edit_scene` in a 32,000-token window. All model replies, including the tool-free continuation, were live.
 
-| Run | Proposed geometry | Brief | Model calls |
+| Run | Proposed geometry | Instructions | Model calls |
 |---|---|---|---:|
 | Initial | Moved sign-1 and replaced the shared sign model, affecting four placements | Project suggestion sent twice, deduplicated to one | 11 |
-| With scope guidance and a reminder of earlier Brief calls | Moved sign-1 only and reported the colour conflict | One model-scoped suggestion | 11 |
+| With scope guidance and a reminder of earlier instruction suggestions | Moved sign-1 only and reported the colour conflict | One model-scoped suggestion | 11 |
 
 Both resumed the same draft, left one proposal pending and kept the accepted scene and active instructions unchanged. The second model recovered from an invalid SDK import and described the preference as recorded. Studio now links the original message to pending review and the guide clarifies the import. The scope choice varied between runs. This is a smoke test with artificial pressure and multiple prompt changes. It cannot establish a reliable improvement rate.
 
@@ -410,7 +424,7 @@ Both resumed the same draft, left one proposal pending and kept the accepted sce
 
 In the saved direct DeepSeek runs before Hybrid, 51 of 71 apartment runs and 126 of 134 Saint-Louis runs reported prompt usage. The largest observed input was 162,317 and 236,723 tokens respectively. Fifteen Saint-Louis runs used all 64 ordinary tools. Two stopped with tool budget errors at 112,035 and 116,092 peak prompt tokens. Another three failed on a final split or artifact request. Those were argument errors and extra calls alone might not have fixed them. Six apartment runs and five Saint-Louis runs encountered a render cap. These counts describe the old harness.
 
-**31 December change.** [Direct Hybrid](README.md#use-hybrid-in-studio) now uses a time ceiling with checkpoint recovery and context renewal. A scripted integration test reached 69 model replies, 68 tools, 17 object builds and 13 renders, then produced one reviewable proposal. Artificial readings tested the 80% warning and 85% handoff. No million-token request was purchased. These are operating choices. The controlled restart experiment used a smaller window, and a [large first batch after renewal](docs/REVIEW.md#3-a-large-first-batch-can-defeat-context-renewal) still needs attention.
+**31 December change.** [Direct Hybrid](CORE_CONTRACT.md#use-hybrid-in-studio) now uses a time ceiling with checkpoint recovery and context renewal. A scripted integration test reached 69 model replies, 68 tools, 17 object builds and 13 renders, then produced one reviewable proposal. Artificial readings tested the 80% warning and 85% handoff. No million-token request was purchased. These are operating choices. The controlled restart experiment used a smaller window, and a [large first batch after renewal](docs/REVIEW.md#3-a-large-first-batch-can-defeat-context-renewal) still needs attention.
 
 **Live accounting check.** One fresh synthetic sign request with a two-minute safety ceiling finished in 16.8 seconds. Nine provider calls, ten tools, 12,480 peak prompt tokens, 78,592 cached input, 10,783 uncached input and 2,560 output. The [published rate range](https://api-docs.deepseek.com/quick_start/pricing/) gave an estimated $0.0034–$0.0068. The only proposed change was the sign move. No handoff was needed. This checks accounting and ordinary completion. To measure quality gains, repeat difficult builds against the fixed-budget control and include failed attempts, recovery cost and review outcomes.
 

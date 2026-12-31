@@ -18,7 +18,7 @@ This review covers the workspace branch from `d417ec4` through `3e5d92c`. It fol
 - **Review isolates changes.** Local simulations operate on a snapshot. Staging uses the session. A pending proposal leaves the accepted world alone. In the failed correction below the original proposal survived. Keep this separation in any repair.
 - **Recovery has a useful boundary.** [Draft restoration](../src/agent/recovery.ts) checks snapshot identity and locks, then validates saved voxel buffers. [Store writes](../src/store/project.ts#L693) put blobs before the manifest. [Studio tests](../tests/app.test.ts#L1727) cover a wrong project, changed snapshot and repeated resume. Keep a new timed run distinct from a renewal inside a run.
 - **The agent can choose the right level of effort.** The [SDK](../src/agent/scene-sdk.mjs) shares placement logic with Ash. Direct tools can stage a simple move without a program. [The extended build test](../tests/resources.test.ts) stages a proposal beyond the former call counts. The acceptance decision remains with the player.
-- **Intent has an owner.** [Brief changes](../src/agent/context.ts#L22) validate scope and source quotes, keep suggestions inactive and check the target again on replacement. Exact words still leave duration and intent open to interpretation.
+- **Intent has an owner.** [Instruction changes](../src/agent/context.ts#L22) validate scope and source quotes, keep suggestions inactive and check the target again on replacement. Exact words still leave duration and intent open to interpretation.
 
 ## 1. A correction can disappear after a successful reply
 

@@ -13,7 +13,7 @@ Use this page for commands. The [retrospective](../RETROSPECTIVE.md) explains wh
 
 ## Before running a comparison
 
-- Run from the repository root with Node 24+ after `npm install`. For coding runs check the [Linux workspace requirements](../README.md#use-hybrid-in-studio). For direct DeepSeek examples set `export DEEPSEEK_API_KEY="$DS_API_KEY"` once if your key is stored under that name. Omit the inline assignment if you already use `DEEPSEEK_API_KEY`.
+- Run from the repository root with Node 24+ after `npm install`. For coding runs check the [Linux workspace requirements](../CORE_CONTRACT.md#use-hybrid-in-studio). For direct DeepSeek examples set `export DEEPSEEK_API_KEY="$DS_API_KEY"` once if your key is stored under that name. Omit the inline assignment if you already use `DEEPSEEK_API_KEY`.
 - Use a new directory under `out/` for each repeat. Keep the same `ASH_TRIAL_ROOT` across stages of a repeat, including reporting. Use only synthetic trial projects. Keep the player’s projects separate.
 - Record the commit, model, route, interface, camera and interventions. A **route** chooses who runs the conversation. An **interface** chooses the tools and libraries. Trial Hybrid uses the Extended SDK and controlled study budgets. The current [Studio policy](../CORE_CONTRACT.md#which-memory-to-use) adds project indexes and different renewal rules. Repeating on current code tests that version.
 - Inspect the final draft, protected parts and independent view first. Compare all attempts including failures and note generation. Keep peak input, total usage, cache misses and wall time separate. A missing usage reading is unknown. A single run illustrates behaviour and cannot establish average savings.
