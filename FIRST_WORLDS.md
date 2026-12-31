@@ -4,6 +4,10 @@
 
 The historical counts stop at `2657f12`. The [harness decisions and controlled experiments](RETROSPECTIVE.md) use separate synthetic projects. [How to reproduce the counts](#reading-the-records) · [Tool inventory](#tool-inventory) · [Next experiments](ROADMAP.md)
 
+**Reading the numbers.** These cases mix different project sizes, builds and available tools. A dispatch counts one tool attempt, including errors. A run can contain many attempts. A successful call can still use the wrong reference or camera. In particular, the historical `calculate` and `procedures` counts describe the earlier Native interface. In [Hybrid](CORE_CONTRACT.md#hybrid-tools-and-sdk-functions) one shell call can contain thousands of operations.
+
+[Four stories](#four-cases-that-changed-the-design) · [Which programs persisted](#which-programming-actually-persisted) · [Offline benchmarks](#what-the-smaller-experiments-taught-us) · [Plan evidence](#plan-evidence-replay)
+
 ## How the design changed
 
 | Pressure from building | Response in the code | Lesson worth carrying forward |

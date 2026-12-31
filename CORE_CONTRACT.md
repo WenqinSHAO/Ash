@@ -2,6 +2,8 @@
 
 Keep player instructions in the [Studio guide](README.md), open questions in the [roadmap](ROADMAP.md) and dated results in the [retrospective](RETROSPECTIVE.md). This page records invariants that cross module boundaries. When changing a limit or tool, update its implementation, model-facing description and tests together. Avoid maintaining a second tool schema here.
 
+[Request lifecycle](#what-changes-on-a-turn) · [Hybrid tool catalogue](#hybrid-native-tool-catalogue) · [Core SDK](#core-sdk-exports) · [Memory](#which-memory-to-use) · [Verification](#reproduce-a-result) · [Known failures](docs/REVIEW.md)
+
 ## What owns the world
 
 - [World and object versions](src/core/model.ts) use +X east, +Y south and +Z up. Instances have integer world origins at the minimum corner of the rotated footprint and quarter-turn yaw. A metric world uses `metersPerUnit` (0.001 for millimetres). In legacy unitless worlds each voxel spans one world unit. Scene tools commonly take metres. Convert once at the boundary.
@@ -11,6 +13,19 @@ Keep player instructions in the [Studio guide](README.md), open questions in the
 - [Spatial queries](src/core/spatial.ts), [contacts](src/core/contacts.ts) and [validation](src/core/validation.ts) have different meanings. Bounds narrow the search. A hit along a ray establishes occupancy on that line. A single contact establishes touch. Neither proves stable support or visual intent. Verify candidate batches against neighbours and protected spaces.
 
 ## What changes on a turn
+
+A player asks for a result and can review a plan or proposal. A **turn** is one invocation of the agent loop, recorded as a run. One goal may take several runs. A read-only answer can finish without a proposal. A single run can use many model calls and several working contexts.
+
+| Event | Stays available | Changes |
+|---|---|---|
+| Another tool call | Current draft, working conversation and files | A command gets a fresh shell. The next command sees any staged scene changes. |
+| Context renewal during a direct Hybrid build | Same run, original goal, draft, files, temporary exchanges and deadline | The conversation restarts with a continuation note or recovery notice. |
+| Resume a private draft | Compatible checkpoint, original request, accepted snapshot and project files | A new run starts with a new deadline. The old temporary exchange archive has expired. |
+| Comment on a pending proposal | Accepted base plus the pending changes in the initial draft | A replacement needs submission. [Check the result](docs/REVIEW.md#1-a-correction-can-disappear-after-a-successful-reply) before relying on the reply. |
+| Accept, reject or undo | The coding checkout, chat and Brief have independent histories | Acceptance changes the scene. Rejection changes review status. Undo selects an earlier accepted revision. Recheck saved assumptions. |
+| Start another approved step | The plan, current accepted scene, linked references, artifacts and project files | A focused run starts. [Drawings currently need special care](docs/REVIEW.md#2-the-planner-can-see-a-drawing-that-the-builder-cannot). |
+
+### Module responsibilities
 
 1. [Project storage](src/store/project.ts) owns accepted snapshots and separate review, reference, brief, plan, run and workspace records. Scene undo can revisit a revision number on a divergent history. Bind derived data to snapshot identity and relevant dependencies.
 2. [Harness](src/agent/harness.ts) builds a scoped request from the current world, user intent and available evidence. [Tool schemas](src/agent/tools.ts) vary by mode and provider. Inspection, object editing, planning and a normal Scene request have different authority. Preserve the final submission path when limiting work.
@@ -40,7 +55,7 @@ This is the union of tools eligible for ordinary Scene builds and approved execu
 | Native tools | Why the model calls Ash directly |
 |---|---|
 | `bash`, `view_image`, `build_object` | Run an isolated command, return a PNG to the model or stage a model from a DSL file. |
-| `query_scene`, `inspect_object`, `inspect_selection`, `list_parts` | Resolve identities and inspect the scene, an existing model, a player selection or named parts. Object and selection inspection require corresponding context. |
+| `query_scene`, `inspect_object`, `inspect_selection`, `list_parts` | Resolve identities and inspect the scene, an existing model, a player selection or named parts. The initial library and request selection determine availability for this run. |
 | `edit_scene`, `organize_scene`, `annotate_parts` | Stage placement changes, propose regions or collections and record selectable parts against a model version. |
 | `validate_scene`, `render_view`, `present_view`, `submit_proposal` | Check the session draft against its base, inspect a Studio render, offer an inspected **base** view in chat or send a draft for player review. |
 | `scene_lighting` | Inspect fixtures and control the Studio lighting preview. |
@@ -102,11 +117,28 @@ The distinction also applies to names. `measure` as a Native tool takes tool arg
 
 ## Which memory to use
 
-The [Hybrid launch](README.md#use-hybrid-in-studio) adds read-only, on-demand evidence in `/scene`. Use `brief.json` for confirmed instructions, `references.json` for marks, photo observations, estimates and pinned cameras, `chat.jsonl` for source messages and `revisions.jsonl` for snapshot IDs and reasons. A revision after the accepted base is redo history. Verify against `scene.json` before acting. These indexes are derived at first shell access and expire with the request. They omit raw run logs and prior voxel arrays.
+### Where to look in Hybrid
 
-Direct Hybrid keeps a temporary exchange archive in `/scene/history/` for the current request. The [window manager](src/agent/session-window.ts) uses the last reported prompt size plus an estimate of new content. Warn once at 80% and request one tool-free continuation at 85%. A renewal restores the goal and constraints while preserving the draft, checkout and original deadline. Record the note call, reason and draft status. The [resource policy](src/agent/resources.ts) applies to regular direct Hybrid builds and approved construction steps in Studio. Fixed counts for model replies, tool calls, object scripts and renders are removed there. Explicit test budgets, study runners, specialized workflows, Native and Codex retain their own limits. Three consecutive identical tool failures stop a build. A time ceiling bounds other cycles.
+The [Studio launch](README.md#use-hybrid-in-studio) builds read-only indexes at first shell access. They last for this run. They omit raw run logs and prior voxel arrays. A program can query the following evidence without loading all of it into the prompt.
 
-Checkpoint each successful geometry change in a standalone direct Hybrid build. Only resume with the original project, request, attempt ID, accepted snapshot and compatible locks. Load and validate private object data before applying the typed draft changes. A completed proposal supersedes its checkpoint. Geometry becomes public to the scene only through user acceptance. The [project report](README.md#measure-a-build) separates peak context from cumulative token use, complete price estimates and missing readings.
+| Question | Source | Limitation |
+|---|---|---|
+| What is in my draft? | `/scene/scene.json`, `/scene/objects/` or SDK `world` | Read again after staging. A local candidate exists only in the program. |
+| What did the player ask to keep? | `/scene/brief.json` | Confirmed rules only. Check scope and the current request for exceptions. |
+| Which photo or viewpoint supports this? | `/scene/references.json` and `/scene/refs/` | Distinguish a source pin, an estimate and a player-confirmed camera. |
+| What was said and what revision followed? | `/scene/chat.jsonl` and `/scene/revisions.jsonl` | These are indexed messages and revision summaries. A later revision can be redo history. Check the snapshot ID and current geometry. |
+| What did I just try? | `/scene/history/` for the current direct Hybrid build | Temporary tool exchanges survive renewal. They expire with the run. |
+| Can I reuse the method? | `/work` including uncommitted files | Git records program history. Review and scene undo operate independently. |
+
+### Renewal and recovery
+
+The [window manager](src/agent/session-window.ts) uses the last reported prompt size plus an estimate of new content. It normally warns once near 80% and requests a tool-free note near 85%. A large result can jump the warning. See the [post-renewal edge case](docs/REVIEW.md#3-a-large-first-batch-can-defeat-context-renewal). A continuation asks for decisions, unresolved checks, evidence pointers and the next action. Up to 3,200 characters go inline. A longer note stays in the archive. Run records retain the boundary reason, draft flag and call index.
+
+The [resource policy](src/agent/resources.ts) applies to regular direct Hybrid builds and execution steps in Studio. The default 20-minute deadline and a stop after three identical consecutive tool failures replace fixed counts of replies, tools, object builds and renders there. Explicit test budgets, study runners, specialized workflows, Native and Codex retain their own limits.
+
+Standalone direct Hybrid builds checkpoint successful geometry edits. Plan steps have their own recovery path. Restore only with the original project, request, attempt ID, accepted snapshot and compatible locks. Load and validate private object data before applying typed draft changes. A completed proposal supersedes its checkpoint. The [project report](README.md#measure-a-build) separates peak context from cumulative token use, complete price estimates and missing readings.
+
+### Standing instructions and saved work
 
 A suggested rule in `brief.json` **in the project store** is pending until player confirmation. The sandbox copy exposes only active entries. A replacement must still match the original target, scope and text. A direct player edit can change the scope. Undo applies to active instructions independently of proposals and scene revisions. Existing saved rules remain active.
 
@@ -120,13 +152,15 @@ In Workspace, SDK-first and Hybrid, ordinary Scene builds and approved execution
 | A repeated computation in Native | [Versioned procedures](src/agent/procedures.ts) can return values, checks or candidate batches. Save in plan scope first. | Inputs, saved version and scope. Inspect a simulation before staging it. Normal review still applies. |
 | Ongoing intent | User brief, reference guidance, corrections and accepted scene semantics | Explicit exceptions, source identity and scope |
 
-The plan artifact store is separate from the coding checkout. The following `calculate` and `procedures` examples apply to Native builds. In Hybrid use the SDK and save reusable programs in `/work`.
+The plan artifact store is separate from the coding checkout. In Hybrid use the SDK and save reusable programs in `/work`.
 
 For a plan handoff, the index favours previous attempts and named artifacts. Only the beginning of a fresh summary goes into the prompt. Search with `read_artifact({find})`, then use `{id,find}` to page matching keys or values. A direct read returns the full summary and source run. Manual saves made with draft changes or during proposal revision stay provisional even after review.
 
 - By default a row depends on the accepted snapshot. Use `models` for one complete shared set of model dependencies or `rowModels` for independent measurements. For example, `rowModels: {top:["table"],gap:["chair","table"]}` lets the height of the table survive a chair move. Omitted rows still depend on the whole snapshot. Leave checks of surrounding space unscoped unless every possible dependency is known.
 - For mixed surveys, `stale` covers the whole artifact, `freshCount` covers all rows, and `freshKeys`, `staleKeys` and `rowModels` refer to the current page. `geometryChanges` gives examples of changed model geometry or placements between accepted snapshots when the original version is available. It cannot certify annotations, reference interpretations or draft edits.
-- Use `calculate({input:"survey",inputKeys:["top"],code:"return rows.top;"})` to load only those rows. Requesting any stale row blocks the calculation. Computed results inherit the full dependencies of the selected inputs and queries. Verify stale measurements against the accepted scene and save a new ID. Legacy artifacts retain their original scope.
+- In Native, use `calculate({input:"survey",inputKeys:["top"],code:"return rows.top;"})` to load only those rows. Requesting any stale row blocks the calculation. Computed results inherit the full dependencies of the selected inputs and queries. Verify stale measurements against the accepted scene and save a new ID. Legacy artifacts retain their original scope.
+
+### Native calculations and procedures
 
 In `calculate`, check `scene.probe(...).hit` before using the first surface. Use `scene.profile(...).runs` for all solids and gaps on an axis, `scene.slice(...).rows` for a local occupancy mask, `scene.sample` for colour and `scene.contacts` for touching geometry. Combine them in scratch code. Check `scene.remaining()` before each row of a grid and return a cursor before the budget runs out.
 

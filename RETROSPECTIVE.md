@@ -1,8 +1,16 @@
 # What should Ash’s agent harness do?
 
-**30 December 2026 · Design review.** Give the model a familiar place to program. Keep Ash responsible for the meaning of the scene, the evidence behind a decision and the changes the player can review. Use a short working note when it earns its cost. Give the agent room to continue working while the current context is useful.
+**Evidence through 31 December 2026.** A harness is the software that decides what a model sees, runs its tools and carries work forward. For Ash the hardest part is keeping a player’s intention connected to a particular scene, reference and view while the agent experiments.
 
-A **harness** is the software around the model. It provides tools, decides what the next model call sees, runs actions and preserves state. Our experiments separate two design questions.
+**Current choice.** For development use [Hybrid with direct DeepSeek](README.md#use-hybrid-in-studio). The model can write and test programs, Ash controls changes and the player reviews them. Keep the conversation while it fits. Ask for a continuation as pressure rises. The default launch still uses Native. The [code review](docs/REVIEW.md) covers gaps in the current implementation.
+
+## Three observations behind that choice
+
+1. **Let the agent program.** Before general calculation was available, DeepSeek [encoded 314 heights as coloured voxels](FIRST_WORLDS.md#1-deepseek-made-a-calculator-out-of-coloured-voxels). With a shell it could test thousands of sightlines in one command. On straightforward tasks the SDK-first runs took more work than Workspace. The instructions also differed.
+2. **Keep the evidence and its identity.** Ash recovered a missing street measurement twice. It also chose the wrong block from a long journal and produced a perfectly valid layout for the wrong site. Scene validation alone cannot tell which site a player meant.
+3. **Pay for preparation selectively.** An outgoing note helped a build that had to restart. In a separate survey study a solution note helped even with the whole journal still present. Most of the output savings came from long surveys. These experiments answer different questions.
+
+[Decisions](#decisions-for-ash) · [Study terms](#how-to-read-the-experiments) · [Studio limits](#which-limits-actually-interrupted-construction) · [Reports and commands](docs/EXPERIMENTS.md) · [Next tests](ROADMAP.md)
 
 ## Decisions for Ash
 
@@ -10,9 +18,9 @@ A **harness** is the software around the model. It provides tools, decides what 
 
 | Recommendation | Strongest evidence | Still open |
 |---|---|---|
-| **Keep direct scene actions alongside Bash, Python, Node and Git.** Use this Hybrid interface for further tests. | [The bell and the street](#give-the-model-a-programming-environment-and-keep-direct-actions) rewarded custom measurement. Routine placement took longer with the smaller tool menu. | Which helpers deserve a direct tool as well as a library function? |
+| **Keep direct scene actions alongside Bash, Python, Node and Git.** Use this combination in Hybrid. | [The bell and the street](#give-the-model-a-programming-environment-and-keep-direct-actions) rewarded custom measurement. Routine placement took longer with the smaller tool menu. | Which helpers deserve a direct tool as well as a library function? |
 | **Let the agent keep its programs and tests.** Preserve unfinished files between requests. | [The urn](#preserve-the-agents-own-programs-and-tests) inherited a useful test from the bell. An uncommitted survey script informed a later check. | Will Ash recognize and execute a reusable method on a new problem? |
-| **Keep prior decisions searchable beyond the code checkout.** Give each observation a precise source and scope. | [The street follow-up](#make-evidence-retrievable-and-identifiable) recovered a missing answer twice. At Quay 17, a plausible answer from the wrong site passed validation. | Would a project journal covering player edits, undo and revisions improve decisions? We have yet to test it. |
+| **Keep prior decisions searchable beyond the code checkout.** Give each observation a precise source and scope. | [The street follow-up](#make-evidence-retrievable-and-identifiable) recovered a missing answer twice. At Quay 17, a plausible answer from the wrong site passed validation. | Studio indexes chat and revision headers. How often do they prevent a stale decision after a player edit or undo? |
 
 ### What should Ash decide as work unfolds?
 
@@ -20,17 +28,17 @@ A **harness** is the software around the model. It provides tools, decides what 
 |---|---|---|
 | **Use direct DeepSeek Flash with Ash’s own loop for controlled trials.** Keep Codex available. | [The same model through two routes](#keep-the-model-and-the-conversation-loop-separate) showed no consistent advantage to an extra harness. | The routes differed in effort and tooling. A stronger visual model is a separate choice. |
 | **At a forced restart, let the outgoing agent prepare the continuation.** Preserve the draft, files and evidence. | [Market square](#prepare-a-continuation-when-a-restart-is-unavoidable) took 72 replies to recover unaided and 42 in the revised handoff run. | The uninterrupted build took 29. How often is any restart worthwhile? |
-| **Keep player intent distinct from scene state.** Test an observer for reference notes. | [The photo replay](#what-should-ash-remember-from-a-player-message) found 13 additional facts. The observer also promoted a one-off edit into a standing rule. | Can a later build use the correct reference without inheriting a stale instruction? |
+| **Keep player intent distinct from scene state.** Require confirmation for Brief suggestions. Keep the separate observer experimental. | [The photo replay](#what-should-ash-remember-from-a-player-message) found 13 additional facts. The observer also promoted a one-off edit into a standing rule. | Can a later build use the correct reference without inheriting a stale instruction? |
 | **Skip recurring votes on whether to start fresh.** | No early handoffs under the small window. With ample room, [12 of 12 initial votes](#can-the-model-choose-a-useful-restart) kept the journal. | Can a model recognize a useful boundary for itself during a real build? |
 | **Test a focused survey subtask first.** Save measurements when they are made. | [The separate solution pass](#does-solving-the-survey-first-pay-for-itself) used 29% less output overall with the full journal still present. | Did specialization, the solved numbers or a checklist help? Would a separate specialist add anything? |
 
-These are development priorities. Studio defaults remain unchanged. The sections below distinguish **live comparisons**, **historical observations** and **offline replays**. Most live conditions have only one trajectory. Open the linked HTML reports locally for the actual comparisons. They are self-contained snapshots of synthetic trials and make no API calls.
-
-[Next experiments in order](#next-experiments-in-order) · [Earlier worlds, Cathedral stories and tool audit](FIRST_WORLDS.md) · [Roadmap](ROADMAP.md)
+The [first worlds](FIRST_WORLDS.md) show how people and agents actually worked. The synthetic comparisons below change selected conditions. Offline replays check calculations against saved outputs. Most live conditions have only one trajectory. Treat results as evidence for a design choice, with uncertainty about how often it will help.
 
 ## How to read the experiments
 
 The player has a **goal** and reviews a **proposal**. Ash may need many model replies, tool calls and even several working contexts to get there. A **turn** in these logs is one invocation of Ash’s agent loop. A new turn may start with a new budget. A **context renewal** within a turn replaces the messages sent to the model while the same draft and remaining budget continue. A **handoff** adds an outgoing message to that renewal.
+
+**What “history” means depends on the test.** On the street, Ash could search earlier player messages and answers. In Market square it could reopen its own tool exchanges within one request. At Quay 17 we supplied a synthetic journal of measurements to every builder as a searchable file. Only some builders also received the journal in their initial prompt. None of those tests directly measured the newer Studio revision index.
 
 **Reading costs.** Peak input measures the size of the largest prompt. Total input sums all prompts, including cached prefixes. Uncached input and generated output contribute differently to the bill. A smaller peak can coexist with more total work. A draft can pass geometry checks and still be difficult for the player to judge.
 
@@ -72,7 +80,7 @@ For each proposal the evaluator reconstructs the draft and compares the pixels a
 
 The extra work sometimes revealed a better question. The SDK-first agent wrote a single command that ran 53,792 probes. Four rays through the pane centres looked fine. From a pedestrian’s eye only 30.8% of each outer pane was actually clear. That observation became the next experiment’s success criterion.
 
-[Move the pedestrian camera and compare the SDK-first results](docs/experiments/2026-12-30/sdk.html) · [Reproduce the interface trials](README.md#compare-the-coding-workspace)
+[Move the pedestrian camera and compare the SDK-first results](docs/experiments/2026-12-30/sdk.html) · [Reproduce the interface trials](docs/EXPERIMENTS.md#compare-the-coding-workspace)
 
 <details>
 <summary>SDK-first measurements, camera debugging and why the exact bell score is ambiguous</summary>
@@ -88,7 +96,7 @@ The extra work sometimes revealed a better question. The SDK-first agent wrote a
 | Tool calls / errors | 106 / 5 | 159 / 8 |
 | Cached input / uncached input / output tokens | 1,085,184 / 64,645 / 48,315 | 2,589,056 / 190,371 / 81,563 |
 
-Times sum rounded report rows. The [offline profile](README.md#compare-the-coding-workspace) measures a single initial exchange plus guide bytes. SDK-first reduced that measure by 63% but accumulated 2.94 times the uncached input. Repeated context and cache misses matter. Three model requests in the SDK-first dome follow-up accounted for 54,104 of its 71,481 uncached input tokens. The records do not explain why those cache misses occurred. The earlier direct Workspace dome alone took 160 seconds versus 67 here, a reminder to repeat matched runs.
+Times sum rounded report rows. The [offline profile](docs/EXPERIMENTS.md#compare-the-coding-workspace) measures a single initial exchange plus guide bytes. SDK-first reduced that measure by 63% but accumulated 2.94 times the uncached input. Repeated context and cache misses matter. Three model requests in the SDK-first dome follow-up accounted for 54,104 of its 71,481 uncached input tokens. The records do not explain why those cache misses occurred. The earlier direct Workspace dome alone took 160 seconds versus 67 here, a reminder to repeat matched runs.
 
 **The SDK-first bell matched exactly because of a circle convention.** Both recovered the same 20 widths. Workspace used radius D/2. SDK-first chose (D−1)/2 and reproduced all 5,816 target voxels. Redrawing both with the same radius rule tied the two builds. After stretching, only two of 25 widths differed between agents. Using the target's radius rule on both profiles narrowed the local overlap gap from 89.4% versus 97.1% to 95.7% versus 97.1%. Workspace tracked the accepted stretch slightly more closely (0.29 versus 0.32 voxel mean width error). A higher score against the hidden ideal can reward an assumption the front image leaves open.
 
@@ -100,7 +108,7 @@ Times sum rounded report rows. The [offline profile](README.md#compare-the-codin
 
 Both agents rendered the deciding view and left the proposal at a default isometric angle. A player looking at the proposal could miss what the agent had proved.
 
-[Try the extra 10 cm](docs/experiments/2026-12-30/decisions.html) · [Compare the submitted drafts](docs/experiments/2026-12-30/review.html) · [Reproduce the street and urn tests](README.md#test-placement-previews-and-reuse-of-saved-code)
+[Try the extra 10 cm](docs/experiments/2026-12-30/decisions.html) · [Compare the submitted drafts](docs/experiments/2026-12-30/review.html) · [Reproduce the street and urn tests](docs/EXPERIMENTS.md#test-placement-previews-and-reuse-of-saved-code)
 
 ## Preserve the agent’s own programs and tests
 
@@ -115,7 +123,7 @@ Both agents rendered the deciding view and left the proposal at a default isomet
 <details>
 <summary>Street and urn controls, usage, test quality and run identifiers</summary>
 
-**30 December 2026 · Direct DeepSeek Flash · `e8de892`.** All seven [study requests](README.md#test-placement-previews-and-reuse-of-saved-code) under `out/hybrid-study` produced accepted proposals with the expected identities, protected geometry and no validation issues. The table sums rounded report rows. The shared bell build took 65 seconds and 15 model calls. Each urn trial started from that same accepted build.
+**30 December 2026 · Direct DeepSeek Flash · `e8de892`.** All seven [study requests](docs/EXPERIMENTS.md#test-placement-previews-and-reuse-of-saved-code) under `out/hybrid-study` produced accepted proposals with the expected identities, protected geometry and no validation issues. The table sums rounded report rows. The shared bell build took 65 seconds and 15 model calls. Each urn trial started from that same accepted build.
 
 | Condition | Seconds | Model calls | Tools / errors | Uncached input / output tokens |
 |---|---:|---:|---:|---:|
@@ -146,12 +154,12 @@ The first straight-on placement left only 112/336 rays clear on each outer pane 
 
 **Counterexample · The wrong site passed validation.** At [Quay 17](#can-the-model-choose-a-useful-restart), the journal was available in every build. One archive-only agent printed the file, hit a shell output limit and explicitly extracted B1 instead of B. It performed the right arithmetic for the wrong site. This was an evidence selection failure. Neither loss of the archive nor a model attention failure was established.
 
-[See prompt growth and the actual retrieved answers](docs/experiments/2026-12-30/history.html) · [Run the history comparison](README.md#compare-survey-and-edit-together-or-in-separate-requests) · [Inspect the B1 miss](docs/experiments/2026-12-30/quay.html#long-similar-middle)
+[See prompt growth and the actual retrieved answers](docs/experiments/2026-12-30/history.html) · [Run the history comparison](docs/EXPERIMENTS.md#compare-survey-and-edit-together-or-in-separate-requests) · [Inspect the B1 miss](docs/experiments/2026-12-30/quay.html#long-similar-middle)
 
 <details>
 <summary>Matched survey prompts, both run orders and per-call costs</summary>
 
-**Design.** The [automated runner](README.md#compare-survey-and-edit-together-or-in-separate-requests) created fresh projects with the same four signs at Y 2.0 m and identical windows. No prior messages, reference, camera selection, human feedback or accepted edits. Both conditions had the same tools, underlying model and per-turn budgets.
+**Design.** The [automated runner](docs/EXPERIMENTS.md#compare-survey-and-edit-together-or-in-separate-requests) created fresh projects with the same four signs at Y 2.0 m and identical windows. No prior messages, reference, camera selection, human feedback or accepted edits. Both conditions had the same tools, underlying model and per-turn budgets.
 
 - **Combined** received the survey and edit instructions together. Find the largest Y passing the pedestrian test, explain why the next row fails, move the signs and verify the draft.
 - **Split** received the same survey with a stop instruction. After the answer a fresh invocation received only the edit instruction, including “the Y you found” and “that eye”. It could retrieve prior messages and use its own files. The runner supplied no result or hint.
@@ -186,7 +194,7 @@ The first straight-on placement left only 112/336 rays clear on each outer pane 
 
 **What “thin” means for Ash.** Let the model choose how to investigate and write its own code. Ash supplies trustworthy geometry queries, access to the relevant evidence and a safe path from draft to player review. This is a design hypothesis. The direct route still uses Ash’s own prompts, budgets and recovery logic. The SDK-first comparison shows why simply removing tools can increase work.
 
-[Compare all four bell profiles](docs/experiments/2026-12-30/bell.html) · [Reproduce the four configurations](README.md#compare-the-coding-workspace)
+[Compare all four bell profiles](docs/experiments/2026-12-30/bell.html) · [Reproduce the four configurations](docs/EXPERIMENTS.md#compare-the-coding-workspace)
 
 | Route | First bell front / oblique | Width error in voxels | Cap overlap | Stretch error vs accepted | Tea + bell seconds | Tools / errors | Uncached input / output tokens |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -204,17 +212,17 @@ The first straight-on placement left only 112/336 rays clear on each outer pane 
 
 **An accidental repeat tested restraint.** Between the two direct Workspace dome requests, the player repeated prompt one. Ash rebuilt the same hash, left revision 3 and Git head `7eff949` unchanged and declined to submit an empty proposal. This cost 62 seconds and 27 calls. Count this separately when judging the cost of ordinary use.
 
-**Reading the numbers.** The [trial report](README.md#compare-the-coding-workspace) reads the original proposals. Local roots were `out/direct-control` and `out/coding-trials`. The table sums rounded times and usage over the four matched accepted requests per route. It excludes the repeat, three failed startup attempts on the older baseline dome and arcade, which lacked direct counterparts. One completed sequence per condition, different effort settings, earlier workspace tooling on the Codex route and a clean synthetic image limit the inference. It cannot establish a general model ranking or predict performance on the cathedral photographs.
+**Reading the numbers.** The [trial report](docs/EXPERIMENTS.md#compare-the-coding-workspace) reads the original proposals. Local roots were `out/direct-control` and `out/coding-trials`. The table sums rounded times and usage over the four matched accepted requests per route. It excludes the repeat, three failed startup attempts on the older baseline dome and arcade, which lacked direct counterparts. One completed sequence per condition, different effort settings, earlier workspace tooling on the Codex route and a clean synthetic image limit the inference. It cannot establish a general model ranking or predict performance on the cathedral photographs.
 
 </details>
 
 ## Prepare a continuation when a restart is unavoidable
 
-**Test · Interrupt one build under an artificial limit.** In the Market square experiment Ash had to move the signs and rebuild two objects from references in a single proposal. We compared uninterrupted work with two ways of renewing a working context near 28,000 input tokens. Recovery left a short interruption notice and searchable history. Handoff asked the outgoing agent to record progress and next actions. Both preserved the same draft, checkout, evidence and remaining budget.
+**Market square asks how to restart.** One model builds two objects and positions street signs. Reference keeps the conversation. Recovery starts fresh at about 28,000 projected input tokens with the original goal, draft, files and exchange archive. Handoff adds a model-written progress note to a restart and allows an earlier restart. The goal, draft, files and remaining budget survive each renewal. These are experimental settings. [Studio uses different thresholds](#which-limits-actually-interrupted-construction).
 
 **Result.** Every build reached the right geometry. Recovery exhausted its 72 replies and staged two already completed objects a second time. The revised handoff used 42 replies, carried over working programs and completed more views. Uninterrupted work used 29 replies. A prepared continuation looks useful when renewal is unavoidable. Forcing a restart on a task that already fits would need a different justification.
 
-[Compare cameras, prompt sizes and outgoing notes](docs/experiments/2026-12-30/pressure.html) · [Reproduce the pressure test](README.md#compare-recovery-and-prepared-handoffs-under-context-pressure)
+[Compare cameras, prompt sizes and outgoing notes](docs/experiments/2026-12-30/pressure.html) · [Reproduce the pressure test](docs/EXPERIMENTS.md#compare-recovery-and-prepared-handoffs-under-context-pressure)
 
 | Condition | Sessions | Model calls | Seconds | Peak input | Total input | Uncached input | Output | Successful renders |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -226,7 +234,7 @@ The first straight-on placement left only 112/336 rays clear on each outer pane 
 <details>
 <summary>Window thresholds, the failed note limit, separate retest and verification traces</summary>
 
-The [market square runner](README.md#compare-recovery-and-prepared-handoffs-under-context-pressure) combines the street problem with two reference reconstructions. Move the signs to the largest passing Y, align the urn with that row, replace the tower cap and urn with editable solids, verify five views and submit one proposal. The hidden evaluator checks the row, locked geometry, all 49 layers, colour, density, support and intersections. Either circle convention described above passes. We inspect visual verification separately.
+The [market square runner](docs/EXPERIMENTS.md#compare-recovery-and-prepared-handoffs-under-context-pressure) combines the street problem with two reference reconstructions. Move the signs to the largest passing Y, align the urn with that row, replace the tower cap and urn with editable solids, verify five views and submit one proposal. The hidden evaluator checks the row, locked geometry, all 49 layers, colour, density, support and intersections. Either circle convention described above passes. We inspect visual verification separately.
 
 **What changes.** Each condition starts with the same project, prompt and two images. Ash preserves the user's goal, draft, rendered images, private checkout and a read-only archive of this request's tool exchanges. The archive is searchable in Bash. Incoming contexts get the original request and references again. They must check the actual draft for changes to the initial scene.
 
@@ -256,7 +264,7 @@ The artificial window targets 32k input tokens. We use the provider's previous p
 
 **Result.** All 12 initial votes kept the full journal. With a one-time estimate of repeated input and cache costs, two votes switched. One switch lost the requested camera pair. Neither voting strategy beat simply retaining the journal on the checks or model calls. We offered no handoff tool during these builds. These votes reveal a preference under the given prompt. They cannot explain the model’s motivation or establish the best timing.
 
-[Read the votes, notes and matched builds](docs/experiments/2026-12-30/quay.html) · [Reproduce Quay 17](README.md#compare-a-solved-survey-with-and-without-the-original-journal)
+[Read the votes, notes and matched builds](docs/experiments/2026-12-30/quay.html) · [Reproduce Quay 17](docs/EXPERIMENTS.md#compare-a-solved-survey-with-and-without-the-original-journal)
 
 | Strategy | Extra text in the builder's first message, in order | What the comparison tests |
 |---|---|---|
@@ -284,7 +292,7 @@ The artificial window targets 32k input tokens. We use the provider's previous p
 2. **Solve the survey separately.** A new call saw the same source material, with no vote, tools, draft or answer key. The instruction began “Prepare a concise working note for the agent implementing this request. Preserve the relevant decisions, numbers, evidence and checks.” It targeted 200 words. All twelve notes supplied the selected rows, worst counts and urn positions. The writer had done the selection and arithmetic. Calling this just a summary obscures the work it did.
 3. **Start independent Hybrid builds.** Each builder got the same initial world, request, arcade X coordinates and a searchable copy of the complete journal at `/scene/history/000.json`. Hybrid offered Ash scene tools and a private Bash workspace. Just before the first builder call, the runner prepended the blocks below to the first user message, ahead of the common archive hint and scene request. The blocks stayed in that build's conversation. No later note was inserted.
 
-“Full” refers to the survey text. “Fresh” means that text is absent from the prompt. The archive is the same read-only file in **every** condition. We rotated the original three builds. We added Archive only later after observing repeated file access. Only Full and Fresh + note were options on the ballot. The vote rows in the next section reuse the selected builds and add the cost of the vote. Each fixed strategy pays for its own note when applicable. [Runner and exact prompts](src/eval/choice.ts) · [Reproduction commands](README.md#compare-a-solved-survey-with-and-without-the-original-journal)
+“Full” refers to the survey text. “Fresh” means that text is absent from the prompt. The archive is the same read-only file in **every** condition. We rotated the original three builds. We added Archive only later after observing repeated file access. Only Full and Fresh + note were options on the ballot. The vote rows in the next section reuse the selected builds and add the cost of the vote. Each fixed strategy pays for its own note when applicable. [Runner and exact prompts](src/eval/choice.ts) · [Reproduction commands](docs/EXPERIMENTS.md#compare-a-solved-survey-with-and-without-the-original-journal)
 
 **Example note content, condensed from the long survey with similar names and an early correction.** The writer identified the signed amendment, rejected the provisional settings, recorded the following decisions and requested support validation, both renders and one proposal. Expand a case in the generated report to read the actual note.
 
@@ -303,7 +311,7 @@ The artificial window targets 32k input tokens. We use the provider's previous p
 
 ## Does solving the survey first pay for itself?
 
-**The note contained a solution.** In Quay 17, the player wanted signs and urns placed at two arcades while keeping each window at least 75% visible. The voxel engine had already computed how many rays reached each window for each candidate sign row. A separate call found the signed site record, selected the largest passing rows and applied both offsets. The builder still had to edit, validate and render. We compared the full journal with and without that work already done and charged for writing the note.
+**The note contained a solution.** In Quay 17, the player wanted signs and urns placed at two arcades while keeping each window at least 75% visible. The voxel engine had already computed how many rays reached each window for each candidate sign row. A separate model call was asked to preserve the decisions, numbers and checks. Its notes typically identified the signed site record, the largest passing rows and both offsets. The builder still had to edit, validate and render. We compared the full journal with and without that work already done and charged for writing the note. All builders received the same precomputed measurements, so these totals exclude the original survey.
 
 **Interpretation.** With the journal retained, output fell 29% including the writer. With the identical note, removing the journal saved another 38% of input but required 29 more calls. There is a case here for testing a focused subtask. One model wrote a note for another call to the same model. We never compared collaborating agents or autonomous delegation. A checklist, clearer numbers or a different division of attention could explain the result.
 
@@ -319,6 +327,15 @@ The artificial window targets 32k input tokens. We use the provider's previous p
 | One-time cost estimate | 2 | 12 | 10 | 145 | 4,697,211 | 361,851 | 123,955 | 548 |
 
 Exact requires matching geometry and validation. Checked additionally requires support validation, the two selected eyes after editing and both worst counts in the proposal summary. The final two strategies are scored by selecting existing builds and charging for votes. The writer usually got a warm cache after the first vote. The observed token savings do not establish a lower bill.
+
+**How sensitive is that 29%?** Recounting the paired builds on 31 December gives a reason to try this selectively.
+
+| Journal length | Pairs | Full output tokens | Full + note, writer included | Lower output with note |
+|---|---:|---:|---:|---:|
+| Short | 6 | 48,173 | 46,969 | 2.5% |
+| Long | 6 | 69,674 | 36,565 | 47.5% |
+
+For each case, add the writer’s completion tokens to the builder’s output, then sum within each group. Removing the pair with the largest Full output as a sensitivity check leaves a 19.5% reduction across the other eleven pairs (93,845 → 75,505). Keep all twelve in the main result. This retrospective split suggests testing longer surveys first. Six cases per length on one layout cannot establish a threshold for automatic delegation.
 
 <details>
 <summary>Break-even calculation, cache sensitivity, camera misses and limits</summary>
@@ -389,20 +406,14 @@ Both resumed the same draft, left one proposal pending and kept the accepted sce
 
 **History lookup cost.** On the local 90-revision Saint-Louis project, five repeated revision listings took 356–388 ms each before caching. Matching file metadata now allows Ash to reuse summary fields in 0.42–0.87 ms per repeated listing. The initial read still took 376 ms. This measures only listing revisions, excluding rendering, conversation and model latency.
 
-### Which limits actually interrupted construction?
+## Which limits actually interrupted construction?
 
 In the saved direct DeepSeek runs before Hybrid, 51 of 71 apartment runs and 126 of 134 Saint-Louis runs reported prompt usage. The largest observed input was 162,317 and 236,723 tokens respectively. Fifteen Saint-Louis runs used all 64 ordinary tools. Two stopped with tool budget errors at 112,035 and 116,092 peak prompt tokens. Another three failed on a final split or artifact request. Those were argument errors and extra calls alone might not have fixed them. Six apartment runs and five Saint-Louis runs encountered a render cap. These counts describe the old harness.
 
-**31 December change.** [Direct Hybrid](README.md#use-hybrid-in-studio) now uses a time ceiling with checkpoint recovery and context renewal. A scripted integration test reached 69 model replies, 68 tools, 17 object builds and 13 renders, then produced one reviewable proposal. Artificial readings tested the 80% warning and 85% handoff. No million-token request was purchased.
+**31 December change.** [Direct Hybrid](README.md#use-hybrid-in-studio) now uses a time ceiling with checkpoint recovery and context renewal. A scripted integration test reached 69 model replies, 68 tools, 17 object builds and 13 renders, then produced one reviewable proposal. Artificial readings tested the 80% warning and 85% handoff. No million-token request was purchased. These are operating choices. The controlled restart experiment used a smaller window, and a [large first batch after renewal](docs/REVIEW.md#3-a-large-first-batch-can-defeat-context-renewal) still needs attention.
 
 **Live accounting check.** One fresh synthetic sign request with a two-minute safety ceiling finished in 16.8 seconds. Nine provider calls, ten tools, 12,480 peak prompt tokens, 78,592 cached input, 10,783 uncached input and 2,560 output. The [published rate range](https://api-docs.deepseek.com/quick_start/pricing/) gave an estimated $0.0034–$0.0068. The only proposed change was the sign move. No handoff was needed. This checks accounting and ordinary completion. To measure quality gains, repeat difficult builds against the fixed-budget control and include failed attempts, recovery cost and review outcomes.
 
 ## Next experiments in order
 
-**1. Can Ash reuse the right evidence after something changes?** Start with a real survey in every condition. Give Ash the same scene, normal coding tools, current draft, chat and checkout. Compare ordinary access with an additional searchable record of scene changes, including the player’s edits. Keep the answer out of the follow-up prompt. Repeat with no change, an unrelated edit, a moved blocker and an undo. Include two similar sites. Check the selected source, revision, eye and nearest failing row against an independent replay. Count stale uses, unnecessary sweeps and verification of the actual draft separately. A journal earns its place if it prevents wrong reuse or missed corrections at acceptable cost.
-
-**2. Which part of the survey is worth saving?** Compare a combined build, a measurement file saved by the original program, and a focused survey call with a written solution. Keep the journal visible in all three. Give a fourth builder just a checklist to isolate the value of the numbers. Charge for the original survey, writing, retrieval, checks and repairs. Repeat on another layout and an unfamiliar silhouette. Only then try a separate specialist agent with its own tools. Compare that agent against the same model doing a focused subtask in sequence.
-
-**3. Can the agent improve the timing of a restart?** Hold the winning evidence format fixed. Within the same goal and budget compare uninterrupted work, renewal only at pressure, and an available handoff tool with no explicit vote. Run both generous and constrained windows. At an eligible milestone, save the state so we can replay both continuing and restarting from the same draft. Count voluntary versus forced choices, mistaken carryover, repeated work, peak input, uncached input, output and elapsed time. If the agent never chooses an early restart, report that directly.
-
-For each comparison, repeat with reversed run order and matched cameras. Score valid geometry and review evidence before comparing cost. Show the player the view that justified the change. The [roadmap](ROADMAP.md#1-make-the-harness-reliable-across-turns) tracks the implementation work.
+The [roadmap](ROADMAP.md#experiments-that-could-change-the-harness) holds the protocols and priorities. First establish whether Ash can choose the right evidence after an edit. Then isolate the value of measurements versus a separate survey call. Only then test whether the agent can choose a useful time to restart while building.
