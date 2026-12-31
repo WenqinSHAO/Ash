@@ -17,6 +17,7 @@
     "choice": "node src/cli/choice.ts",
     "intent": "node src/cli/intent.ts",
     "eval:project": "node src/cli/eval-project.ts",
+    "replay": "node src/cli/replay.ts",
     "app": "node src/cli/app.ts"
   },
   "devDependencies": {

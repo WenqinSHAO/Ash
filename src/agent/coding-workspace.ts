@@ -55,7 +55,7 @@ function sandbox(work:string, scene:string|undefined, command:string[], limit:nu
     child.on("error",err=>{clearTimeout(timer);reject(Error("Cannot start the Linux coding sandbox: "+err.message))});
     child.on("close",code=>{
       clearTimeout(timer);
-      if(timedOut)return reject(Error("Sandbox command exceeded 25 seconds."));
+      if(timedOut)return reject(Error("Sandbox command exceeded 25 seconds. Split the calculation and save partial results in /work."));
       resolve({stdout:Buffer.concat(stdout),stderr:Buffer.concat(stderr).toString(),truncated,code});
     });
   });
@@ -67,6 +67,28 @@ export async function checkCodingRuntime() {
     const {code,stderr}=await sandbox(temp,undefined,["/bin/bash","-ec","node --version && git --version && python3 --version"],1024);
     if(code!==0)throw Error("Coding requires Linux Bubblewrap with user namespaces. "+stderr.trim());
   } finally { rmSync(temp,{recursive:true,force:true}); }
+}
+
+// Read-only, no scene mount, fixed executable and argv. Never interpolate a
+// filename into a shell or open agent-created symlinks on the host.
+async function importFile(work:string, file:unknown, options?:"png"|{name:string;density:number;seed:number}) {
+  const relative=typeof file==="string" ? file.replace(/^\/work\//,"") : "";
+  if(!relative || relative.startsWith("/") || relative.includes("\0") || relative.split("/").includes("..") || relative.length>512)
+    throw Error("Choose a file inside /work. Use a relative path or /work/… without parent directories.");
+  const result=await sandbox(work,undefined,["node","/ash/sdk/import.mjs",relative,JSON.stringify(options??null)],
+    options==="png" ? 2*1024*1024 : options ? binaryLimit+LIMITS.maxScriptBytes+16 : 256*1024);
+  if(result.code!==0 || result.truncated)throw Error(result.stderr || (options==="png"
+    ? "Crop or resize the preview and save an RGB(A) PNG up to 1024 × 1024 and 2 MiB."
+    : "Invalid or oversized workspace file."));
+  return result.stdout;
+}
+
+// Replay may opt into recovering a preview from today's checkout. Use exactly
+// the same read-only PNG importer as the live agent, never host file access.
+export async function workspacePreview(project:string,file:string) {
+  const work=resolve(project,"coding");
+  if(!lstatSync(work).isDirectory())throw Error("Expected a real project coding directory.");
+  return importFile(work,file,"png");
 }
 
 export class CodingWorkspace {
@@ -188,24 +210,15 @@ export class CodingWorkspace {
   async shell(command:unknown):Promise<ToolResult> {
     if(typeof command!=="string" || !command.trim() || Buffer.byteLength(command)>65536)
       throw Error("Provide a Bash command of up to 64 KiB.");
-    const result=await sandbox(this.work,this.snapshot(),["/bin/bash","-c",
+    const scene=this.snapshot();
+    const start=Date.now();
+    // Otherwise a killed numerical search piped to head/tail can look successful.
+    const result=await sandbox(this.work,scene,["/bin/bash","-o","pipefail","-c",
       "if [[ ! -e .git ]]; then git init -q -b main || exit 1; fi\n"+command],24_000);
-    return {text:[result.code===0?"":"Error: Bash command failed.",result.stdout.toString(),result.stderr,result.truncated?"[output truncated]":"",
+    const warning=Date.now()-start>=19_500 || result.code===137 || result.code===null
+      ? "Check that the calculation finished. Processes have 20 CPU seconds each and commands have 25 seconds elapsed. Save smaller batches to /work and resume from the best result." : "";
+    return {text:[result.code===0?"":"Error: Bash command failed.",warning,result.stdout.toString(),result.stderr,result.truncated?"[output truncated]":"",
       result.code===0?"":"Exit "+(result.code??"by signal")].filter(Boolean).join("\n")||"Exit 0",error:result.code!==0};
-  }
-
-  // Read-only, no scene mount, fixed executable and argv. Never interpolate a
-  // filename into a shell or open agent-created symlinks on the host.
-  private async importFile(file:unknown, options?:"png"|{name:string;density:number;seed:number}) {
-    const relative=typeof file==="string" ? file.replace(/^\/work\//,"") : "";
-    if(!relative || relative.startsWith("/") || relative.includes("\0") || relative.split("/").includes("..") || relative.length>512)
-      throw Error("Choose a file inside /work. Use a relative path or /work/… without parent directories.");
-    const result=await sandbox(this.work,undefined,["node","/ash/sdk/import.mjs",relative,JSON.stringify(options??null)],
-      options==="png" ? 2*1024*1024 : options ? binaryLimit+LIMITS.maxScriptBytes+16 : 256*1024);
-    if(result.code!==0 || result.truncated)throw Error(result.stderr || (options==="png"
-      ? "Crop or resize the preview and save an RGB(A) PNG up to 1024 × 1024 and 2 MiB."
-      : "Invalid or oversized workspace file."));
-    return result.stdout;
   }
 
   async stage(args:Record<string,unknown>):Promise<ToolResult> {
@@ -216,7 +229,7 @@ export class CodingWorkspace {
     const seed=args.seed??old?.seed??0;
     if(typeof density!=="number" || !Number.isFinite(density) || density<=0 || typeof seed!=="number" || !Number.isFinite(seed))
       throw Error("Invalid density or seed.");
-    const bytes=await this.importFile(args.file,{name:id,density,seed});
+    const bytes=await importFile(this.work,args.file,{name:id,density,seed});
     const [w,d,h,len]=[0,4,8,12].map(offset=>bytes.readUInt32LE(offset));
     if(!w || !d || !h || w>LIMITS.maxW || d>LIMITS.maxD || h>LIMITS.maxH || len>LIMITS.maxScriptBytes ||
        bytes.length!==16+len+w*d*h*4)throw Error("Invalid voxel packet.");
@@ -252,13 +265,13 @@ export class CodingWorkspace {
         return this.session.readReferenceTool({id:ref.id});
       }
     }
-    const png=await this.importFile(file,"png");
+    const png=await importFile(this.work,file,"png");
     return {text:"Experimental workspace image. Use render_view to verify the staged scene.",
       imageDataUrl:"data:image/png;base64,"+png.toString("base64")};
   }
 
   async placements(file:unknown) {
-    const ops=JSON.parse((await this.importFile(file)).toString());
+    const ops=JSON.parse((await importFile(this.work,file)).toString());
     if(!Array.isArray(ops))throw Error("Expected a JSON array of placement operations.");
     return ops;
   }
@@ -289,7 +302,7 @@ export function codingTools(tools:OpenAITool[],sdk=false):OpenAITool[] {
       properties:{...edits.parameters.properties as object,file}};
   }
   return [
-    {type:"function",function:{name:"bash",description:"Run Bash in /work (Node, Python, Git, 25s, output capped). Read "+(sdk?"/scene":"/ash/sdk")+"/README.md first.",
+    {type:"function",function:{name:"bash",description:"Run Bash in /work (Node, Python, Git, pipefail, 20 CPU seconds per process, 25s elapsed, output capped). Read "+(sdk?"/scene":"/ash/sdk")+"/README.md first.",
       parameters:{type:"object",additionalProperties:false,required:["command"],properties:{command:{type:"string"}}}}},
     {type:"function",function:{name:"view_image",description:"Inspect an RGB(A) PNG inside /work (preview.png or /work/preview.png, up to 1024 × 1024, 2 MiB), a /scene/refs/ path or render_view shellPath.",
       parameters:{type:"object",additionalProperties:false,required:["file"],properties:{file:{type:"string"}}}}},

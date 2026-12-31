@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:">
+<title>Ash · Build replay</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#111719;color:#eaf1ec;font:14px/1.5 system-ui,sans-serif}
+main{width:min(1360px,96%);margin:18px auto}h1{font-size:20px;margin:0 auto 0 0}
+header,nav,.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+b,summary,button{font-weight:600}small,#source,footer{font:12px/1.5 ui-monospace,monospace;color:#acbdb9}
+strong{color:#8ce4bf}button,select{background:#243236;color:inherit;font:inherit;border:1px solid #485d61;padding:6px 12px;border-radius:4px;max-width:100%}
+button,summary,select{cursor:pointer}button:hover,button:focus-visible,button.current{background:#314648;border-color:#95d3c4}
+button:disabled{opacity:.45}#play{background:#93e5bf;color:#172321;min-width:76px;font-weight:700}
+.meter{height:8px;background:#455154;display:flex;margin:14px 0 8px;overflow:hidden}
+#modelBar{background:#93e5bf}#toolBar{background:#ebbd7a}#timing{gap:6px 24px}
+#window{display:grid;grid-template-columns: minmax(0,1.9fr) minmax(290px,1fr);gap:14px;margin:15px 0}
+article,aside,details{min-width:0;background:#1a2326;border:1px solid #304044;border-radius:6px;padding:12px}
+#screen{height:clamp(270px,49vh,640px);background:#0d1214;display:grid;place-items:center;overflow:hidden}
+img{width:100%;height:100%;object-fit:contain;min-height:0;image-rendering:pixelated}
+#source{padding:9px 0;min-height:36px;color:#edc480}
+#scrub{flex:1;min-width:70px;accent-color:#92e3c2}
+#replies{height:96px;display:flex;align-items:end;gap:1px;margin:12px 0}
+#replies button{flex:1;min-width:0;max-width:45px;padding:0;border:0;border-radius:1px;background:#81b7ae}
+#replies button:hover,#replies button:focus-visible,#replies .chosen{background:#ffcb78}
+#ticks{display:flex;gap:1px;height:20px;margin-top:8px}
+#ticks span{flex:1;background:var(--ink);opacity:.5}#ticks .now{opacity:1;outline:2px solid white}
+#actionList{height:clamp(265px,53vh,684px);overflow:auto;margin-top:8px}#actionList button{padding:6px 5px;display:grid;align-items:center;grid-template-columns:32px 1fr auto;width:100%;border:1px solid transparent;text-align:left;background:transparent;font:12px/1.6 ui-monospace,monospace}
+#actionList .current{background:#314648;border-color:#95d3c4}#actionList button:hover{background:#304044}
+#actionList span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#actionList small{color:var(--ink)}
+#caption{margin:6px 0 0;overflow-wrap:anywhere}#outcome{margin-left:auto;color:#f2bd84}
+details{margin-top:10px}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.55 ui-monospace,monospace;max-height:360px;overflow:auto;background:#111719;padding:12px}
+#body{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}#body pre{margin:8px 0}footer{margin:14px 2px}
+@media(max-width:800px){#window,#body{grid-template-columns:1fr}#actionList{height:200px}#screen{height:320px}}
+</style></head>
+<body><main>
+<header><h1><strong>▦ ASH</strong> &nbsp; Build replay</h1><select id="run" aria-label="Recorded request"></select></header>
+<div class="meter"><div id="modelBar"></div><div id="toolBar"></div></div>
+<div class="row" id="timing"></div>
+<div class="row"><small id="meta"></small><b id="outcome"></b></div>
+<div id="window">
+<article>
+<div id="screen"><img id="image" alt="Selected frame" hidden><span id="empty">No saved frame for this action</span></div>
+<div id="source"></div>
+<nav><button id="back" aria-label="Previous frame">◀</button><button id="play">Play</button><button id="next" aria-label="Next frame">▶</button>
+<input id="scrub" aria-label="Tool action" type="range" min="0" value="0">
+<select id="speed" aria-label="Playback speed"><option value="2400">Slow</option><option value="1200" selected>Normal</option><option value="500">Fast</option></select></nav>
+<div id="ticks"></div>
+</article>
+<aside><div class="row"><b>Actions</b><select id="filter" aria-label="Filter actions"><option>All</option><option>Frames</option><option>Code</option><option>Build</option><option>Inspect</option><option>Errors</option></select><small id="total"></small></div>
+<div id="actionList"></div></aside>
+</div>
+<details id="costs"><summary id="costTitle">Model call durations</summary>
+<div id="replies"></div><small id="costHint"></small></details>
+<details open><summary id="caption">Action</summary><small id="batch"></small>
+<div id="body"><pre id="input"></pre><pre id="output"></pre></div></details>
+<details><summary>Request and outcome</summary><pre id="request"></pre><pre id="answer"></pre></details>
+<footer>Local record · Playback advances by available frame. The strip shows tool order, not elapsed time. Model time includes provider and network latency. Tool time may overlap model calls on managed backends. Activity records show actions and results, not private reasoning. Keep this file private.</footer>
+</main>
+<script>
+"use strict";
+const {runs,pictures}=/*DATA*/;
+const el=id=>document.getElementById(id);
+const duration=ms=>ms==null?"unavailable":ms<1000?ms+" ms":ms<60000?(ms/1000).toFixed(1)+" s":Math.floor(ms/60000)+"m "+Math.floor(ms%60000/1000)+"s";
+const palette={Code:"#c7a2eb",Build:"#92e3bf",Image:"#8cbadb",Inspect:"#e9bf7e",Other:"#acbdb9"};
+const color=t=>t.error?"#fa8d85":palette[t.category];
+let run,steps,frames,current,timer;
+runs.forEach((r,i)=>el("run").add(new Option((i+1)+" · "+(r.step||r.id)+" · "+r.created.slice(0,16).replace("T"," ")+" UTC",i)));
+function pause(){clearTimeout(timer);timer=null;el("play").textContent="Play"}
+function jump(i,auto=false){
+  if(!auto)pause();
+  const t=steps[i];
+  current=i;el("scrub").value=i;
+  const frame=frames.findLast(n=>n<=i),shown=steps[frame];
+  const img=el("image");
+  img.hidden=!shown;el("empty").hidden=!!shown;
+  if(shown && img.dataset.id!==String(shown.image)){
+    img.src=pictures[shown.image];img.dataset.id=shown.image;
+  }
+  el("source").textContent=shown?(i===frame?"Frame ":"Last frame ")+shown.index+" · "+shown.source+" · "+shown.detail:
+    "No earlier frame available";
+  el("caption").textContent=t?"#"+t.index+" · "+t.name+" · "+duration(t.ms)+(t.error?" · Failed":""):"No tool calls";
+  el("input").textContent=t?.input||"No input";
+  el("output").textContent=t?.error||t?.output||"No recorded result";
+  const call=run.modelCalls[t?.modelCall-1];
+  [...el("replies").children].forEach((bar,n)=>bar.classList.toggle("chosen",t?.modelCall===n+1));
+  el("batch").textContent=call?"Requested by model reply "+t.modelCall+" · "+duration(call.ms)+" for the entire reply · "+call.images+" input images":"";
+  const list=el("actionList");
+  for(const node of list.children)node.classList.toggle("current",+node.dataset.i===i);
+  const selected=list.querySelector(".current");
+  if(selected)list.scrollTop+=selected.getBoundingClientRect().top-list.getBoundingClientRect().top-list.clientHeight/2+16;
+  [...el("ticks").children].forEach((tick,n)=>tick.classList.toggle("now",i===n));
+  el("back").disabled=!frames.some(n=>n<i);
+  el("next").disabled=!frames.some(n=>n>i);
+}
+function filter(){
+  const list=el("actionList"),f=el("filter").value;
+  list.replaceChildren();
+  steps.forEach((t,i)=>{
+    if(!(f==="All"||f===t.category||f==="Errors"&&t.error||f==="Frames"&&t.image!=null))return;
+    const b=document.createElement("button"),label=document.createElement("span"),id=document.createElement("small"),ms=document.createElement("small");
+    b.dataset.i=i;b.style.setProperty("--ink",color(t));
+    id.textContent=t.index;ms.textContent=duration(t.ms);
+    label.textContent=(t.error?"! ":t.image!=null?"▧ ":"")+t.name+" "+t.detail;
+    b.title=label.textContent;b.append(id,label,ms);b.onclick=()=>jump(i);list.append(b);
+  });
+  el("total").textContent=list.childElementCount+" / "+steps.length;
+  jump(current);
+}
+function load(){
+  run=runs[+el("run").value];steps=run.tools;
+  frames=steps.flatMap((t,i)=>t.image==null?[]:[i]);current=frames[0]??0;
+  const peak=Math.max(1,...run.modelCalls.map(c=>c.ms));
+  el("costs").hidden=!run.modelCalls.length;
+  el("costTitle").textContent="Model calls · longest "+duration(peak)+(run.peak?" · peak prompt "+run.peak.toLocaleString()+" tokens":"");
+  el("costHint").textContent="Each bar shows one model call in order. Select a bar for its duration and inputs.";
+  el("replies").replaceChildren(...run.modelCalls.map((c,i)=>{
+    const bar=document.createElement("button");
+    const related=steps.filter(t=>t.modelCall===i+1);
+    bar.title="Reply "+(i+1)+" · "+duration(c.ms)+" · "+c.images+" input images"+
+      (c.tokens!=null?" · "+c.tokens.toLocaleString()+" prompt tokens":"")+
+      (related.length?" · actions "+related.map(t=>t.index).join(", "):" · no linked actions recorded");
+    bar.setAttribute("aria-label",bar.title);
+    bar.style.height=Math.max(3,100*c.ms/peak)+"%";
+    bar.onclick=()=>{
+      pause();el("costHint").textContent=bar.title;
+      if(related.length){el("filter").value="All";filter();jump(steps.indexOf(related[0]))}
+      else [...el("replies").children].forEach(b=>b.classList.toggle("chosen",bar===b));
+    };
+    return bar;
+  }));
+  el("meta").textContent=run.model+" · "+run.backend+" · "+run.modelCalls.length+" model calls · "+steps.length+" tools · "+steps.filter(t=>t.error).length+" errors · "+frames.length+" frames"+(steps.some(t=>t.source && t.image==null)?" · some images unavailable":"");
+  el("outcome").textContent=(run.proposal?"Proposal saved · ":"")+(run.status==="error"?(run.outcome?.includes("time limit")?"Timed out":"Error"):"Finished");
+  el("timing").replaceChildren();
+  const denom=Math.max(run.elapsed||0,(run.modelMs||0)+run.toolMs,1);
+  el("modelBar").style.width=(run.modelMs||0)/denom*100+"%";
+  el("toolBar").style.width=run.toolMs/denom*100+"%";
+  const times=[["Elapsed",run.elapsed],["Model requests",run.modelMs],["Tools",run.toolMs]];
+  for(const [name,kind] of [["Shell","bash"],["Previews","view_image"],["Scene renders","render_view"]]){
+    const ms=steps.reduce((n,t)=>n+(t.name===kind?t.ms:0),0);
+    if(ms)times.push([name,ms]);
+  }
+  times.forEach(([label,ms],i)=>{
+    const node=document.createElement(i<3?"b":"small");node.textContent=label+" "+duration(ms);
+    if(i===1||i===2)node.style.color=i===1?"#93e5bf":"#ebbd7a";el("timing").append(node);
+  });
+  el("request").textContent=run.request;el("answer").textContent=run.outcome;
+  el("ticks").replaceChildren(...steps.map(t=>{
+    const span=document.createElement("span");span.style.setProperty("--ink",color(t));return span;
+  }));
+  el("scrub").max=Math.max(0,steps.length-1);el("play").disabled=frames.length<2;
+  el("filter").value="All";filter();
+}
+el("filter").onchange=filter;el("run").onchange=load;
+el("scrub").oninput=e=>jump(+e.target.value);
+el("back").onclick=()=>jump(frames.findLast(n=>n<current)??current);
+el("next").onclick=()=>jump(frames.find(n=>n>current)??current);
+el("play").onclick=()=>{
+  if(timer)return pause();
+  if(current>=frames.at(-1))jump(frames[0]);
+  el("play").textContent="Pause";
+  function tick(){
+    const n=frames.find(n=>n>current);
+    if(n===undefined)return pause();
+    jump(n,true);schedule();
+  }
+  function schedule(){timer=setTimeout(tick,+el("speed").value)}
+  schedule();
+};
+load();
+</script></body></html>

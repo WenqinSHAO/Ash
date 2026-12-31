@@ -180,6 +180,9 @@ export interface RunRecord {
     resultText?: string;
     error?: string;
     ms: number;
+    /** One-based reply that requested this action. Multiple tools may share it. */
+    modelCall?:number;
+    previewPath?:string;
     renders?: string[];
   }>;
   /** Plan created by this run (plan_tasks) or executed as a plan step. */

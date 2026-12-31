@@ -198,6 +198,8 @@ The first straight-on placement left only 112/336 rays clear on each outer pane 
 
 Neither attempt reached context pressure in the million-token window or called `save_artifact`. The workspace preserved files even without a Git commit. The trace shows rediscovery, partial reuse and repeated computation. It cannot tell us how much time skipping the grid would have saved. Each attempt spent about 16½ minutes in model calls.
 
+**Where the retry went.** Of 1,200 seconds, about 989 were model calls, 181 were shell commands and 29 were image previews. No scene render ran. Ash fitted landmark positions to photos, produced silhouette overlays and compared pixel ratios. Four late camera searches for ref-0031 each ran for about 20 seconds. One logged a kill at 19.9 CPU seconds. Two returned an empty success through a pipeline. The logs strongly suggest the per-process cap was involved, though they do not prove the exit reason for all four. Increasing the request time alone leaves the CPU cap unchanged. The shell now reports pipeline failures and warns on long calculations. [Offline replay](CORE_CONTRACT.md#replay-a-run) makes these actions inspectable.
+
 **Change to test.** Ask for source and result paths when an audit creates reusable evidence. Give an approved step the preceding report ID and accepted snapshot. Show remaining time separately from context pressure. For this job, validate the saved grid against the current scene, then separate camera work into independently checkable groups. The [follow-up](ROADMAP.md#stabilize-the-current-build) must also test changed inputs.
 
 ## Keep the model and the conversation loop separate

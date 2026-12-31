@@ -37,6 +37,8 @@ A player asks for a result and can review a plan or proposal. A **turn** is one 
 
 The server keeps one active agent per project server. Scene edits, proposal decisions, revision changes, project switches and model calls are exclusive. Reference uploads, annotation changes, instructions, saved views and lighting use direct routes. A reference correction preview still needs the agent slot. [Mutation checks](src/app/server.ts) run after reading the request body. Marks and lighting check the accepted snapshot and record version. Instructions check their own version. Studio sends the previous pin ID (or null) when pinning a photo. A conflict requires a refresh.
 
+Step edits check the project, step identity, previous run, instruction and completion check. The active step and completed steps are locked. An active plan can accept edits to its later pending steps. Completion reloads the plan before writing results. Studio sends the plan update stamp with approval and execution requests.
+
 A save does not inject a message into the working context. The prompt may already be built and the read-only indexes remain fixed after the first shell access. Later calls may see newer metadata. A queued player message would require explicit delivery semantics.
 
 ## Use Hybrid in Studio
@@ -49,7 +51,7 @@ DEEPSEEK_API_KEY="$DS_API_KEY" npm run app -- --hybrid --backend deepseek --proj
 
 If you already export `DEEPSEEK_API_KEY`, omit the assignment. The normal launch still uses Native. Hybrid runs commands in an isolated workspace and disables web tools. The selected provider can read project chat, revision summaries, confirmed instructions, reference evidence and working files through tools. Keep credentials outside projects.
 
-Use `--workspace` instead of `--hybrid` for the Core SDK alone. Both launches check the runtime at startup. Commands have no network, run for up to 25 seconds and can persist files only in the project’s `coding/` checkout. Files there survive rejection, undo and provider changes. Use trusted projects and monitor disk usage. The sandbox limits individual files and commands, with no total disk or memory quota. Planning-only requests, reference inspection and the single-model editor retain specialized tools.
+Use `--workspace` instead of `--hybrid` for the Core SDK alone. Both launches check the runtime at startup. Commands have no network and can persist files only in the project’s `coding/` checkout. Each process gets 20 CPU seconds and a command has 25 seconds elapsed. A longer request cannot extend either. Bash enables `pipefail` so a killed fit piped into `tail` surfaces as a failure. A producer can also fail with SIGPIPE if `head` exits early. Files there survive rejection, undo and provider changes. Use trusted projects and monitor disk usage. The sandbox limits individual files and commands, with no total disk or memory quota. Planning-only requests, reference inspection and the single-model editor retain specialized tools.
 
 - Direct Hybrid scene builds and approved building steps can use as many model replies, tool calls, model builds and renders as fit in the request time. The default ceiling is 20 minutes. Set `ASH_RUN_MINUTES` to a positive whole number to change it. Ash stops after three consecutive identical failures. Individual sandbox and model calls retain their own timeouts. A running tool may finish after the deadline.
 - Ash uses a 1,000,000-token working estimate for `deepseek-flash` on the official endpoint. Ash warns the model near 80% and requests a short tool-free continuation near 85%. This preserves the goal, private draft, checkout, review and deadline. Empty or truncated notes fall back to the exchange archive. Ordinary short requests incur no handoff call. Codex manages its own conversation.
@@ -73,6 +75,20 @@ npm run eval:project -- projects/myworld --history
 This offline report groups runs by provider, model, interface and working limits. Compare outcomes, errors, checks and resumes alongside time and tokens. A run with no proposal can be a valid inspection or planning step. A submitted proposal can coexist with a [failed final report](docs/REVIEW.md#5-an-optional-report-can-make-a-submitted-build-look-failed). Check the saved outcome alongside the error count.
 
 Peak prompt size measures context pressure. Cumulative input can be much larger because each call includes earlier context. In `history[].resources`, `reported` counts observations available for that metric. Cached input, uncached input and output totals exclude incomplete runs. `estimatedUSD` uses the recorded [DeepSeek Flash off-peak and peak rates](https://api-docs.deepseek.com/quick_start/pricing/) for fully measured calls on the official endpoint. It is an estimate, and missing usage is never billed as zero in the report. Raw runs retain individual call measurements and the rate date.
+
+### Replay a run
+
+```sh
+npm run replay -- projects/myworld
+# Use one or more run IDs from the project's runs/ directory, without .json
+npm run replay -- projects/myworld run-FIRST run-SECOND --workspace-previews
+```
+
+[Replay](src/eval/replay.ts) reads recorded tools, durations and saved PNGs. It never reruns logged commands or calls a provider. The HTML in `out/replays/` embeds private requests, tool input and result excerpts, images and outcomes. Keep it local. Playback shows available frames in action order. The visual strip is indexed by action. The separate model chart measures time spent in client calls including network waits. Newly recorded direct replies link to their tool batch. Old records and managed loops can lack that association. A single reply can request several actions.
+
+- By default a run keeps its scene renders. Add `ASH_RECORD_PREVIEWS=1` when launching Studio to archive up to 32 MiB of successful workspace PNG previews per run. This captures the actual preview without archiving another copy of reference uploads. The replay displays thumbnails.
+- For older recordings, `--workspace-previews` tries the original filename in the current checkout through the read-only Linux import sandbox. A current file is labeled as such. It may have been overwritten. Missing files and the 48 MiB embedded image limit leave actions visible without their frame.
+- An action may compute numbers, run a test or inspect a photo without rendering any geometry. Distinguish the last displayed image from the result of the selected action. In particular, a screenshot alone cannot establish that an edit was submitted or accepted.
 
 ## Hybrid tools and SDK functions
 

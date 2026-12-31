@@ -32,7 +32,7 @@ npm run app -- --project projects/myworld --backend codex
 
 During perspective review, **Look at** turns in place. Walk follows accepted floors. Use Fly to see inside a proposed room. **Diff** shows After during movement and compares pixels at rest. Select removed objects in Before.
 
-For larger builds, ask “Plan first. Show me the main shapes from two sides before adding detail.” Check the plan title and steps. Review each part beside the composer. **Split step** can divide a pending or failed step before edits.
+For larger builds, ask “Plan first. Show me the main shapes from two sides before adding detail.” Check the plan title and steps. Review each part beside the composer. **Edit step…** beside the composer lets you change the instruction and **Done when** check for a pending or failed step. Include the relevant photo IDs. Saving starts no model call. You can edit a later step while another runs in the same plan. A resumed draft still contains previous work. Choose **Start fresh** if you want to replace it. **Split step** divides an eligible step before edits.
 
 ## While Ash is working
 
@@ -53,7 +53,9 @@ You can keep exploring the scene. The current build may already have read the ea
 
 ## Move around
 
-**Orbit** rotates on drag, pans on Shift-drag and zooms with the wheel. In **Walk** and **Fly**, drag to look, use WASD or arrows to move and Shift for speed. In Area mode hold Shift to look. Walk follows floors and checks clearance. Fly passes through walls and uses Q/E or C/Space for altitude.
+**Orbit** rotates on drag, pans on Shift-drag and zooms with the wheel. Drag past level to look up, or choose **Bottom** to look straight up. Floors still hide objects behind them. **Grid** overlays a metre grid at ground level (Z = 0). In a level side view the grid becomes one line. Walk and Fly offer a **Horizon** guide instead. Neither appears in exported PNGs.
+
+In **Walk** and **Fly**, drag to look, use WASD or arrows to move and Shift for speed. In Area mode hold Shift to look. Walk follows floors and checks clearance. Fly passes through walls and uses Q/E or C/Space for altitude.
 
 **Map** beside the camera modes opens automatically in Walk and Fly. Zoom with the wheel over a point or +/−, drag to pan, **Fit** the whole world or centre on your camera with ◎. **Cut** hides roofs above eye height. The cyan arrow shows your direction. The map uses accepted geometry during review.
 
@@ -80,6 +82,12 @@ If a checkpoint is available after a stopped build, choose **Resume private draf
 ### Check the outcome
 
 A **proposal** is ready for review. A **private draft** can still need work. A **chat reply** can be just an explanation. When asking for a correction, look for a revised proposal and check **After** before accepting. A [known issue](docs/REVIEW.md#1-a-correction-can-disappear-after-a-successful-reply) can leave the earlier proposal unchanged even when the reply says the work is done.
+
+## Watch a previous build
+
+Run `npm run replay -- projects/myworld` to make an offline replay of the latest saved run. Open the HTML file printed by the command. **Play** follows the available images. Use the slider to inspect every action, including measurements, edits and checks between images. Open **Model calls** to see how long individual replies took.
+
+The report contains private text, code and images. A run can have few pictures even after many calculations. [Recording options](CORE_CONTRACT.md#replay-a-run) explain how to keep more of what Ash sees.
 
 ## Read further
 

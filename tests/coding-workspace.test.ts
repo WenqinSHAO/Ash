@@ -10,10 +10,10 @@ import {buildToolSchemas,geographicTools,planTools,procedureTools,type OpenAIToo
 import {codingTools} from "../src/agent/coding-workspace.ts";
 import {ProjectStore} from "../src/store/project.ts";
 
-function turn(store:ProjectStore,calls:[string,object][],codingWorkspace:boolean|"sdk"|"hybrid"=true) {
+function turn(store:ProjectStore,calls:[string,object][],codingWorkspace:boolean|"sdk"|"hybrid"=true,nativeTools=codingWorkspace!=="sdk") {
   let index=0;
   return runAgentTurn({store,userText:"Make one small blue cube.",codingWorkspace,client:{
-    model:"fixture",backend:"test",nativeTools:codingWorkspace!=="sdk",
+    model:"fixture",backend:"test",nativeTools,
     async chat(messages,tools){
       const names=(tools as OpenAITool[]).map(t=>t.function.name);
       assert.equal(names.includes("bash"),!!codingWorkspace);
@@ -223,4 +223,43 @@ JS`}],
   assert.deepEqual(exports.extended.sort(),[...core,...catalogue("Extended SDK exports")].sort());
   assert(proposalId);
   assert.deepEqual(store.loadCurrentWorld().instances,trials.tea.world(1).instances);
+});
+
+test("offline replay retains opt-in image evidence, links replies and escapes record contents",
+  {skip:!existsSync("/usr/bin/bwrap")},async t=>{
+  const dir=mkdtempSync(join(tmpdir(),"ash-replay-"));
+  const old=process.env.ASH_RECORD_PREVIEWS;
+  t.after(()=>{
+    if(old===undefined)delete process.env.ASH_RECORD_PREVIEWS;
+    else process.env.ASH_RECORD_PREVIEWS=old;
+    rmSync(dir,{recursive:true,force:true});
+  });
+  process.env.ASH_RECORD_PREVIEWS="1";
+  const store=ProjectStore.open(dir,{createIfMissing:true});
+  const {collectReplay,replayHtml}=await import("../src/eval/replay.ts");
+  const {run}=await turn(store,[
+    ["bash",{command:`node --input-type=module <<'JS'
+import {writeFileSync} from "node:fs";
+import {encodePng,makeImage} from "/ash/core/png.ts";
+writeFileSync("roof.png",encodePng(makeImage(650,120,0xff556677)));
+console.log("</script><script>unsafe()</script>");
+JS`}],
+    ["view_image",{file:"/work/roof.png"}],
+    ["bash",{command:"(exit 137) | tail -2"}],
+  ],"hybrid",false);
+  assert.match(run.toolCalls[2].error!,/20 CPU seconds.*Exit 137/s);
+  assert.equal(run.toolCalls[1].error,undefined);
+  assert.equal(run.toolCalls[1].modelCall,2);
+  assert.match(run.toolCalls[1].previewPath!,/preview-2.png$/);
+  writeFileSync(join(dir,"coding","roof.png"),"overwritten");
+  const data=await collectReplay(dir,[run.id]);
+  assert.equal(data.pictures.length,1);
+  assert.equal(data.runs[0].tools[1].source,"Archived preview");
+  assert.equal(Buffer.from(data.pictures[0].slice(22),"base64").readUInt32BE(16),448);
+  assert.equal(data.runs[0].toolMs,run.toolCalls.reduce((n,t)=>n+t.ms,0));
+  const html=replayHtml(data);
+  assert.doesNotMatch(html,/<script>unsafe/);
+  assert.equal(html.split("</script>").length,2);
+  rmSync(join(dir,run.toolCalls[1].previewPath!));
+  assert.equal((await collectReplay(dir,[run.id])).pictures.length,0);
 });

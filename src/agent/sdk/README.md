@@ -4,6 +4,11 @@ Each command starts in /work with a fresh /tmp. Use Node .mjs, node --test,
 Python stdlib, grep and Git. No network. Save reusable code, tests and brief
 rationale here. A later turn may have a different scene even at the same revision.
 
+Bash uses pipefail. Check the producer if a pipeline fails (head can close
+a pipe early). Each process has 20 CPU seconds and the full command gets
+25 seconds elapsed. For expensive fits, save interim results in /work and
+continue the next batch from the best candidates. Verify the output exists.
+
 - Import `world` directly from `/ash/sdk/index.mjs`. Each new Node process
   reads the current draft. There is no `loadScene` function.
 - /scene/scene.json holds the current draft. Instance origin is the minimum

@@ -223,7 +223,7 @@ TOOL NOTES
 - See the latest two distinct render images and up to three recent tool reference images. Earlier image metadata stays visible. Re-render or read_reference only if needed.
 - run_script: \`code\` is a JS function body ending with \`return s;\`; use \`name\` for new objects, \`objectId\` to replace an existing one; pass \`density\` when not using the default 20; \`seed\` for deterministic randomness.
 - When asked to show, explain or tour a location, inspect render_view of base first. Use focus or eye with target. Offer only useful inspected viewIds with present_view and a reason. No camera movement until opened. Do not present every render. For a requested or consequential spatial match, choose the best corresponding angle, inspect it and present_alignment with the reference, reasoning and any focused question. Style or mood alone rarely needs this.
-- render_view: returns a PNG image you can see. \`of:"draft"\` (default) or \`"base"\` renders the world; \`of:"object", objectId\` renders an object alone. Use view presets (iso/front/right/top/...) or yaw/elevation. For world renders \`target\` and \`clip\` are in metres; for object renders they are local voxels/layers. Prefer 480×360. For photos use eye with photoRef and test focalMm at fixed pose before assuming a geometry error.
+- render_view: returns a PNG image you can see. \`of:"draft"\` (default) or \`"base"\` renders the world; \`of:"object", objectId\` renders an object alone. Use view presets (iso/front/right/top/bottom/...) or yaw/elevation (-90 to 90). For world renders \`target\` and \`clip\` are in metres; for object renders they are local voxels/layers. Prefer 480×360. For photos use eye with photoRef and test focalMm at fixed pose before assuming a geometry error.
 - inspect_object: exact ASCII slice of a layer + stats; useful for debugging thin features or checking colours.
 - annotate_parts: record semantic parts (id, kind, label?, parentId?, local voxel boxes) on an object version; list_parts reads them back.
 - inspect_selection: exact geometry of a user selection group (id/label); optional layer/region ASCII limited to selected voxels.
@@ -1117,6 +1117,9 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
     "render_view",
   ]);
 
+  // Optional flight recording of already verified workspace previews. Never
+  // copy reference uploads, or make recording a condition for a successful tool.
+  let previewBytes=0;
   const executeToolCall = async (tc: ToolCall, targetMessages: ModelMessage[], batchSize:number): Promise<ToolResult> => {
     const name = tc.function.name;
     const rawArgs = tc.function.arguments;
@@ -1218,6 +1221,7 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
     const ms = Date.now() - t0;
     const record: RunRecord["toolCalls"][number] = {
       index: recordedCalls.length + 1,
+      ...(!client.nativeTools && modelCalls.length ? {modelCall:modelCalls.length} : {}),
       name,
       arguments: recordArgs,
       resultText: clipText(result.text, 6000),
@@ -1227,6 +1231,16 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
     if (result.imageDataUrl) {
       const saved = savedRenderPath(result.text);
       if (saved) record.renders = [saved];
+      if (process.env.ASH_RECORD_PREVIEWS==="1" && name==="view_image" &&
+          typeof argsObj?.file==="string" && !argsObj.file.startsWith("/scene/") &&
+          result.imageDataUrl.startsWith("data:image/png;base64,")) {
+        const image=Buffer.from(result.imageDataUrl.slice(22),"base64");
+        if(previewBytes+image.length<=32*1024*1024) {
+          previewBytes+=image.length;
+          try { record.previewPath=store.saveRender(runId,"preview-"+record.index+".png",image); }
+          catch { emit("info","Could not archive workspace preview"); }
+        }
+      }
     }
     recordedCalls.push(record);
     emit(result.error ? "error" : "tool", describeCall(name, argsObj, rawArgs), clipText(result.text.replace(/\s+/g, " "), 140));
@@ -1310,6 +1324,7 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
     }
     const record: RunRecord["toolCalls"][number] = {
       index: recordedCalls.length + 1,
+      ...(!client.nativeTools && modelCalls.length ? {modelCall:modelCalls.length} : {}),
       name: "plan_tasks",
       arguments: recordArgs,
       resultText: clipText(result.text, 6000),
@@ -1849,6 +1864,7 @@ async function runObjectEditTurn(opts: RunAgentTurnOptions): Promise<RunAgentTur
   ): ToolResult => {
     const recordEntry: RunRecord["toolCalls"][number] = {
       index: recordedCalls.length + 1,
+      ...(!client.nativeTools && modelCalls.length ? {modelCall:modelCalls.length} : {}),
       name: recordData.name,
       arguments: recordData.recordArgs,
       resultText: clipText(recordData.result.text, 6000),

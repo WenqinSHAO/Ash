@@ -58,6 +58,10 @@ Keep one reviewable goal per condition. Match the camera, initial scene and prov
 - **Instructions and photographs.** Keep the [observer](RETROSPECTIVE.md#what-should-ash-remember-from-a-player-message) offline until it handles unseen corrections and similar sites. Test whether a later builder uses the right photo and respects a local exception. Preserve the player’s anchor, inferred camera and confirmed position separately. Check that people notice and can correct suggestions before they become active.
 - **Method reuse.** Track finding, reading, adapting and successfully running a program on a different problem. Count independent checks and repeated mistakes. For Native, compare the [calculation guide](tests/calculation-guide-bench.mjs) and [recurrence replay](tests/repetition-bench.mjs) with `npm run eval:history` metrics `calculator.reuse`, `calculator.refinement` and `procedures[].otherRuns`. For Hybrid inspect commands and files, since a Git commit alone cannot show whether a method helped.
 
+## Watching Ash work
+
+Start with [offline replay](CORE_CONTRACT.md#replay-a-run). Check whether a player can locate the first poor fit, identify repeated calculation and distinguish a draft from an accepted result. If useful, stream the same activity and already generated images into an optional live strip. Keep the player’s camera independent. Measure recording bytes and latency before adding new renders or requesting extra model commentary.
+
 ## Steering and parallel work
 
 1. **Stop and resume.** Preserve the last valid checkpoint. Show what stopped and what remains pending. Test during a model call, a shell command, a handoff and submission. Measure time to acknowledge, time to stop and work repeated on resume.
