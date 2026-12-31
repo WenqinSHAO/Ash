@@ -24,6 +24,7 @@ export class SessionWindow {
   peakEstimate=0;
   warnings=0;
   private warned=false;
+  private renewedSeed=0;
   constructor(mode:WindowMode|"pressure",limit=32000){
     if(!Number.isSafeInteger(limit) || limit<32000)throw Error("Invalid working context size.");
     this.mode=mode;
@@ -56,27 +57,30 @@ export class SessionWindow {
     // The provider reports prompt usage after a call. Estimate only the new
     // messages, avoiding double-counting replies or charging base64 as text.
     const delta=JSON.stringify(batch,(key,value)=>key==="image_url" && typeof value==="object"?" ".repeat(3000):value);
-    const projected=Number.isFinite(last?.prompt_tokens)
-      ? last!.prompt_tokens+Math.ceil(Buffer.byteLength(delta)/2.6)
-      : Math.ceil((calls.at(-1)?.requestBytes??0)/2.6)+Math.ceil(Buffer.byteLength(delta)/2.6);
+    const prior=Number.isFinite(last?.prompt_tokens)
+      ? last!.prompt_tokens : Math.ceil((calls.at(-1)?.requestBytes??0)/2.6);
+    const projected=prior+Math.ceil(Buffer.byteLength(delta)/2.6);
     const studio=this.mode==="pressure";
     if(!this.closing)this.peakEstimate=Math.max(this.peakEstimate,projected);
     const pressure=this.mode!=="reference" && projected>=this.limit*(studio ? .85 : .875);
-    // Leave the last chance to submit intact. Avoid repeatedly renewing a
-    // context whose initial request already exceeds the soft threshold.
-    if(studio && !this.closing && (finished || calls.length===0 || this.events.at(-1)?.afterCall===calls.length-1))
-      return remaining;
+    // Always bound a new batch, even on the first reply after renewal or
+    // the final chance to submit. Archive the whole exchange, never half a pair.
+    if(!this.closing && !this.pending && batch.length && (studio || this.mode==="handoff") &&
+        projected>this.limit*.9375) {
+      this.omittedBatch="/scene/history/"+String(calls.length).padStart(3,"0")+".json";
+      messages.splice(messages.length-batch.length,batch.length,{role:"user",content:
+        "Latest tool batch completed and archived in "+this.omittedBatch+". Check it selectively before repeating any actions."});
+      this.cursor=messages.length;
+    }
+    // A large fixed seed won't shrink by requesting the same note again.
+    // A small seed plus a large new result still needs a handoff.
+    const fresh=this.events.at(-1)?.afterCall===calls.length-1;
+    if(fresh)this.renewedSeed=prior;
+    const seedPressure=this.renewedSeed>=this.limit*.85 && (fresh || projected<=this.limit*.9375);
+    if(studio && !this.closing && (finished || !calls.length || seedPressure))return remaining;
     if(this.pending || pressure || this.closing){
       if((studio || this.mode==="handoff") && !this.pending && !this.closing && !finished){
         this.closing=true;
-        // A single large tool response can jump the warning. Keep its full
-        // text on disk and avoid sending an oversized input just to close.
-        if(projected>this.limit*.9375){
-          this.omittedBatch="/scene/history/"+String(calls.length).padStart(3,"0")+".json";
-          messages.splice(messages.length-batch.length,batch.length,{role:"user",content:
-            "Latest tool batch completed and archived in "+this.omittedBatch+". The next session must check it before repeating any actions."});
-          this.cursor=messages.length;
-        }
         if(studio)return "Context pressure. Write ONLY a short continuation for yourself, no tools. Keep it under 1200 characters. Include decisions, unresolved checks, exact file or evidence pointers and next action. Do not repeat scene state. Do not claim completion. "+remaining;
         return "Window pressure. Call handoff alone NOW with a concise continuation note. "+remaining;
       }

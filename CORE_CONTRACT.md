@@ -21,9 +21,9 @@ A player asks for a result and can review a plan or proposal. A **turn** is one 
 | Another tool call | Current draft, working conversation and files | A command gets a fresh shell. The next command sees any staged scene changes. |
 | Context renewal during a direct Hybrid build | Same run, original goal, draft, files, temporary exchanges and deadline | The conversation restarts with a continuation note or recovery notice. |
 | Resume a private draft | Compatible checkpoint, original request, accepted snapshot and project files | A new run starts with a new deadline. The old temporary exchange archive has expired. |
-| Comment on a pending proposal | Accepted base plus the pending changes in the initial draft | A replacement needs submission. [Check the result](docs/REVIEW.md#1-a-correction-can-disappear-after-a-successful-reply) before relying on the reply. |
+| Comment on a pending proposal | Accepted base plus the pending changes in the initial draft | A question requires no card. Changed work gets one submission reminder if budget permits. An unfinished correction leaves the old proposal pending. |
 | Accept, reject or undo | The coding checkout, chat and standing instructions have independent histories | Acceptance changes the scene. Rejection changes review status. Undo selects an earlier accepted revision. Recheck saved assumptions. |
-| Start another approved step | The plan, current accepted scene, linked references, artifacts and project files | A focused run starts. [Drawings currently need special care](docs/REVIEW.md#2-the-planner-can-see-a-drawing-that-the-builder-cannot). |
+| Start another approved step | The plan, current accepted scene, linked references, artifacts and project files | A focused run starts with the plan’s saved drawing and its original camera, even after a split or change of view. |
 
 ### Module responsibilities
 
@@ -72,7 +72,7 @@ The model sees the remaining seconds at the start and on crossing 50%, 75% and 9
 npm run eval:project -- projects/myworld --history
 ```
 
-This offline report groups runs by provider, model, interface and working limits. Compare outcomes, errors, checks and resumes alongside time and tokens. A run with no proposal can be a valid inspection or planning step. A submitted proposal can coexist with a [failed final report](docs/REVIEW.md#5-an-optional-report-can-make-a-submitted-build-look-failed). Check the saved outcome alongside the error count.
+This offline report groups runs by provider, model, interface and working limits. Compare outcomes, errors, checks and resumes alongside time and tokens. A run with no proposal can be a valid inspection or planning step. After submission the optional closing reply can fail. The proposal stays successful. Check `reportWarnings` and `skippedAfterSubmission` separately from failed runs and dispatched tools. Older runs retain their recorded status.
 
 Peak prompt size measures context pressure. Cumulative input can be much larger because each call includes earlier context. In `history[].resources`, `reported` counts observations available for that metric. Cached input, uncached input and output totals exclude incomplete runs. `estimatedUSD` uses the recorded [DeepSeek Flash off-peak and peak rates](https://api-docs.deepseek.com/quick_start/pricing/) for fully measured calls on the official endpoint. It is an estimate, and missing usage is never billed as zero in the report. Raw runs retain individual call measurements and the rate date.
 
@@ -112,7 +112,7 @@ This is the union of tools eligible for ordinary Scene builds and approved execu
 | Native tools | Why the model calls Ash directly |
 |---|---|
 | `bash`, `view_image`, `build_object` | Run an isolated command, return a PNG to the model or stage a model from a DSL file. |
-| `query_scene`, `inspect_object`, `inspect_selection`, `list_parts` | Resolve identities and inspect the scene, an existing model, a player selection or named parts. The initial library and request selection determine availability for this run. |
+| `query_scene`, `inspect_object`, `inspect_selection`, `list_parts` | Resolve identities and inspect the scene, an existing model, a player selection or named parts. Object inspection works on the first newly staged model. Selection inspection requires a selection. |
 | `edit_scene`, `organize_scene`, `annotate_parts` | Stage placement changes, propose regions or collections and record selectable parts against a model version. |
 | `validate_scene`, `render_view`, `present_view`, `submit_proposal` | Check the session draft against its base, inspect a Studio render, offer an inspected **base** view in chat or send a draft for player review. |
 | `scene_lighting` | Inspect fixtures and control the Studio lighting preview. |
@@ -194,7 +194,7 @@ For approved Hybrid steps, Studio points to a possible report immediately before
 
 ### Renewal and recovery
 
-The [window manager](src/agent/session-window.ts) uses the last reported prompt size plus an estimate of new content. It normally warns once near 80% and requests a tool-free note near 85%. A large result can jump the warning. See the [post-renewal edge case](docs/REVIEW.md#3-a-large-first-batch-can-defeat-context-renewal). A continuation asks for decisions, unresolved checks, evidence pointers and the next action. Up to 3,200 characters go inline. A longer note stays in the archive. Run records retain the boundary reason, draft flag and call index.
+The [window manager](src/agent/session-window.ts) uses the last reported prompt size plus an estimate of new content. It normally warns once near 80% and requests a tool-free note near 85%. A large result can jump the warning. Above 93.75%, Ash replaces the complete new batch with a pointer to its archived exchange, including on the first reply after renewal. A large fixed seed alone should not trigger consecutive renewals. A continuation asks for decisions, unresolved checks, evidence pointers and the next action. Up to 3,200 characters go inline. A longer note stays in the archive. Run records retain the boundary reason, draft flag and call index.
 
 The [resource policy](src/agent/resources.ts) applies to regular direct Hybrid builds and execution steps in Studio. The default 20-minute deadline and a stop after three identical consecutive tool failures replace fixed counts of replies, tools, object builds and renders there. Explicit test budgets, study runners, specialized workflows, Native and Codex retain their own limits.
 

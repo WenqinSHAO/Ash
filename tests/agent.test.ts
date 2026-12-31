@@ -1281,7 +1281,8 @@ test("rejected edits in an oversized batch cannot consume the submission reserve
   const result = await runAgentTurn({store,client,userText:"Unit",budgets:{maxToolCalls:1,maxSteps:1}});
   assert.equal(result.run.status,"ok");
   assert.match(result.run.toolCalls[1].error!,/budget reached/);
-  assert.match(result.run.toolCalls[3].error!,/budget reached/);
+  assert.equal(result.run.toolCalls.length,3);
+  assert.deepEqual(result.run.skippedTools,[{id:"3",name:"submit_proposal",modelCall:1}]);
   assert.equal(store.listProposals().length,1);
   assert.equal(loadProposal(store,result.proposalId!).changes.length,1);
 });
@@ -2181,12 +2182,14 @@ test("presentations reuse inspected base views, meter focus and pose without alt
     {name:"render_view",args:{of:"object",objectId:"chair"}},offer(3),
     {name:"edit_scene",args:{ops:[{op:"move",instanceId:"chair#1",at:[1,2,0]}]}},
     {name:"render_view",args:{of:"draft",view:"top"}},offer(4),
+    // Return the temporary draft experiment to its initial position.
+    {name:"edit_scene",args:{ops:[{op:"move",instanceId:"chair#1",at:[.5,.5,0]}]}},
     "Two views."
   ]);
   const result=await runAgentTurn({store,userText:"Show the chair",client});
   const {toolCalls,presentation}=result.run;
   assert.equal(result.error,undefined);
-  assert.deepEqual(toolCalls.map(c=>!!c.error),[true,false,false,true,false,false,true,false,true,false,false,true]);
+  assert.deepEqual(toolCalls.map(c=>!!c.error),[true,false,false,true,false,false,true,false,true,false,false,true,false]);
   assert.equal(presentation?.snapshot,snapshot);
   const [a,b]=presentation!.views;
   assert(a.camera.projection!=="perspective" && b.camera.projection==="perspective");

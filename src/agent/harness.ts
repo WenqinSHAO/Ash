@@ -596,6 +596,18 @@ async function chatStep(client: AgentClient, messages: ModelMessage[], tools: un
   }
 }
 
+function inheritedSketch(store:ProjectStore,plan:PlanRecord|null,retryRun?:string) {
+  if(plan?.request.sketch!==undefined)return plan.request.sketch ?? undefined;
+  // Recover the frame from a pre-pointer plan or a failed request being replanned.
+  const source=plan?.runId ?? retryRun;
+  const run=source ? store.getRun(source) : null;
+  const trace=run?.request.sketch;
+  if(!run || !trace)return;
+  return {...trace,sourceCamera:trace.sourceCamera ?? run.request.viewport,
+    sourceSnapshot:trace.sourceSnapshot ?? run.baseSnapshot,proposalId:trace.proposalId ?? run.request.revisesProposalId,
+    reviewChangeIds:trace.reviewChangeIds ?? run.request.reviewChangeIds};
+}
+
 export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentTurnResult> {
   let checkout:CodingWorkspace|undefined;
   try {
@@ -944,13 +956,25 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
   }
   if (opts.sketch) {
     const {png, ...trace} = opts.sketch;
-    sketch = {...trace, path: store.saveRender(runId,"sketch.png",png)};
+    sketch = {...trace, path:store.saveRender(runId,"sketch.png",png),
+      sourceCamera:trace.sourceCamera ?? opts.viewport,sourceSnapshot:trace.sourceSnapshot ?? baseSnapshot,
+      proposalId:trace.proposalId ?? revisingProposalId,reviewChangeIds:trace.reviewChangeIds ?? opts.reviewChangeIds};
+  } else {
+    sketch=inheritedSketch(store,stepPlan ?? revisingPlan,retry ? history.at(-1)?.runId : undefined);
+  }
+  let sketchText="";
+  if(sketch) {
+    const png=opts.sketch?.png ?? store.readSketch(sketch.path);
     attachedImageParts.push({type:"image_url",image_url:{url:"data:image/png;base64,"+png.toString("base64")}});
-    prompt += "\nPLAYER SKETCH · last image, "+(trace.view==="proposal" ? "After proposal preview" : "accepted scene")+
-      " at the supplied viewport. Orange lines express the user's intent. Read them with the request. "+
-      "They are 2D guidance and leave depth open. Preserve features outside the request. "+
-      "When changing a silhouette, compare the result from this angle before submitting. "+
-      "Strokes [x,y] in 0–1000 from top left, y down: "+JSON.stringify(trace.strokes);
+    sketchText="PLAYER SKETCH · last image, "+(sketch.view==="proposal" ? "After proposal preview" : "accepted scene")+
+      ". Orange lines express the user's intent. They are 2D guidance and leave depth open. "+
+      "Strokes [x,y] in 0–1000 from top left, y down: "+JSON.stringify(sketch.strokes)+
+      "\nOriginal camera (metres): "+JSON.stringify(sketch.sourceCamera ?? "unknown")+
+      "\nDrawing source: "+JSON.stringify({sceneKey:sketch.sceneKey,snapshot:sketch.sourceSnapshot,
+        proposalId:sketch.proposalId,reviewChangeIds:sketch.reviewChangeIds})+
+      ". Current accepted snapshot: "+baseSnapshot+". This saved frame can differ from the current scene and viewport. "+
+      "Compare silhouettes from the original angle. Never transfer pixel positions to a different view.";
+    prompt+="\n"+sketchText;
     sizes.contextBytes=Buffer.byteLength(prompt);
   }
   let userContent: unknown;
@@ -999,7 +1023,6 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
   if(coding) {
     tools=codingTools(tools,coding.sdk,webEnabled);
     if(!selections.length)tools=tools.filter(t=>t.function.name!=="inspect_selection");
-    if(!Object.keys(initialWorld.objects).length)tools=tools.filter(t=>t.function.name!=="inspect_object");
   }
 
   if(opts.studyWindow && (!coding || coding.mode!=="hybrid" || client.nativeTools || !skipPlan))
@@ -1011,10 +1034,11 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
     // Drop large scripts, tool transcripts and images. A failed completion
     // must not be replayed. Keep the scope and access to durable evidence.
     const scope = stepPlan!;
+    const scopeText=JSON.stringify({trigger:splitMode,goal:scope.goal,request:scope.request.text,
+      current:stepSub,brief:briefText(store.loadBrief(),focus),progress:planProgressLines(scope,stepIndex),workspace:workspace!.context()});
     messages.splice(0,messages.length,
       {role:"system",content:"Divide ONLY the specified approved step by calling refine_step alone. No edits. Keep titles brief and instructions under 500 characters. Use read_artifact for earlier findings if needed. Retain all constraints and references. No new scope."},
-      {role:"user",content:JSON.stringify({trigger:splitMode,goal:scope.goal,request:scope.request.text,
-        current:stepSub,brief:briefText(store.loadBrief(),focus),progress:planProgressLines(scope,stepIndex),workspace:workspace!.context()})});
+      {role:"user",content:sketch ? [{type:"text",text:scopeText+"\n"+sketchText},attachedImageParts.at(-1)!] : scopeText});
     tools = tools.filter(t=>["refine_step","read_artifact"].includes(t.function.name));
   }
   if (splitMode) switchToSplit();
@@ -1024,7 +1048,7 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
   const userMessageText =
     stepPlan && stepSub ? `${splitMode ? "Split" : "Run"} plan step ${stepSub.label ?? stepIndex + 1}/${milestoneCount(stepPlan)} · ${stepSub.title}` : opts.userText;
   const userMessage: ChatMessage = {
-    ...(sketch ? {sketch} : {}),
+    ...(opts.sketch && sketch ? {sketch} : {}),
     ...(opts.alignment?{alignment:opts.alignment}:{}),
     ...(workspaceStep ? {workspaceStep} : {}),
     id: userMessageId,
@@ -1057,6 +1081,8 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
   let budgetHint: string | undefined;
   let checkedScope=false;
   let outcomeReminder=false;
+  let correctionReminder=false;
+  const skippedTools:NonNullable<RunRecord["skippedTools"]>=[];
   let nextTimeNotice=0;
   const canSaveNotes=()=>!!stepPlan && !splitMode && !session.hasNewEdits() && !lightPreview && !session.submitted;
   const canStillSplit=()=>splittable && canSaveNotes();
@@ -1286,7 +1312,7 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
       result = { text: "Error: call plan_tasks alone, not together with other tools.", error: true };
     } else if (session.submitted) {
       result = { text: "Error: a proposal was already submitted this turn; plan_tasks cannot be used now.", error: true };
-    } else if(saveScene && session.hasNewEdits()){
+    } else if(session.hasNewEdits()){
       result={text:"Error: a private draft is in progress. Verify and submit it for review before planning more work.",error:true};
     } else if (planCreatedId) {
       result = { text: "Error: a plan was already created this turn; finish with a short message describing it.", error: true };
@@ -1314,6 +1340,7 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
           request: {
             ...(alignment?{alignment}:{}),
             text: requestText,
+            sketch:sketch ?? null,
             ...(modelRefs.length ? { modelRefs } : {}),
             referenceIds: attachedIds,
             ...(selections.length ? { selections } : {}),
@@ -1417,7 +1444,9 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
           nextTimeNotice=elapsed<.5 ? .5 : elapsed<.75 ? .75 : urgent ? Infinity : .9;
         }
       }
-      const remainingTools=flexible && (session.submitted || planCreatedId) ? [] : atToolLimit ? reserveOptions() : window?.closing ? (window.mode==="pressure"?[]:["handoff"]) : undefined;
+      const remainingTools=session.submitted || (flexible && planCreatedId) ? [] :
+        window?.closing ? (window.mode==="pressure"?[]:["handoff"]) :
+        correctionReminder ? ["submit_proposal"] : atToolLimit ? reserveOptions() : undefined;
       const offered = planReason ? planningTools : remainingTools ? tools.filter(t=>remainingTools.includes(t.function.name)) : tools;
       // A real user-role control message keeps the handoff request distinct
       // from untrusted tool output. Do not retain it in the next session.
@@ -1484,6 +1513,15 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
         break;
       }
       answer = (reply?.content ?? "").trim();
+      if(revisingProposal && !session.submitted && !correctionReminder && !planCreatedId &&
+         session.hasNewEdits() && steps<maxSteps && timeLeft()>0 && (!atToolLimit || reserveOptions().includes("submit_proposal"))) {
+        correctionReminder=true;
+        const reminder="The correction has new edits but no replacement proposal. If ready, call submit_proposal alone now. Otherwise explain what is unfinished. The previous proposal remains pending until submission.";
+        if(answer && !client.nativeTools)messages.push({role:"assistant",content:answer});
+        messages.push({role:"user",content:reminder});
+        answer="";
+        continue;
+      }
       if(opts.planStep?.requireOutcome && !session.submitted && !session.hasNewEdits()) {
         // Prose such as “stopped for missing inputs” is never proof of completion.
         if(!outcomeReminder && !atToolLimit && steps<maxSteps) {
@@ -1498,7 +1536,8 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
         error="Notes saved, but the step ended without a final report. Retry to verify the saved work.";
       break;
     }
-    if(flexible && (session.submitted || planCreatedId))break;
+    // A final report is optional. No subsequent model turn may reopen the draft.
+    if(session.submitted || (flexible && planCreatedId))break;
     const normalized = normalizeCalls(calls, String(steps));
     messages.push({
       role: "assistant",
@@ -1506,6 +1545,18 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
       tool_calls: normalized,
     });
     for (const tc of normalized) {
+      // Preserve every call/result pair, including in a mixed response. A
+      // skipped call consumes neither a tool slot nor a repeated-failure strike.
+      if(session.submitted) {
+        const text="Skipped because the proposal was already submitted.";
+        pushToolResult(messages,tc,{text});
+        skippedTools.push({id:tc.id,name:tc.function.name,modelCall:modelCalls.length});
+        continue;
+      }
+      if(correctionReminder && (tc.function.name!=="submit_proposal" || normalized.length!==1)) {
+        error="The correction did not finish with a standalone submission.";
+        break work;
+      }
       if(flexible && timeLeft()<=0){
         stop="time";
         error="Ash reached the request time limit.";
@@ -1527,6 +1578,10 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
           break work;
         }
       }
+    }
+    if(correctionReminder && !session.submitted) {
+      error=recordedCalls.at(-1)?.error ?? "The replacement proposal was not submitted.";
+      break;
     }
     if(stepOutcome) {answer=stepOutcome.summary;break;}
     if(preview) {answer="Review the suggested correction.";break;}
@@ -1588,10 +1643,18 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
 
   const proposal = session.submitted;
   const proposalId = proposal?.id;
-  if (!proposal && !planCreatedId && (stepPlan || saveScene || error || toolCallCount >= maxToolCalls || steps >= maxSteps)
-      && session.hasNewEdits()) {
+  // A proposal is authoritative even if the provider failed to narrate it.
+  const reportWarning=proposal ? error : undefined;
+  if(reportWarning) {
+    emit("info","Proposal saved. Optional report failed.",clipText(reportWarning,200));
+    error=undefined;
+  }
+  if (!proposal && session.hasNewEdits()) {
     if((stepPlan || saveScene) && (!savedChanges || checkpointFailed))checkpoint();
-    error = (error ?? (stepPlan ? "This step ended with unfinished edits." : "The request ended with unfinished edits.")) +
+    error = revisingProposal
+      ? "Unfinished correction. No replacement was saved. Proposal "+revisingProposal.id+" remains pending with its earlier changes."+
+        (error ? " "+error : "")
+      : (error ?? (stepPlan ? "This step ended with unfinished edits." : "The request ended with unfinished edits.")) +
       " No new proposal was saved. " + (savedChanges ?
         (checkpointFailed ? "Unsubmitted draft saved only through an earlier checkpoint. The latest edits could not be saved." :
          "Unsubmitted draft saved privately ("+savedChanges+(savedChanges===1?" change":" changes")+"). "+(stepPlan?"Resume it from this step or retry from the accepted scene.":"Resume the draft from chat.")) :
@@ -1607,7 +1670,7 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
     try {store.clearStepDraft(stepPlan.id)} catch {emit("error","Could not clear obsolete draft")}
   }
   if (!answer) {
-    if (proposal) answer = "I prepared a proposal for your review.";
+    if (proposal) answer = "Proposal ready for review. "+proposal.summary;
     else if (planReason && planCreatedId) {
       const plan = store.getPlan(planCreatedId)!;
       answer = plan.goal + "\nReview the " + plan.subtasks.length + " steps and approve or request changes.";
@@ -1615,9 +1678,7 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
     else if (error) answer = "";
   }
   if (error && !answer) {
-    answer = proposal
-      ? `Proposal submitted, but the agent stopped with an error: ${error}`
-      : `Agent error: ${error}`;
+    answer = `Agent error: ${error}`;
   }
 
   const assistantText = answer || (proposal ? "Proposal submitted for review." : "Done.");
@@ -1677,6 +1738,8 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
     ...(flexible && window ? {resources:{...usageSummary(modelCalls,opts.studioFlashPricing && client.backend==="deepseek-thin" && client.model==="deepseek-flash"),
       windowTokens:window.limit,peakEstimate:window.peakEstimate,warnings:window.warnings,handoffCalls,
       maxMs:maxTotalMs,elapsedMs:Date.now()-startedMs,toolMs:recordedCalls.reduce((n,c)=>n+c.ms,0),stop}} : {}),
+    ...(reportWarning ? {reportWarning} : {}),
+    ...(skippedTools.length ? {skippedTools} : {}),
     ...(stepOutcome ? {stepOutcome} : {}),
     ...(refinement ? {refinement:{reason:refinement.split.reason,children:refinement.split.children,trigger:splitMode ?? "agent"}} : {}),
     ...(planReason ? { planningReason: planReason } : {}),

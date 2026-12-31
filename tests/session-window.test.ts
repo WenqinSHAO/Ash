@@ -239,3 +239,42 @@ test("approved work can find the preceding survey and gets deadline reminders in
   assert.match(prompts[3],/300 seconds/);
   assert.match(prompts[4],/120 seconds.*Close out/);
 });
+
+test("Studio archives oversized first results after renewal, retaining pointers through a second handoff",()=>{
+  const window=new SessionWindow("pressure",32000);
+  const messages=[{role:"system",content:"Test"},{role:"user",content:"Survey"}];
+  const archive=new Map<number,unknown>();
+  const coding={archiveExchange(index:number,batch:unknown){archive.set(index,batch)}} as Parameters<SessionWindow["before"]>[1];
+  const usage:NonNullable<import("../src/store/project.ts").RunRecord["modelCalls"]>=[];
+  const exchange=(prompt_tokens:number,text:string)=>{
+    usage.push({ms:1,images:0,usage:{prompt_tokens}});
+    if(text)messages.push({role:"tool",content:text});
+    return window.before(messages,coding,usage,true,"",false);
+  };
+  window.start(messages,[]);
+  exchange(28000,"small");
+  assert.ok(window.closing);
+  window.handoff("first",1);
+  exchange(29000,"");
+  const huge="x".repeat(90000);
+  exchange(7500,huge);
+  assert.ok(window.closing);
+  assert.ok(JSON.stringify(archive.get(3)).includes(huge));
+  assert.ok(!JSON.stringify(messages).includes(huge));
+  assert.match(messages.at(-1)!.content,/003.json/);
+  window.handoff("second",1);
+  exchange(7600,"");
+  assert.match(messages.at(-1)!.content,/003.json/);
+  assert.equal(window.events.length,2);
+  exchange(7500,"ordinary first batch");
+  assert.equal(window.closing,false);
+  assert.equal(messages.at(-1)?.content,"ordinary first batch");
+  exchange(28100,"small");
+  window.handoff("large seed",1);
+  exchange(28200,"");
+  exchange(28100,"tiny result");
+  exchange(28200,"another small batch");
+  assert.equal(window.closing,false);
+  assert.equal(window.events.length,3);
+  assert.ok(window.peakEstimate>42000);
+});

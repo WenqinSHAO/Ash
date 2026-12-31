@@ -7,6 +7,11 @@ export interface Sketch {
   sceneKey: string;
   view: "accepted" | "proposal";
   path: string;
+  // Coordinates describe this saved frame, independent of the current view.
+  sourceCamera?:import("./selection.ts").SelectionCameraMetres;
+  sourceSnapshot?:string;
+  proposalId?:string;
+  reviewChangeIds?:string[];
 }
 
 // The client supplies only the clean viewport, without overlays. Burn the validated

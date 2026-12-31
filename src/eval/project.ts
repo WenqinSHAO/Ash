@@ -101,6 +101,8 @@ function history(root: string, store: ReturnType<typeof ProjectStore.readOnly>) 
     }
     return { backend:first.backend, model:first.model, context:first.sceneContext?.version ?? "unversioned",
       runs:runs.length, errors:runs.filter(r => r.status === "error").length, outcomes, promotions,
+      reportWarnings:runs.filter(r=>r.reportWarning).length,
+      skippedAfterSubmission:runs.reduce((n,r)=>n+(r.skippedTools?.length ?? 0),0),
       interface:first.codingWorkspace===true?"workspace":first.codingWorkspace||"native",
       resources:resources.length?{
         windowTokens:resources[0].windowTokens,maxMs:resources[0].maxMs,

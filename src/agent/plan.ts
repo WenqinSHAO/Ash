@@ -38,6 +38,8 @@ export interface PlanStepState {
 }
 
 export interface PlanRequestInfo {
+  /** The saved frame is shared by all descendants. Older plans omitted this field. */
+  sketch?:import("./sketch.ts").Sketch | null;
   alignment?:import("./alignment.ts").AlignmentFeedback;
   text: string;
   referenceIds: string[];

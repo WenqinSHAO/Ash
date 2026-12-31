@@ -150,6 +150,10 @@ export interface RunRecord {
   };
   status: "ok" | "error";
   error?: string;
+  /** A durable proposal exists, but its optional closing reply failed. */
+  reportWarning?: string;
+  /** Requested after successful submission. These never reached the dispatcher. */
+  skippedTools?: Array<{id:string;name:string;modelCall:number}>;
   steps: number;
   resources?:ReturnType<typeof import("../agent/resources.ts").usageSummary> & {
     windowTokens:number;peakEstimate:number;warnings:number;maxMs:number;elapsedMs:number;toolMs:number;
@@ -912,6 +916,16 @@ export class ProjectStore {
     const root = path.resolve(this.root);
     if (full !== root && !full.startsWith(root + path.sep)) return null;
     return full;
+  }
+
+  readSketch(rel:string):Buffer {
+    const file=this.resolveProjectFile(rel);
+    if(file && /^renders\/[A-Za-z0-9_-]+\/sketch\.png$/.test(rel) && fs.existsSync(file) &&
+        fs.realpathSync(file)===path.join(fs.realpathSync(this.root),rel) && fs.statSync(file).size<=1024*1024) {
+      const png=fs.readFileSync(file);
+      if(sniffImageMime(png)==="image/png")return png;
+    }
+    throw Error("The original sketch is unavailable. Restore its saved frame or supply a new drawing.");
   }
 
   saveRender(runId: string, name: string, bytes: Buffer): string {

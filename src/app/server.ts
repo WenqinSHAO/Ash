@@ -631,10 +631,8 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
 
   function restoreSketch(sketch:import("../agent/sketch.ts").Sketch){
     const {path:rel,...trace}=sketch;
-    const file=store.resolveProjectFile(rel);
-    if(!file || !/^renders\/[A-Za-z0-9_-]+\/sketch\.png$/.test(rel) || !fs.existsSync(file))
-      throw new HttpError(409,"The original sketch is unavailable.");
-    return {...trace,png:fs.readFileSync(file)};
+    try {return {...trace,png:store.readSketch(rel)}}
+    catch {throw new HttpError(409,"The original sketch is unavailable.")}
   }
 
   function messageContext(body: Record<string, unknown>, proposalId?: string) {
