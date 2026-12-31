@@ -2,7 +2,7 @@
 
 **Evidence through 31 December 2026.** A harness is the software that decides what a model sees, runs its tools and carries work forward. For Ash the hardest part is keeping a player’s intention connected to a particular scene, reference and view while the agent experiments.
 
-**Current choice.** For development use [Hybrid with direct DeepSeek](CORE_CONTRACT.md#use-hybrid-in-studio). The model can write and test programs, Ash controls changes and the player reviews them. Keep the conversation while it fits. Ask for a continuation as pressure rises. The default launch still uses Native. The [code review](docs/REVIEW.md) covers gaps in the current implementation.
+**Current choice.** For development use [Hybrid with direct DeepSeek](CORE_CONTRACT.md#use-hybrid-in-studio). The model can write and test programs, Ash controls changes and the player reviews them. Keep the conversation while it fits. Ask for a continuation as pressure rises. The default launch still uses Native. The [harness review](docs/REVIEW.md) records six failures and the regression tests for their fixes.
 
 ## Three observations behind that choice
 

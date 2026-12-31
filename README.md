@@ -2,7 +2,7 @@
 
 Build voxel worlds with an agent in a local browser studio. Start with a memory, a sketch, a floor plan or a few photos. Ash writes small reproducible object programs, places their results in a private draft and shows changes for review. You decide what to keep and how closely to follow each reference.
 
-[First edit](#make-one-change) · [Working during a build](#while-ash-is-working) · [Code review](docs/REVIEW.md) · [Experiment findings](RETROSPECTIVE.md) · [What’s next](ROADMAP.md)
+[First edit](#make-one-change) · [Working during a build](#while-ash-is-working) · [Plans](#run-a-plan) · [Recovery](#recover-after-a-stop) · [Experiment findings](RETROSPECTIVE.md) · [What’s next](ROADMAP.md)
 
 ## Start here
 
@@ -32,9 +32,14 @@ npm run app -- --project projects/myworld --backend codex
 
 During perspective review, **Look at** turns in place. Walk follows accepted floors. Use Fly to see inside a proposed room. **Diff** shows After during movement and compares pixels at rest. Select removed objects in Before.
 
-For larger builds, ask “Plan first. Show me the main shapes from two sides before adding detail.” Check the plan title and steps. Review each part beside the composer. **Edit step…** beside the composer lets you change the instruction and **Done when** check for a pending, blocked or failed step. Include the relevant photo IDs. Saving starts no model call. You can edit a later step while another runs in the same plan. A resumed draft still contains previous work. Choose **Start fresh** if you want to replace it. **Split step** divides an eligible step before edits.
+## Run a plan
 
-**Waiting for input** keeps later steps on hold. Supply the missing evidence in **Refs** or clarify the instruction, then **Retry**. To repeat a completed check in an active plan, resolve outstanding reviews first. **Reopen step…** queues that check and subsequent unaccepted work again. Skipped steps stay skipped. You cannot reopen across accepted or partly accepted changes or a saved step draft.
+For larger builds, try “Plan first. Show me the main shapes from two sides before adding detail.” Read the steps and review each result beside the composer.
+
+- **Edit step…** changes the instruction and **Done when** check for a pending, blocked or failed step. Include relevant photo IDs. Saving makes no model call. You can edit a later step while another runs in the same plan.
+- **Split step** divides an eligible step before edits. If a step has a saved draft, resuming keeps the previous work. Choose **Start fresh** to replace it.
+- **Waiting for input** holds later steps. Supply the missing evidence in **Refs** or clarify the instruction, then **Retry**.
+- **Reopen step…** repeats a completed check in an active plan and queues subsequent unaccepted work again. Resolve outstanding reviews first. Skipped steps stay skipped. You cannot reopen across accepted or partly accepted changes or a saved step draft.
 
 ## While Ash is working
 
@@ -50,8 +55,14 @@ You can keep exploring the scene. The current build may already have read the ea
 
 - **Sketch** beside Area lets you draw up to four strokes, including over empty sky or a proposal’s After frame. Say what the lines mean. Ash receives the original angle, marked image and stroke coordinates. A sketch leaves the scene unchanged. Plan steps keep that same drawing and its original camera, even if you move the view before running them.
 - Choose **Compare scene** in a reference or send `/compare ref-0005` with your own reference ID. This is inspection only. Open the paired view, correct either side, add missing pairs and send corrections together. Explain what to fix or deliberately keep. Ask for a build separately.
-- For a plan, link separated landmarks to pins or coordinates. Two points give a provisional overlay. Use at least one independent point to check it. Check street identity before trusting a fit. For neighbourhoods, import Overpass JSON with full way geometry in **Refs → ＋ OSM extract**. **Audit** drafts a read-only map check. Reopen a fit with **Refs → Overlay**. With direct DeepSeek, Ash can search public pages, import direct image links and request a small map during execution. Planning and audits only inspect saved evidence. Set `DEEPSEEK_WEB_TOOLS=0` before launch to disable these tools. A new map request sends its bounding box to Overpass. Avoid private locations. Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), ODbL.
+- For a floor plan or map, link separated landmarks to pins or coordinates. Two points give a provisional overlay. Use at least one independent point to check it. Check street identity before trusting a fit.
 - Attach a photo with a pin to record a place. Mention its stable name such as `spot-0017` when adding another angle. A source pin is approximate. Use **View from here** when a photo has a camera estimate. Adjust the eye and lens in Fly and choose **Pin camera** to confirm. Removing that saved view restores the estimate or source position.
+
+### Find a map or use a saved one
+
+Hover over **Assistant** to check source access. With **web + OSM**, direct DeepSeek can search public pages, import direct image links and request a small map during a regular request or a build step. Planning and audits use saved evidence. Set `DEEPSEEK_WEB_TOOLS=0` before launch to disable online research. A new map request sends its bounding box to Overpass. Avoid private locations.
+
+Even with **saved sources only**, you can import Overpass JSON with full way geometry in **Refs → ＋ OSM extract**. **Audit** drafts a read-only map check. Reopen a fit with **Refs → Overlay**. Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), ODbL.
 
 ## Move around
 
@@ -77,13 +88,18 @@ Choose the action again to commit. A copy shares its model. **Delete** removes t
 
 **Projects** creates and switches worlds. `--projects-root` changes the folder listed, `--port` changes the server port. Back up the entire project folder, including its revisions, object blobs, references, chats, runs and workspace. `projects/` is ignored by Git. Treat projects and scripts as trusted local content.
 
-### Recover after a stop
+## Recover after a stop
 
-If a checkpoint is available after a stopped build, choose **Resume private draft** on the original chat request or **Resume step** in a plan. Resume starts a new timed run, restores checkpointed geometry and still requires proposal review. The same accepted snapshot and compatible locks are required. A fresh request starts from accepted geometry. Corrections to a pending proposal keep their existing review flow.
+Check the proposal card first. A submitted proposal stays available even if the final chat reply times out.
 
-### Check the outcome
+| What you see | What to do |
+| --- | --- |
+| A new or revised proposal | Check **After** and review the changes before accepting. |
+| An unfinished correction | The earlier proposal is still pending. Comment on it again to retry. Unsubmitted corrections have no separate checkpoint. |
+| A saved private draft | Choose **Resume private draft** on the original request or **Resume step** in a plan. The accepted scene must still match and locks must be compatible. |
+| A reply without a proposal or checkpoint | A question or inspection can end here. For a stopped build, start a fresh request from the accepted scene. |
 
-A **proposal** is ready for review. A **private draft** can still need work. A **chat reply** can be just an explanation. When asking for a correction, look for a revised proposal and check **After** before accepting. A [known issue](docs/REVIEW.md#1-a-correction-can-disappear-after-a-successful-reply) can leave the earlier proposal unchanged even when the reply says the work is done.
+Resuming starts a new timed run with the saved geometry. You still review the proposal before it changes the accepted scene.
 
 ## Watch a previous build
 
@@ -99,7 +115,7 @@ The report contains private text, code and images. A run can have few pictures e
 | Understand the harness decisions and compare experiments | [Harness retrospective](RETROSPECTIVE.md) |
 | Explore the first projects and tool usage | [First worlds and tool audit](FIRST_WORLDS.md) |
 | Reproduce a comparison or view the saved reports | [Experiment guide](docs/EXPERIMENTS.md) |
-| Check the current branch for known failure cases | [Implementation review](docs/REVIEW.md) |
+| Check regression coverage and remaining limits | [Harness review](docs/REVIEW.md) |
 | Discuss the next experiment | [Roadmap](ROADMAP.md) |
 | Adapt a detailed comparison and modelling prompt | [Cathedral case study](CATHEDRAL.md) |
 | Develop, test or benchmark Ash | [Core contract](CORE_CONTRACT.md) |

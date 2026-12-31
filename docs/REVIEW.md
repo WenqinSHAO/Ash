@@ -1,6 +1,6 @@
 # Code review · 31 December 2026
 
-**All six findings are fixed on the workspace branch.** The original review covered `d417ec4` through `3e5d92c`. Scripted model replies reproduced each issue again on `8c1d485`. The cases below explain how to recognise the failures and what the current harness guarantees. They do not measure how frequently a model encounters them.
+**All six findings were fixed in `3d9fad9`.** The original review covered `d417ec4` through `3e5d92c`. Scripted model replies reproduced each issue again on `8c1d485`. The cases below explain how to recognise the failures and what the current harness guarantees. They do not measure how frequently a model encounters them.
 
 Run the [request and proposal regressions](../tests/harness-robustness.test.ts) and [context renewal tests](../tests/session-window.test.ts) on a Linux host with Bubblewrap.
 
@@ -12,7 +12,7 @@ The [Studio guide](../README.md) explains player controls. The [engineering guid
 
 ## What worked
 
-- **Review isolates changes.** Local simulations operate on a snapshot. Staging uses the session. A pending proposal leaves the accepted world alone. In the failed correction below the original proposal survived. Keep this separation in any repair.
+- **Review isolates changes.** Local simulations operate on a snapshot. Staging uses the session. A pending proposal leaves the accepted world alone. In the failed correction below the original proposal survived. The regression tests preserve this separation.
 - **Recovery has a useful boundary.** [Draft restoration](../src/agent/recovery.ts) checks snapshot identity and locks, then validates saved voxel buffers. [Store writes](../src/store/project.ts) put blobs before the manifest. [Studio tests](../tests/app.test.ts) cover a wrong project, changed snapshot and repeated resume. Keep a new timed run distinct from a renewal inside a run.
 - **The agent can choose the right level of effort.** The [SDK](../src/agent/scene-sdk.mjs) shares placement logic with Ash. Direct tools can stage a simple move without a program. [The extended build test](../tests/resources.test.ts) stages a proposal beyond the former call counts. The acceptance decision remains with the player.
 - **Intent has an owner.** [Instruction changes](../src/agent/context.ts) validate scope and source quotes, keep suggestions inactive and check the target again on replacement. Exact words still leave duration and intent open to interpretation.
@@ -56,6 +56,7 @@ The initial empty library removed `inspect_object` for the whole turn. Staging a
 ## Measurement and review limits
 
 - At the original review, TypeScript and all **274** repository tests passed with no skips on Node 24.16.0. The reproductions above used temporary fixtures and scripted responses outside the suite. They establish possible failures. Their frequency in ordinary builds remains unknown.
+- After the fixes in `3d9fad9`, all **297** tests passed with no skips. TypeScript and the Studio browser test on disposable projects also passed.
 - Recounting the 48 saved [Quay builds](../RETROSPECTIVE.md#does-solving-the-survey-first-pay-for-itself) reproduced the reported exact and checked counts, calls, input and output with the note writer charged to each note strategy. The [scorer](../src/eval/choice.ts) checks eye positions and the presence of two numbers. It cannot tell whether the camera faced the subject or the counts were assigned to the right sides. Keep independent geometry scoring and add a view check before comparing review quality.
 - Scope was the changed harness and its integration points. No live player session, provider traffic, new renderer benchmark or comprehensive security audit was part of this review.
 

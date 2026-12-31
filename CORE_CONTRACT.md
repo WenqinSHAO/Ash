@@ -2,7 +2,7 @@
 
 Keep player instructions in the [Studio guide](README.md), open questions in the [roadmap](ROADMAP.md) and dated results in the [retrospective](RETROSPECTIVE.md). This page records invariants that cross module boundaries. When changing a limit or tool, update its implementation, model-facing description and tests together. Avoid maintaining a second tool schema here.
 
-[Launch settings](#use-hybrid-in-studio) · [Request lifecycle](#what-changes-on-a-turn) · [Hybrid tool catalogue](#hybrid-native-tool-catalogue) · [Core SDK](#core-sdk-exports) · [Memory](#which-memory-to-use) · [Verification](#reproduce-a-result) · [Known failures](docs/REVIEW.md)
+[Launch settings](#use-hybrid-in-studio) · [Request lifecycle](#what-changes-on-a-turn) · [Hybrid tool catalogue](#hybrid-native-tool-catalogue) · [Core SDK](#core-sdk-exports) · [Memory](#which-memory-to-use) · [Verification](#reproduce-a-result) · [Regression cases](docs/REVIEW.md)
 
 ## What owns the world
 
@@ -124,7 +124,7 @@ This is the union of tools eligible for ordinary Scene builds and approved execu
 
 **SDK-first subset.** The eligible tools are `bash`, `view_image`, `build_object`, `read_reference`, `render_view`, `edit_scene`, `submit_proposal`, `plan_tasks`, `refine_step` and `read_artifact`.
 
-Planning-only turns, reference inspection, step splitting and the object editor have specialized menus. Only execution can acquire new evidence. If a Studio step returns prose alone without edits, Ash asks once for a structured outcome. Unconfirmed steps remain blocked. When a player reopens a check, earlier runs remain in history. Their artifacts become stale even if the scene snapshot is unchanged. Studio renews under pressure with a tool-free note. The voluntary `handoff` tool belongs only to a [context study](RETROSPECTIVE.md#prepare-a-continuation-when-a-restart-is-unavoidable).
+Planning-only turns, reference inspection, step splitting and the object editor have specialized menus. Direct DeepSeek can acquire new evidence during ordinary Studio requests and build steps when web tools are enabled. Bash stays offline. Planning and map audits use saved sources. If a Studio step returns prose alone without edits, Ash asks once for a structured outcome. Unconfirmed steps remain blocked. When a player reopens a check, earlier runs remain in history. Their artifacts become stale even if the scene snapshot is unchanged. Studio renews under pressure with a tool-free note. The voluntary `handoff` tool belongs only to a [context study](RETROSPECTIVE.md#prepare-a-continuation-when-a-restart-is-unavoidable).
 
 File tools accept paths relative to `/work` or absolute paths inside it. The read-only import sandbox resolves symlinks. Parent traversal and targets outside the checkout fail. For a generated preview, `view_image` accepts non-interlaced 8-bit RGB or RGBA PNG up to 1024 × 1024 and 2 MiB. Its other inputs are reference files under `/scene/refs` and the current run’s render paths.
 
@@ -179,7 +179,7 @@ The distinction also applies to names. `measure` as a Native tool takes tool arg
 
 ### Where to look in Hybrid
 
-The [Studio launch](#use-hybrid-in-studio) builds read-only indexes at first shell access. They last for this run. They omit raw run logs and prior voxel arrays. A program can query the following evidence without loading all of it into the prompt.
+The [Studio launch](#use-hybrid-in-studio) builds read-only indexes at first shell access. Chat, revision and instruction indexes stay fixed for that run. Native image imports refresh the reference index on the next shell command. The indexes omit raw run logs and prior voxel arrays. A program can query the following evidence without loading all of it into the prompt.
 
 | Question | Source | Limitation |
 |---|---|---|
