@@ -1,5 +1,7 @@
 // A review lives beside the scene. The main viewport never changes camera.
 // Keep the exact frame for each drawing even while the player compares angles.
+import { STUDIO_FAR_M } from "/camera.js";
+
 function element(tag,text,cls) {
   const e=document.createElement(tag);
   if(text)e.textContent=text;
@@ -25,7 +27,7 @@ function renderURL(id,item,view,c) {
   if(view==="only")q.set("reviewId",item);
   if(view==="previous")q.set("previous","1");
   const extra=c.projection==="perspective" ?
-    {projection:"perspective",eye:c.eyeMetres,pitch:c.pitch,fov:c.fov,near:.03,far:300} :
+    {projection:"perspective",eye:c.eyeMetres,pitch:c.pitch,fov:c.fov,near:.03,far:c.farMetres??STUDIO_FAR_M} :
     {center:c.centerMetres,scale:c.scalePxPerM,elevation:c.elevation,clip:c.clipMetres};
   for(const [k,v] of Object.entries(extra))if(v!=null)q.set(k,v);
   return "/api/render?"+q;

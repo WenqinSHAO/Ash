@@ -3,6 +3,7 @@
 // so semantic snapping (snappedParts) can layer on later without losing the
 // exact geometry the user pointed at.
 
+import { STUDIO_FAR_M, ILLUSTRATED_FAR_M } from "../core/camera.ts";
 import { groupSummaries } from "../core/groups.ts";
 import { instanceBoundsMetres } from "../core/spatial.ts";
 import { instanceScale, type AABB, type World } from "../core/model.ts";
@@ -41,6 +42,8 @@ export interface PickCameraMetres {
 }
 
 export interface PerspectivePickCameraMetres {
+  /** Omitted for the original 300 m viewing range. */
+  farMetres?: number;
   projection: "perspective";
   eyeMetres: [number, number, number];
   yaw: number;
@@ -163,7 +166,10 @@ export function validateSelectionCameraMetres(v: unknown): SelectionCameraMetres
     if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 || width > 8192 || height > 8192) {
       throw new Error("camera.width/height must be positive integers within 8192");
     }
-    return { projection: "perspective", eyeMetres, yaw, pitch, fov, width, height };
+    const farMetres = v.farMetres === undefined ? STUDIO_FAR_M : num(v.farMetres,"camera.farMetres");
+    if (farMetres<=.03 || farMetres>ILLUSTRATED_FAR_M) throw Error("Camera range must be above 0.03 and at most 1600 metres");
+    return { projection: "perspective", eyeMetres, yaw, pitch, fov, width, height,
+      ...(farMetres===STUDIO_FAR_M ? {} : {farMetres}) };
   }
   return validateCameraMetres(v);
 }
@@ -184,7 +190,7 @@ export function pickWithSelectionCamera(
       pitch: camera.pitch,
       fov: camera.fov,
       near: 0.03 / mpu,
-      far: 300 / mpu,
+      far: (camera.farMetres ?? STUDIO_FAR_M) / mpu,
       width: camera.width,
       height: camera.height,
     };

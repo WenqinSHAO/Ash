@@ -1,13 +1,13 @@
 # What should Ash try next?
 
-**1 January 2027 · Proposed order for discussion.** Ash should help someone who can recognise a shape but cannot yet describe it. Let them see an interpretation early, correct it while it is cheap and keep a world worth exploring. The next test is whether a player can change the direction of a build before Ash spends ten minutes on the wrong thing.
+**2 January 2027 · Proposed order for discussion.** Ash should help someone who can recognise a shape but cannot yet describe it. Let them see an interpretation early, correct it while it is cheap and keep a world worth exploring. The next test is whether a player can change the direction of a build before Ash spends ten minutes on the wrong thing.
 
 | Order | Player experience | First test |
 |---|---|---|
 | 1 | [See and steer a build](#watching-ash-work) | Test [Stop and guidance](#steering-and-parallel-work) during real builds. Carry the useful view into review. |
 | Alongside 1 | [Waste less work](#stabilize-the-current-build) | Separate provider cache misses, repeated computation and time waiting. Check summary quality and image retention on real builds. |
 | 2 | [Learn by shaping](#help-the-player-describe-a-shape) | Turn ordinary language into one editable visual choice. Use linked drawings when several views matter. |
-| Early art study | [Find a distinctive look](#what-can-voxels-do-for-the-picture) | Review [line weight](docs/EXPERIMENTS.md#line-and-volume) and [distance in motion](docs/EXPERIMENTS.md#distance-colour-and-motion). Profile cheaper distant rendering. |
+| Live art test | [Refine Illustrated](#what-can-voxels-do-for-the-picture) | Check motion, distance and line weight during real [Studio use](README.md#try-an-illustrated-view). |
 | After these tests | [Reuse across tasks](#experiments-that-could-change-the-harness) and [try other ways to build](#deferred-comparison-of-modelling-approaches) | Test stale evidence, a separate survey worker, shape helpers and mesh import individually. |
 
 This page is the active queue. The [Studio guide](README.md) describes available controls, the [review](docs/REVIEW.md) records the fixes and the [retrospective](RETROSPECTIVE.md) explains the experiments. Keep [Hybrid](CORE_CONTRACT.md#hybrid-tools-and-sdk-functions) with direct DeepSeek as the working comparison. The normal launch still uses Native.
@@ -93,7 +93,9 @@ Treat acceptance as permission to keep building. Preserve explicit “keep this�
 4. [Distance and motion](docs/EXPERIMENTS.md#distance-colour-and-motion). The 300 m walk limit cuts through Saint-Louis. Longer rays with layered colour preserve its skyline. Grouping distant details reduced large brightness jumps on four tracks at additional CPU cost.
 5. [Contour colour](docs/EXPERIMENTS.md#contour-colour). The preferred combination is D3 Print with D Layers at distance. The follow-up varies stroke colour and opacity independently. It softened tree crowns while keeping most of the contrast on narrow rails.
 
-**Next decision.** Compare softened contours in sun and shade, especially overlapping crowns. Profile a cheaper distant pass against full rays before attempting live navigation. Check skyline continuity, narrow rails and switching between levels of detail. Preserve neutral geometry inspection.
+**In Studio.** [Light → Illustrated](README.md#try-an-illustrated-view) combines D3 Print, D Layers and D Both. It keeps both contour adaptations during movement and reduces the preview resolution. [Measured costs and gallery checks](docs/EXPERIMENTS.md#illustrated-in-studio) give a baseline.
+
+**Next decision.** Check how thin rails, tree crowns and distant roofs read across movement, rest and PNG export. Test fewer distant samples if movement feels slow. Check for skyline jumps and disappearing foreground wires before changing the current full ray range.
 
 **What would change the architecture?** If the screen treatment works just as well, keep it portable. A mesh can also carry surface marks. The important comparison is how easily an author can place, revise and keep a mark over several views. If shapes are expensive to author, compare [profiles and mesh conversion](#deferred-comparison-of-modelling-approaches) at equal voxel density. If rendering is slow, profile a cached surface mesh derived from the same cells before considering an engine change. These decisions are independent.
 

@@ -208,7 +208,7 @@ In the Saint-Louis step 7 study, the tower crown and belfry share an inspected v
 
 **Question.** How much of a distinctive picture can come from the finished image, how much needs scene depth, and what extra value does direct access to cells provide? This is an offline CPU study. It leaves Studio, proposal previews, agent renders and the saved scene unchanged.
 
-From the experiment checkout, pass the directory containing your projects and a separate output directory. With the rendering worktree in `/tmp`, for example, use the following command.
+Run from the checkout with your projects directory and a separate output directory. The [live treatment](#illustrated-in-studio) follows the final contour study.
 
 ```bash
 npm run study:render -- "$HOME/ash/projects" "$HOME/ash/out/illustration"
@@ -359,4 +359,28 @@ Open `index.html`. Use **3× detail** on Plane trees, then **Compare** to slide 
 
 **How it works.** The [contour pass](../src/core/contours.ts) estimates a shaded swatch from the voxel’s pigment, sky fill and local lit colour. Direct light can lift the line and reduce its opacity. The swatch is an artistic estimate. It needs no additional shadow rays. At a silhouette only one face may be visible, so the pass checks for extended planes meeting in the underlying voxel grid. It preserves crease accents and favours stronger ink at corners, on sparse rods and across similarly coloured overlapping forms. No tree or building labels are needed.
 
-**Reading the numbers.** The contrast probes cover each entire placement, including the trunk and overlapping silhouettes. Reduced contrast is desirable for some edges only. D retained the wall gradient and most of the rack contrast. On Plane trees the share of matched faces with large brightness jumps fell from 0.76% to 0.45%. On the dome it fell from 0.86% to 0.58%. These are motion diagnostics, not preference scores. The estimates depend on local cell counts and projected scale. Compare more densities and lighting conditions before adopting them for live use.
+**Reading the numbers.** The contrast probes cover each entire placement, including the trunk and overlapping silhouettes. Reduced contrast is desirable for some edges only. D retained the wall gradient and most of the rack contrast. On Plane trees the share of matched faces with large brightness jumps fell from 0.76% to 0.45%. On the dome it fell from 0.86% to 0.58%. These are motion diagnostics, not preference scores. The estimates depend on local cell counts and projected scale. The live test should include a range of densities and lighting conditions.
+
+### Illustrated in Studio
+
+**Decision, 2 January 2027.** Choose **Light → Illustrated** for the [live treatment](../src/core/print.ts). It combines D3 Print with D Both on contours and D Layers in daylight perspective views with a visible sky. Orbit uses a fixed pixel footprint and parallel rays for contact shadows. Its depth starts at the front of the scene bounds, so it has no perspective distance fade. The player can save the look per scene or camera.
+
+**Check the picture.** Keep a copy of the contour gallery from the previous section. Run these commands from the same checkout as the projects, passing different paths if needed. The checker reads the saved project revisions, lighting and gallery files locally.
+
+```bash
+node tests/studio-print.mjs projects out/contours
+node tests/studio-print.mjs --time projects out/contours
+```
+
+All 65 Studio renderer PNGs at 448 × 280 matched the saved D images byte for byte, including the moving sun. This checks the renderer at identical camera settings. The [browser test](../tests/studio-browser.mjs) checks the controls, scene reload, switching between Diff and After, portrait capture and lighting adjustments. The [fixture tests](../tests/studio-illustrated.test.ts) cover clipping, top and low angles, transparent exports and picking beyond 300 m.
+
+**Check the cost.** Each entry is the median time in milliseconds for **Lit / Illustrated**, including PNG encoding. The benchmark warms the face cache once per setting, then takes seven measurements, or three for full Orbit. Perspective follows the first seven positions of each track. Orbit fits the whole project at 35° elevation and rotates one degree per frame. The city rows share the same orbit route under different lighting. These measurements exclude project loading, worker messaging, HTTP and browser display.
+
+| Shot | Moving perspective | Still perspective | Moving Orbit | Still Orbit |
+|---|---:|---:|---:|---:|
+| Plane trees | 46 / 66 | 203 / 329 | 92 / 67 | 278 / 459 |
+| In the shade | 54 / 59 | 232 / 451 | 81 / 54 | 289 / 471 |
+| Dome & skyline | 34 / 47 | 192 / 406 | 105 / 55 | 330 / 632 |
+| Lamp by the window | 50 / 55 | 288 / 400 | 72 / 75 | 224 / 469 |
+
+**Trade-off.** Both modes settle at 480 × 300 in this perspective test and 800 × 600 in Orbit. Illustrated takes longer at these resolutions. During movement the full ink treatment stays active at 160 × 100 against Lit’s 200 × 125, or 240 × 180 against 400 × 300 in Orbit. This reduces preview detail. The orbit speedup on the city comes from rendering fewer pixels. Perspective also compares different draw distances, 300 m for Lit and 1,600 m for Illustrated. Use the contour study above to isolate the cost of adapting strokes.

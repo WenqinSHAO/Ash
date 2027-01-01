@@ -33,7 +33,7 @@ import {
   type World,
   type Yaw,
 } from "../core/model.ts";
-import { CAMERA_PRESET_NAMES, CAMERA_PRESETS, cameraBasis, verticalFov, equivalentLens } from "../core/camera.ts";
+import { STUDIO_FAR_M, CAMERA_PRESET_NAMES, CAMERA_PRESETS, cameraBasis, verticalFov, equivalentLens } from "../core/camera.ts";
 import { boxesWorldBoundsMetres, partVolume, validatePartInputs, type SemanticPart } from "../core/semantic.ts";
 import { reviewCamera } from "./review-camera.ts";
 import { renderObject, renderWorld } from "../core/render.ts";
@@ -448,7 +448,7 @@ export class TurnSession {
         const fov=typeof args.focalMm==="number"?verticalFov(args.focalMm,aspect):args.fov??70;
         result=renderWorld(world,{lighting,size,perspective:{
           eye:eye.map(v=>this.fromMetres(v)) as [number,number,number],yaw:heading,pitch,fov,
-          near:this.fromMetres(.03),far:this.fromMetres(300)}});
+          near:this.fromMetres(.03),far:this.fromMetres(STUDIO_FAR_M)}});
         metaText={of,eye,yaw:result.meta.yaw,pitch,fov,focalMm:+equivalentLens(fov,aspect).toFixed(2),opaquePixels:result.meta.opaquePixels};
       } else if (args.camera !== undefined) {
         const cam = inputCamera;
@@ -462,7 +462,7 @@ export class TurnSession {
         if (cam.projection === "perspective") {
           result = renderWorld(world, { lighting, size, perspective: {
             eye: cam.eyeMetres.map(v => this.fromMetres(v)) as [number, number, number],
-            yaw: cam.yaw, pitch: cam.pitch, fov: cam.fov, near: this.fromMetres(0.03), far: this.fromMetres(300),
+            yaw: cam.yaw, pitch: cam.pitch, fov: cam.fov, near: this.fromMetres(0.03), far: this.fromMetres(cam.farMetres ?? STUDIO_FAR_M),
           } });
         } else {
           result = renderWorld(world, { lighting, size, camera: {

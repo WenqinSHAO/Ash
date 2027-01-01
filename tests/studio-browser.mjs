@@ -775,12 +775,22 @@ try {
   assert.equal(hasClearPixel(clearPng),true);
   assert.equal(app.store.listViews()[0].lighting.environment.visible,true);
   fs.renameSync(path.join(tmp,second),path.join(tmp,"second-shot.bin"));
+  // Illustrated keeps the same camera and single-sample strokes, even when
+  // the previous look used smoothing and the export removes the backdrop.
+  await click("#lightButton");
+  await click("#illustrated");
+  await until("vpStats.innerText.includes('illustrated + lamp') && !vpStats.innerText.includes('smooth')");
+  assert.ok(await run("smoothEdges.disabled && smoothPng.disabled && !inkHelp.hidden"));
+  await click('[data-tab="views"]');
   await run("viewAspect.value='9:16';viewAspect.dispatchEvent(new Event('change'));viewLens.value=32;viewLens.dispatchEvent(new Event('change'))");
   await until("vpCanvas.width===270 && vpCanvas.height===480 && Number(viewLens.value)===32");
   await run("viewName.value='Portrait'; saveView.click()");
   await until("savedViews.querySelectorAll('.open-view').length===3");
   const portrait=app.store.listViews()[2];
   assert.deepEqual(portrait.camera.eyeMetres,saved.camera.eyeMetres);
+  assert.equal(portrait.lighting.illustrated,true);
+  assert.equal(portrait.camera.farMetres,1600);
+  assert.equal(portrait.quality,undefined);
   await click(".open-view");
   await until("vpCanvas.width===480 && vpCanvas.height===360");
   await click("#savedViews > div:nth-child(3) .open-view");
@@ -793,6 +803,14 @@ try {
   const portraitMeta=JSON.parse(portraitPng.toString("utf8",49,41+portraitPng.readUInt32BE(33)));
   assert.ok(Math.abs(portraitMeta.focalMm-32)<.001);
   assert.deepEqual(portraitMeta.eyeMetres,saved.camera.eyeMetres);
+  assert.equal(portraitMeta.farMetres,1600);
+  assert.equal(portraitMeta.lighting.illustrated,true);
+  assert.equal(portraitMeta.transparent,true);
+  assert.equal(portraitMeta.quality,undefined);
+  await click("#reviewDiff");
+  await until("vpStats.innerText.includes('pixel diff') && !vpStats.innerText.includes('illustrated')");
+  await click("#reviewAfter");
+  await until("vpStats.innerText.includes('illustrated + lamp') && vpCanvas.width===270");
   await click(".open-view");
   await until("vpCanvas.width===480 && vpCanvas.height===360");
 
@@ -874,12 +892,14 @@ try {
     fs.writeFileSync(path.join(process.env.ASH_VIEW_TEST_SHOTS,"fixtures.png"),Buffer.from(shot.data,"base64"));
   }
   await click("#lightButton");
+  await click("#illustrated");
+  await until("vpStats.innerText.includes('illustrated + 128 lights')");
   await click("#saveSceneLight");
   await waitFor(()=>app.store.loadSceneLight().version===2,"scene lighting saved");
   assert.equal(app.store.loadSceneLight().lighting.lamps.length,128);
   await send("Page.reload",{ignoreCache:true});
   await sleep(350);
-  await until("document.getElementById('vpStats')?.innerText.includes('128 lights')");
+  await until("document.getElementById('vpStats')?.innerText.includes('illustrated + 128 lights')");
   // Stats reserve one line even when coordinates grow or the light count changes.
   for (const width of [1440,1024,890]) {
     await send("Emulation.setDeviceMetricsOverride",{width,height:720,deviceScaleFactor:1,mobile:false});
@@ -902,7 +922,7 @@ try {
   await click("#sendBtn");
   await until("document.querySelector('.light-preview')");
   await click(".light-preview");
-  await until("fixtureCount.innerText.startsWith('0 / 128') && vpStats.innerText.endsWith(' · lit')");
+  await until("fixtureCount.innerText.startsWith('0 / 128') && vpStats.innerText.endsWith(' · illustrated')");
   assert.equal(app.store.loadSceneLight().version,2);
   await click(".light-preview");
   await until("vpStats.innerText.includes('128 lights')");
@@ -937,7 +957,7 @@ try {
   assert.deepEqual(find("post-127").origin,[63500,0,0]);
   await click("#frameSelection");
   await until("vpCanvas.width===800 && vpStats.innerText.includes('800×600')");
-  await sleep(450);
+  await until("vpCanvas.getAttribute('aria-busy')==='false'");
   await click("#placementActions [data-action=move]");
   const centre = await run("(()=>{const r=vpCanvas.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()");
   async function dragOffset(dx,dy,modifiers=0,start=centre) {
@@ -1004,8 +1024,7 @@ try {
   await until("vpCanvas.width===480 && "+flyYaw+"!=="+JSON.stringify(prevYaw));
   assert.deepEqual(await offsets(),raised);
   await click("#frameSelection");
-  await until("!heightHandle.hidden && vpCanvas.width===480");
-  await sleep(350);
+  await until("!heightHandle.hidden && vpCanvas.width===480 && vpCanvas.getAttribute('aria-busy')==='false'");
   const flyCentre = await run("(()=>{const r=vpCanvas.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()");
   await send("Input.dispatchMouseEvent",{type:"mouseMoved",...flyCentre});
   assert.ok(await run("vpCanvas.classList.contains('placing')"));
@@ -1198,7 +1217,7 @@ try {
   await click(".vr-outcome");
   await until("visualReview.innerText.includes('Previous proposal') && visualReview.querySelectorAll('canvas').length===2");
   assert.deepEqual(errors,[]);
-  console.log("Studio passed · live updates, preview, guidance, Stop, concurrent link save, History, Scene groups, minimap, Fly and Walk travel, photo location confirmation, command completion, mentions, scene and scoped After sketches, lens and aspect controls, reference camera, resume private draft, OSM import, feature pick, read-only map overlay, reference geometry, scene picker, pin links, inline correction, comparison, search, reuse, citations, suggestions, move, copy, delete, drag, snap, contacts, collisions, undo, redo, brief, plan, Walk/Fly, time of day, opaque and transparent sky exports, lighting, lamp, fixture batch, agent lighting preview, stable stats, smoothing, bookmarks, overlay, PNG, scoped comment, multi-edit visual revision, picks, separate outlines, item comparison, accept, reject, step progression");
+  console.log("Studio passed · live updates, preview, guidance, Stop, concurrent link save, History, Scene groups, minimap, Fly and Walk travel, photo location confirmation, command completion, mentions, scene and scoped After sketches, lens and aspect controls, reference camera, resume private draft, OSM import, feature pick, read-only map overlay, reference geometry, scene picker, pin links, inline correction, comparison, search, reuse, citations, suggestions, move, copy, delete, drag, snap, contacts, collisions, undo, redo, brief, plan, Walk/Fly, time of day, Illustrated, opaque and transparent sky exports, lighting, lamp, fixture batch, agent lighting preview, stable stats, smoothing, bookmarks, overlay, PNG, scoped comment, multi-edit visual revision, picks, separate outlines, item comparison, accept, reject, step progression");
 } finally {
   releaseBuild();
   ws?.close();

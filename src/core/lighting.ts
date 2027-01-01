@@ -18,6 +18,8 @@ export interface Lamp {
   power: number;
 }
 export interface Lighting {
+  /** Optional Studio display treatment, saved with the look. */
+  illustrated?: boolean;
   environment?: Environment;
   bounce?: number;
   ceilings?: boolean;
@@ -40,12 +42,16 @@ export function validateLighting(value: unknown): Lighting {
     return typeof s === "string" && s.length > 0 && s.length <= 160 && !/[\x00-\x1f]/.test(s);
   }
   if (!value || typeof value !== "object") throw Error("Expected lighting settings");
-  const {sky,sun,azimuth,elevation,haze,shadows,lamp,lamps,rules,environment,bounce,ceilings} = value as Lighting;
+  const {sky,sun,azimuth,elevation,haze,shadows,lamp,lamps,rules,environment,bounce,ceilings,illustrated} = value as Lighting;
   if (!range(sky,0,1.5) || !range(sun,0,1.5) || !range(azimuth,0,360) ||
       !range(elevation,5,90) || !range(haze,0,1) || typeof shadows !== "boolean") {
     throw Error("Invalid sky, sun or haze settings");
   }
   const settings: Lighting = {sky,sun,azimuth,elevation,haze,shadows};
+  if (illustrated !== undefined) {
+    if (typeof illustrated !== "boolean") throw Error("Expected a boolean illustrated setting");
+    if (illustrated) settings.illustrated = true;
+  }
   if (bounce !== undefined) {
     if (!range(bounce,0,2)) throw Error("Indoor bounce must be between 0 and 2");
     settings.bounce = bounce;

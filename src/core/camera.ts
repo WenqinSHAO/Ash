@@ -87,6 +87,10 @@ export function cameraBasis(yawDeg: number, elevationDeg: number): CameraBasis {
 
 // --- perspective / walkthrough camera --------------------------------------
 
+// Studio and its pick rays must share the same clipping plane.
+export const STUDIO_FAR_M = 300;
+export const ILLUSTRATED_FAR_M = 1600;
+
 export const DEFAULT_PERSPECTIVE_FOV = 70;
 
 export interface PerspectiveCameraSpec {

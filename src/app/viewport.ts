@@ -4,13 +4,42 @@ import { parentPort, Worker, workerData } from "node:worker_threads";
 import type { World } from "../core/model.ts";
 import { rgba, red, green, blue } from "../core/color.ts";
 import { encodePng } from "../core/png.ts";
-import { rendererForSnapshot, renderWorld, type RenderMeta, type RenderOptions } from "../core/render.ts";
+import { materialPigment } from "../core/illustration.ts";
+import { surfaceBuffer } from "../core/lighting.ts";
+import { printFrame } from "../core/print.ts";
+import { rendererForSnapshot, renderWorld, validateSize, type RenderMeta, type RenderOptions } from "../core/render.ts";
+
+type StudioOptions = RenderOptions & { transparent?: boolean };
+
+// Keep one face cache per snapshot. Switching pigments invalidates it, but
+// camera and resolution changes (including a PNG capture) reuse it.
+export function rendererForStudio(world: World) {
+  let illustrated = false;
+  let render = rendererForSnapshot(world);
+  return (options: StudioOptions = {}) => {
+    const light = options.lighting;
+    if (illustrated !== !!light?.illustrated) {
+      illustrated = !!light?.illustrated;
+      render = rendererForSnapshot(world, illustrated ? materialPigment : undefined);
+    }
+    if (!light?.illustrated) return render(options);
+    const [w,h] = validateSize(options.size);
+    const surfaces = {...surfaceBuffer(w,h),incident:new Uint8Array(w*h)};
+    const raw = render({...options,quality:undefined,surfaces});
+    const frame = printFrame(raw,surfaces,world,light);
+    // Remove the backdrop last. Distant subjects keep their sky tint.
+    if (options.transparent) {
+      for (let i=0;i<w*h;i++) if (!surfaces.instance[i]) frame.pixels[i]=0;
+    }
+    return frame;
+  };
+}
 
 interface Job {
   id: number;
   world?: World;
   before?: World;
-  options: RenderOptions;
+  options: StudioOptions;
 }
 interface Frame {
   width: number;
@@ -52,12 +81,12 @@ export function renderComparison(after: World, before: World, options: RenderOpt
 
 const port = parentPort;
 if (port && workerData?.ashViewport) {
-  let render: ReturnType<typeof rendererForSnapshot> | undefined;
+  let render: ReturnType<typeof rendererForStudio> | undefined;
   port.on("message", ({ id, world, options, before }: Job) => {
     try {
       if (world) {
         render = undefined;
-        render = before ? (opts = {}) => renderComparison(world,before,opts) : rendererForSnapshot(world);
+        render = before ? (opts = {}) => renderComparison(world,before,opts) : rendererForStudio(world);
       }
       if (!render) throw new Error("Missing viewport snapshot");
       const image = render(options);
@@ -96,7 +125,7 @@ export class ViewportRenderer {
     return worker;
   }
 
-  async render(key: string, world: World, options: RenderOptions, before?: World): Promise<Frame> {
+  async render(key: string, world: World, options: StudioOptions, before?: World): Promise<Frame> {
     if (this.jobs.size >= 8) throw new Error("Viewport queue full. Retry in a moment.");
     if (before) key += "|diff";
     const worker = this.worker ?? this.start();

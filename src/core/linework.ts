@@ -1,6 +1,6 @@
-// Display-only line study. Stroke ownership is on the visible foreground
+// Display-only linework. Stroke ownership is on the visible foreground
 // surface. Never expand into the sky or paint through another placement.
-import {perspectiveBasis} from "./camera.ts";
+import {cameraBasis,perspectiveBasis} from "./camera.ts";
 import {alpha,blue,green,red,rgba} from "./color.ts";
 import type {Surfaces} from "./lighting.ts";
 import type {World} from "./model.ts";
@@ -26,16 +26,22 @@ function ink(c:number) {
 // perpendicular to each receiving plane in metres relative to the camera.
 // An occluder must be above the plane AND close in 3D. A shadow cast onto
 // the floor from an unrelated distant silhouette would look like a halo.
-export function contactShade(g:Surfaces,meta:RenderMeta) {
+export function contactShade(g:Surfaces,meta:RenderMeta,metresPerUnit=1) {
   const [w,h]=meta.size,cam=meta.perspective;
-  if(!cam)throw Error("The line study needs a perspective camera");
-  const {forward,right,up}=perspectiveBasis(cam.yaw,cam.pitch);
-  const focal=h/(2*Math.tan(cam.fov*Math.PI/360));
+  const {forward,right,up}=cam?perspectiveBasis(cam.yaw,cam.pitch):cameraBasis(meta.yaw,meta.elevation);
+  const focal=cam?h/(2*Math.tan(cam.fov*Math.PI/360)):0;
   const {depth,instance,face}=g;
   const pos=[new Float32Array(w*h),new Float32Array(w*h),new Float32Array(w*h)];
   const shade=new Float32Array(w*h);
   for(let i=0;i<w*h;i++) {
     if(!instance[i])continue;
+    // Orthographic depths start at the front plane of the scene bounds.
+    // Rays are parallel and the screen footprint is constant across the view.
+    if(!cam) {
+      const dx=(i%w+.5-w/2)*metresPerUnit/meta.scale,dy=(h/2-Math.floor(i/w)-.5)*metresPerUnit/meta.scale;
+      for(let k=0;k<3;k++)pos[k][i]=depth[i]*forward[k]+right[k]*dx+up[k]*dy;
+      continue;
+    }
     const dx=(i%w+.5-w/2)/focal,dy=(h/2-Math.floor(i/w)-.5)/focal;
     const d=depth[i]/Math.sqrt(1+dx*dx+dy*dy);
     for(let k=0;k<3;k++)pos[k][i]=d*(forward[k]+right[k]*dx+up[k]*dy);
@@ -43,7 +49,7 @@ export function contactShade(g:Surfaces,meta:RenderMeta) {
   for(let i=0;i<w*h;i++) {
     if(!instance[i])continue;
     const p=pos[Math.abs(face[i])-1],s=Math.sign(face[i]);
-    const pixel=depth[i]/focal,x=i%w;
+    const pixel=cam?depth[i]/focal:metresPerUnit/meta.scale,x=i%w;
     const reach=Math.min(.38,Math.max(.09,10*pixel));
     if(pixel>reach)continue;
     let sum=0;
@@ -83,19 +89,20 @@ export function linework(base:Image,meta:RenderMeta,g:Surfaces,world:World,creas
     style:LineStyle,day:boolean,plate?:Image,record?:StrokeRecorder):Image {
   const {width:w,height:h,pixels}=base;
   const cam=meta.perspective;
-  if(!cam || !g.incident || g.incident.length!==pixels.length || creases.length!==pixels.length ||
-      meta.size[0]!==w || meta.size[1]!==h || (plate && (plate.width!==w || plate.height!==h)))throw Error("Expected matching perspective frame, light and creases");
+  if(!g.incident || g.incident.length!==pixels.length || creases.length!==pixels.length ||
+      meta.size[0]!==w || meta.size[1]!==h || (plate && (plate.width!==w || plate.height!==h)))throw Error("Expected matching frame, light and creases");
   const out=makeImage(w,h),stroke=new Float32Array(pixels.length);
-  const {instance,depth,incident}=g,focal=h/(2*Math.tan(cam.fov*Math.PI/360));
+  const {instance,depth,incident}=g,focal=cam?h/(2*Math.tan(cam.fov*Math.PI/360)):0;
+  const orthoPixel=cam?0:(world.metersPerUnit??1)/meta.scale;
   const bold=style==="silhouette";
-  const contact=style==="print"?contactShade(g,meta):undefined;
+  const contact=style==="print"?contactShade(g,meta,world.metersPerUnit):undefined;
   const materials=world.instances.map(i=>world.objects[i.objectId].voxels);
   const paper=rgba(255,244,218);
   plate?.pixels.fill(paper);
   for(let i=0;i<pixels.length;i++) {
     const id=instance[i];
     if(!id)continue;
-    const z=depth[i],footprint=z/focal,x=i%w;
+    const z=depth[i],footprint=cam?z/focal:orthoPixel,x=i%w;
     let weight=0;
     for(let k=0;k<4;k++) {
       if((!k && !x) || (k===1 && x===w-1))continue;
@@ -117,11 +124,12 @@ export function linework(base:Image,meta:RenderMeta,g:Surfaces,world:World,creas
     }
     // Distant masses converge to the horizon colour. Avoid outlining every
     // rooftop or losing the rail to a bright stroke when the sun moves.
-    stroke[i]=weight*(1-clamp((z-38)/150)*.94);
+    stroke[i]=cam?weight*(1-clamp((z-38)/150)*.94):weight;
   }
   for(let i=0;i<pixels.length;i++) {
     const id=instance[i];
     if(!id){out.pixels[i]=pixels[i];continue}
+    const distance=cam?depth[i]:0;
     let c=pixels[i];
     if(contact) {
       // Gather light on short steps before reducing the number of tones.
@@ -136,7 +144,7 @@ export function linework(base:Image,meta:RenderMeta,g:Surfaces,world:World,creas
         for(let dx=-2;dx<=2;dx++) {
           const j=i+dy*w+dx;
           if(x+dx<0 || x+dx>=w || instance[j]!==id || source!==material[g.cell[j]] ||
-              creases[j]>.46 || Math.abs(depth[i]-depth[j])>5*depth[i]/focal)continue;
+              creases[j]>.46 || Math.abs(depth[i]-depth[j])>(cam?5*depth[i]/focal:5*orthoPixel))continue;
           if(g.face[j]!==g.face[i])turns++;
           count++;
           r+=red(pixels[j]);greenSum+=green(pixels[j]);b+=blue(pixels[j]);
@@ -146,7 +154,7 @@ export function linework(base:Image,meta:RenderMeta,g:Surfaces,world:World,creas
       const mix=turns?clamp(count/10)*.83:0;
       if(mix)c=blend(c,rgba(byte(r/count),byte(greenSum/count),byte(b/count)),mix);
       const direct=mix?incident[i]*(1-mix)+light/count*mix:incident[i];
-      const haze=clamp((depth[i]-42)/128);
+      const haze=clamp((distance-42)/128);
       c=blend(print(c,direct,contact[i],day),c,haze);
     }
     let weight=stroke[i];
@@ -158,15 +166,15 @@ export function linework(base:Image,meta:RenderMeta,g:Surfaces,world:World,creas
       for(let k=0;k<4;k++) {
         if((!k && !x) || (k===1 && x===w-1))continue;
         const j=i+(k===0?-1:k===1?1:k===2?-w:w);
-        if(instance[j]===id && Math.abs(depth[i]-depth[j])<depth[i]*3/focal)
+        if(instance[j]===id && Math.abs(depth[i]-depth[j])<(cam?depth[i]*3/focal:3*orthoPixel))
           inner=Math.max(inner,stroke[j]);
       }
-      weight=inner*(bold ? .68 : .36-.30*glint)*clamp((60-depth[i])/40);
+      weight=inner*(bold ? .68 : .36-.30*glint)*clamp((60-distance)/40);
     }
     let colour=ink(c),fold=false;
     if(!bold) {
       weight*=.98-.19*glint;
-      const crease=creases[i]*clamp((95-depth[i])/65)*.59;
+      const crease=creases[i]*clamp((95-distance)/65)*.59;
       if(crease>weight) {
         fold=true;
         weight=crease;

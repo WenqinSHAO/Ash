@@ -31,7 +31,8 @@ export function sceneFocusGroup(world:World,focus:unknown,revision:number) {
 export function inspectedView(meta:RenderMeta,mpu:number,path:string,clip:unknown,group?:SelectionGroup,lighting?:Lighting):InspectedView {
   const [width,height]=meta.size,p=meta.perspective;
   const camera=validateSelectionCameraMetres(p ? {
-    projection:"perspective",eyeMetres:p.eye.map(v=>v*mpu),yaw:p.yaw,pitch:p.pitch,fov:p.fov,width,height
+    projection:"perspective",eyeMetres:p.eye.map(v=>v*mpu),yaw:p.yaw,pitch:p.pitch,fov:p.fov,width,height,
+    farMetres:Math.round(p.far*mpu*1e6)/1e6
   }:{
     yaw:meta.yaw,elevation:meta.elevation,centerMetres:meta.target.map(v=>v*mpu),
     scalePxPerM:meta.scale/mpu,width,height,clipMetres:clip

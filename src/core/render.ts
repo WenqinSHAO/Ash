@@ -57,7 +57,7 @@ export interface RenderOptions {
   exactFit?: boolean;
   lighting?: Lighting;
   quality?: "edges" | "full";
-  /** Optional output for single-sample illustration studies. */
+  /** Visible cells for single-sample illustration. */
   surfaces?: Surfaces;
 }
 
@@ -88,7 +88,7 @@ export interface RenderResult extends Image {
 
 const MAX_RENDER_SIDE = 1024;
 
-function validateSize(size: [number, number] | undefined): [number, number] {
+export function validateSize(size: [number, number] | undefined): [number, number] {
   const [w, h] = size ?? [384, 288];
   if (!Number.isInteger(w) || !Number.isInteger(h) || w < 1 || h < 1) {
     throw new Error(`render size must be positive integers [width, height] (got ${JSON.stringify(size)})`);

@@ -40,7 +40,7 @@ import {
   rejectChanges,
 } from "../agent/review.ts";
 import { pickWithSelectionCamera, resolveSelection, validateSelectionCameraMetres, type SelectionCameraMetres, type SelectionGroup } from "../agent/selection.ts";
-import { resolvePerspectiveCamera, equivalentLens, verticalFov, type CameraSpec, type Vec3 } from "../core/camera.ts";
+import { ILLUSTRATED_FAR_M, resolvePerspectiveCamera, equivalentLens, verticalFov, type CameraSpec, type Vec3 } from "../core/camera.ts";
 import { instanceScale, rotatedDims, type ObjectVersion, type World } from "../core/model.ts";
 import { encodePng, withCameraMetadata } from "../core/png.ts";
 import { previousDraft, prepareReview, type ReviewBatch } from "../agent/revision.ts";
@@ -50,6 +50,7 @@ import { prepareSketch } from "../agent/sketch.ts";
 import { ViewportRenderer } from "./viewport.ts";
 import { groupSummaries } from "../core/groups.ts";
 import { compositeSky } from "../core/sky.ts";
+import { poster } from "../core/illustration.ts";
 import { validateLighting, type Lighting } from "../core/lighting.ts";
 import { WALK_PRESETS } from "../core/walk.ts";
 import { instanceBoundsMetres, probe } from "../core/spatial.ts";
@@ -162,7 +163,8 @@ function presentation(light: unknown, quality: unknown) {
   }
   if (quality !== undefined) {
     if (quality !== "edges" && quality !== "full") throw new HttpError(400, "Invalid sampling quality");
-    settings.quality = quality;
+    // Ink and contact shading need a single visible cell per pixel.
+    if (!settings.lighting?.illustrated) settings.quality = quality;
   }
   return settings;
 }
@@ -502,12 +504,14 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       try { light = JSON.parse(url.searchParams.get("lighting")!); }
       catch { throw new HttpError(400, "Invalid lighting JSON"); }
     }
-    const style = presentation(diff ? undefined : light, diff ? undefined : url.searchParams.get("quality") ?? undefined);
+    const settings = presentation(diff ? undefined : light, diff ? undefined : url.searchParams.get("quality") ?? undefined);
+    const transparent = settings.lighting?.illustrated && url.searchParams.get("transparent")==="1";
+    const style = transparent ? {...settings,transparent} : settings;
     if (view === "object" && style.lighting?.environment) style.lighting.environment.visible = false;
     function emptyFrame(elevation: number, perspective?: {yaw:number;pitch:number;fov:number}) {
       const frame = {width:w, height:h, pixels:new Uint32Array(w*h)};
-      compositeSky(frame,{elevation,perspective},style.lighting);
-      return encodePng(frame);
+      if (!transparent) compositeSky(frame,{elevation,perspective},style.lighting);
+      return encodePng(style.lighting?.illustrated ? poster(frame) : frame);
     }
     const mpu = world.metersPerUnit ?? 1;
     const key = sceneKey(proposalId, item)+(previous?"|previous":"");
@@ -531,7 +535,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       if(fov<10 || fov>150)throw new HttpError(400,"Choose a lens giving 10–150 degrees vertical field of view.");
       const focalMm=equivalentLens(fov,w/h);
       const nearM = floatParam(url, "near") ?? 0.03;
-      const farM = floatParam(url, "far") ?? 1000;
+      const farM = floatParam(url, "far") ?? (style.lighting?.illustrated ? ILLUSTRATED_FAR_M : 1000);
       if (!(nearM > 0) || !(farM > nearM)) throw new HttpError(400, "near must be > 0 and far must be > near");
       const clipM = clipParam(url, "clip");
       const clip = clipM ? ([clipM[0] / mpu, clipM[1] / mpu] as [number, number]) : undefined;

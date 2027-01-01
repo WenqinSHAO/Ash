@@ -95,6 +95,12 @@ In **Walk** and **Fly**, drag to look, use WASD or arrows to move and Shift for 
 - Click a photo marker to compare. Numbers group nearby photos. A square marks the source, gold an estimate and green a confirmed eye. Press **Map** to reopen it during comparison.
 - Use **Views** to revisit camera positions and save a PNG from the viewport. Try **Light** to change sun, sky, atmosphere and local lighting. Sky fill reaches shaded faces. Sun strength affects direct illumination. In annotated rooms try **Room bounce** at night. Use **Scene → Lights** for batch changes and **Light → Save for scene** to remember the setup.
 
+### Try an illustrated view
+
+Open **Light → Illustrated** in a scene or model. Look at a tree beside a building. The outline picks up the shaded colour of the leaves, while corners and thin rails keep a firmer line. Move the clock to see the lit edge change. In Walk or Fly, choose **Outdoors** with **Show sky** on to see distant roofs simplify and fade into the sky. Illustrated keeps the same scene and lamps. Choose **Lit** to compare at the same time of day or **Unlit** to inspect the original colours.
+
+**Save for scene** remembers the look across launches. A saved **View** can keep its own look. **↓ PNG** renders the settled view at a 1,024 px long edge. For a cutout, enable **Transparent PNG background** under **Light → Detail**. Illustrated uses crisp single samples, so smoothing and 2× sampling are available in the other modes. During movement the preview uses fewer pixels. Proposal **Before** and **After** support Illustrated. **Diff** and side-by-side edit comparisons use authored colours.
+
 ## Make a direct edit
 
 Outside review select one placement in **Scene** or the viewport. Choose **Move** or **Copy**. Drag inside the box to slide, Shift-drag or use ↕ to lift, or enter centimetre offsets. Drag outside to look around. Pause for **Snap** and contact checks. Green shows contact, amber a gap and red a conflict. One supported foot can be enough to register contact. Inspect an overhang from the side.

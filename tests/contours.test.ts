@@ -7,6 +7,7 @@ import {linework} from "../src/core/linework.ts";
 import {surfaceBuffer} from "../src/core/lighting.ts";
 import {daylight} from "../src/core/fixtures.ts";
 import {rendererForSnapshot} from "../src/core/render.ts";
+import {rendererForStudio} from "../src/app/viewport.ts";
 import {terrace} from "./terrace.ts";
 
 test("local geometry distinguishes square corners, stepped curves and thin rods",()=>{
@@ -53,4 +54,7 @@ test("recolouring changes only recorded strokes and protects creases and wires",
   }
   assert.notDeepEqual(outputs[0],outputs[1]);
   assert.notDeepEqual(outputs[0],outputs[2]);
+  const live=rendererForStudio(world)({size:frame.meta.size,perspective:frame.meta.perspective,
+    lighting:{...daylight,illustrated:true}});
+  assert.deepEqual(live.pixels,outputs[2].pixels,"Studio uses D with both stroke adaptations");
 });

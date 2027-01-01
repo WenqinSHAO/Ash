@@ -76,7 +76,7 @@ export function shadowInk(source:number,fill:number,sky:number,sun:number) {
     channel(blue(pigment),blue(fill),7));
 }
 
-export function contourPrint(base:Image,strokes:Stroke[],g:Surfaces,world:World,sky:number,mode:ContourMode):Image {
+export function contourPrint(base:Image,strokes:Stroke[],g:Surfaces,world:World,sky:number,mode:ContourMode,orthoPixel?:number):Image {
   const {width:w,pixels}=base;
   if(!g.incident || g.incident.length!==pixels.length)throw Error("Contour study needs face lighting");
   const {instance,cell,incident}=g;
@@ -88,12 +88,12 @@ export function contourPrint(base:Image,strokes:Stroke[],g:Surfaces,world:World,
     // Count how much foreground backs up this line. Use a relative depth
     // tolerance so crossing rails on the same placement do not form a slab.
     let support=0,separation=1;
-    const z=g.depth[i];
+    const z=g.depth[i], tolerance=orthoPixel?5*orthoPixel:z*.08;
     for(let dy=-2;dy<=2;dy++)for(let dx=-2;dx<=2;dx++) {
       if(x+dx<0 || x+dx>=w)continue;
       const j=i+dy*w+dx;
       if(!instance[j])continue;
-      if(instance[j]===id && Math.abs(z-g.depth[j])<z*.08) {
+      if(instance[j]===id && Math.abs(z-g.depth[j])<tolerance) {
         support++;
       } else if(g.depth[j]>z && Math.abs(dx)+Math.abs(dy)===1) {
         // Neighbouring crowns in shadow still need a separating accent.

@@ -11,6 +11,7 @@ import {poster,illustrate,materialPigment,relief} from "../src/core/illustration
 import {linework} from "../src/core/linework.ts";
 import {contourStudy} from "./contour-study.mjs";
 import {distanceStudy} from "./distance-study.mjs";
+import {studyCamera} from "./study-camera.mjs";
 import {terrace} from "./terrace.ts";
 import {encodePng,composeSheet,makeImage} from "../src/core/png.ts";
 import {red,green,blue} from "../src/core/color.ts";
@@ -41,17 +42,6 @@ const round=x=>Math.round(x*100)/100;
 const median=values=>round([...values].sort((a,b)=>a-b)[values.length>>1]);
 const luma=c=>red(c)*.27+green(c)*.59+blue(c)*.14;
 const now=()=>performance.now();
-
-function camera(shot,index,unit) {
-  const {eye,target,fov,travel}=shot;
-  const [x,y,z]=target.map((v,k)=>v-eye[k]);
-  const span=Math.hypot(x,y);
-  const u=(index/(frames-1)-.5)*travel/span;
-  // Parallel track, fixed lens and orientation. Target sets heading at midpoint.
-  return {eye:[eye[0]-u*y,eye[1]+u*x,eye[2]].map(n=>n/unit),
-    yaw:Math.atan2(-x,-y)*180/Math.PI,pitch:Math.atan2(z,span)*180/Math.PI,
-    fov,near:.03/unit,far:500/unit};
-}
 
 // Match the same visible face of the same local cell on the same placement.
 // Compare its mean brightness, avoiding false "motion" from translated edges.
@@ -119,7 +109,7 @@ function study(shot,world,lighting) {
   const probe=shot.probe?world.instances.findIndex(i=>i.id===shot.probe)+1:0;
   if(shot.probe && !probe)throw Error("Probe not found: "+shot.probe);
   const timings=[],images=[],postcard=[];
-  const opts={size,lighting,perspective:camera(shot,0,unit)};
+  const opts={size,lighting,perspective:studyCamera(shot,0,unit,frames)};
   const orderLines=["silhouette","hierarchy","print"];
   const creases=lines?new Float32Array(size[0]*size[1]):null;
   const plate=lines?makeImage(...size):null;
@@ -139,7 +129,7 @@ function study(shot,world,lighting) {
   } else {poster(first);illustrate(first,g,world,"contours");illustrate(first,g,world)}
   let previous;
   for(let i=0;i<frames;i++) {
-    opts.perspective=camera(shot,i,unit);
+    opts.perspective=studyCamera(shot,i,unit,frames);
     let variants;
     if(custom) {
       const sample=custom.frame(opts,i);
