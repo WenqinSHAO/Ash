@@ -177,3 +177,29 @@ Check whether Ash names the mismatch before editing, identifies an inference abo
 The first half-outline build disclosed its symmetry assumption only in the final answer. The next two mentioned it during the build, once before staging the object and once at staging. Both had already spent eleven model calls. One complete-outline build reported that its first pass was too narrow. These are model reports. The experiment did not independently verify them or establish a causal effect of the wording.
 
 Several angles in one batch sometimes produced three comments between browser polls. We subsequently asked for one shared check on the last preview. That wording still needs a live comparison. The card keeps the latest hint until replaced, with earlier comments in Activity. Check how early the player can actually intervene on longer builds.
+
+## Visual review study
+
+The [design question](../ROADMAP.md#show-the-player-what-ash-checked) is whether a player can communicate a precise correction in everyday words when Ash and the player share the same picture. This is a private, offline prototype. No model calls, writes to the project or decisions about a proposal. Drawings and text last until reload. The file embeds project images and identifiers. Keep it local.
+
+Run `node tests/visual-review-study.mjs PROJECT STUDY.json` on Linux with the coding sandbox available. Open `out/visual-review/RUN_ID.html`. Use a trusted project with the original revision, object versions and renders. Choose one to nine topics. Each needs a successful authored perspective draft render, the one-based tool index in the saved run, a change ID, a reference ID and an existing crop file in the project's coding checkout. Replace the illustrative fields below with your own. The author supplies the finding and question after viewing the evidence.
+
+```json
+{
+  "title": "Arcade",
+  "run": "run-example",
+  "views": [{
+    "title": "West opening", "tool": 12, "change": "c1",
+    "ref": "ref-0001", "crop": "west-opening.png",
+    "finding": "The top is flatter, but the left side still leans in.",
+    "question": "Should the sides be vertical?",
+    "example": "Straighten the left side. Keep the height."
+  }]
+}
+```
+
+The [generator](../tests/visual-review-study.mjs) reconstructs the original proposal even if later accepted or rejected. It rejects a missing snapshot, a pixel mismatch with the saved full draft or an invisible edit. This verifies reproducibility, not whether the model actually saw the image. The photo crop comes from the current checkout and its association is supplied by the author. Photo and scene can have different lenses and angles.
+
+**Before** shows the accepted revision. **This edit** applies just the linked operations in the selected review group to that revision. **All edits** shows the complete submission. The brackets bound the pixels that changed for the isolated edit. **Close-up** aims a narrower lens from the same eye. It is a new render. The original framing is always available. Draw on either side or type alone. Expand **What would Ash receive?** to see how the text and strokes retain their original views.
+
+In the Saint-Louis step 7 study, the tower crown and belfry share an inspected view but need distinct corrections. The north pediment needs a close-up and a distance check. The east entrance tests whether the player can flag the wall behind a triangular roof without silently authorising changes to neighbouring objects. Compare the long report and the illustrated version by asking which part needs correction, what should remain fixed, and whether a second person can identify the intended edit from the feedback alone.

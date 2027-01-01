@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:">
+<title>Ash · Visual review study</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#191c1f;color:#f1eee5;font:15px/1.45 system-ui,sans-serif}
+main{width:min(1160px,96%);margin:18px auto 50px}header,nav,.row,.tools,.group{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+header,.row{justify-content:space-between}header{font-weight:600;letter-spacing:.03em}
+header b{color:#ffb868;font:900 20px monospace;letter-spacing:.1em;margin-right:15px}
+small,.tag,.tools,summary{font:12px/1.5 ui-monospace,monospace;color:#c0c6c7}
+.tag{color:#ffbd77;letter-spacing:.06em;text-transform:uppercase}
+nav{margin:16px 0;gap:6px;border-bottom:1px solid #495154;padding-bottom:12px}
+button,textarea{font:inherit;color:inherit;background:#2d3337;border:1px solid #475257;border-radius:4px;padding:7px 11px}
+button,summary{cursor:pointer}button:hover{border-color:#f6bf7d}button[aria-pressed=true]{color:#1b2226;background:#ffc07a;border-color:#ffc07a;font-weight:650}
+button:focus-visible,textarea:focus-visible,summary:focus-visible{outline:2px solid #ffbd77;outline-offset:3px}
+nav button{flex:1;text-align:left;font-size:14px;min-width:175px}
+.photos{display:grid;grid-template-columns:0.87fr 1.65fr;gap:14px;margin-top:8px}
+figure{margin:0;min-width:0}figcaption{height:40px}figcaption button,.tools button,.group button{font-size:13px;padding:5px 9px}
+.stage{background:#303943;position:relative;display:grid;place-items:center;height:clamp(280px,49vh,520px);overflow:hidden;border:1px solid #46515a;border-radius:4px}
+.stage svg{display:block;width:100%;height:100%;cursor:crosshair;touch-action:none;position:absolute;inset:0}
+#scene image{image-rendering:pixelated}
+h1{font-size:19px;line-height:1.35;max-width:90ch;margin:0 0 7px;font-weight:560}
+.tools{margin:9px 0 14px;justify-content:space-between}
+#question{display:block;font-size:16px;font-weight:600;margin-bottom:8px}
+textarea{background:#24292c;width:100%;resize:vertical;min-height:60px;padding:10px}
+summary{font-family:inherit;font-size:14px;color:#ffbf7c;padding:8px 0}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.45 monospace;background:#252a2d;padding:15px}
+small{display:block}details{margin-top:5px}
+@media(max-width:780px){.photos{grid-template-columns:1fr}.stage{height:42vh}#photo{height:32vh}figcaption{height:auto;min-height:40px}.row{gap:4px}nav button{min-width:45%;font-size:12px}main{width:93%}h1{font-size:16px}}
+</style>
+<main>
+<header><div><b>ASH</b><span id="project"></span></div><div class="tag">Offline study · No changes sent</div></header>
+<nav aria-label="Review a detail"></nav>
+<h1 id="finding"></h1>
+<div class="photos">
+<figure><figcaption class="row"><strong id="ref"></strong><small>Different angle</small></figcaption><div id="photo" class="stage"></div></figure>
+<figure><figcaption class="row"><div id="states" class="group"></div><div id="angles" class="group"></div></figcaption><div id="scene" class="stage"></div></figure>
+</div>
+<div class="tools"><span id="instruction">Click or draw on either picture. A sentence alone works too.</span><button id="clear" hidden>Clear marks</button><label><input id="focusMark" type="checkbox" checked> Locate edit</label></div>
+<label id="question" for="comment"></label>
+<textarea id="comment" rows="2" maxlength="1200"></textarea>
+<details id="context"><summary>What would Ash receive?</summary>
+<p id="recap"></p><small>Marks keep the frame where you drew them. This is a local example. Nothing is submitted or saved after reload.</small>
+<details><summary>Inspect the linked data</summary><pre id="payload"></pre></details></details>
+<small id="foot"></small>
+</main>
+<script>
+const data=/*DATA*/;
+const $=id=>document.getElementById(id);
+const notes=data.cards.map(()=>({comment:"",marks:[]}));
+let index=0,mode="only",angle="detail";
+const card=()=>data.cards[index],note=()=>notes[index];
+const modes={before:"Before",only:"This edit",all:"All edits"},angles={detail:"Close-up",scene:"Original view"};
+function buttons(parent,entries,current,choose){
+  parent.replaceChildren();
+  for(const [key,text] of Object.entries(entries)){
+    const b=document.createElement("button");
+    b.textContent=text;b.setAttribute("aria-pressed",key===current);
+    b.onclick=()=>{choose(key);paint();parent.children[Object.keys(entries).indexOf(key)]?.focus({preventScroll:true})};
+    parent.append(b);
+  }
+}
+function context(){
+  const c=card(),n=note();
+  const source=n.source??{angle,mode};
+  const link={revision:data.revision,snapshot:data.snapshot,proposal:data.proposal,selectedChanges:c.scope,
+    report:{run:data.runId,tool:c.tool,observation:c.finding,question:c.question},
+    reference:{id:c.ref,workspaceCrop:c.crop},view:{...source,camera:c[source.angle].camera},
+    player:n.comment,marks:n.marks.map(m=>m.side==="photo"?m:{...m,camera:c[m.angle].camera})};
+  $("payload").textContent=JSON.stringify(link,null,2);
+  $("recap").textContent=c.title+" · "+modes[source.mode]+" · "+angles[source.angle]+" · "+c.ref+" · "+
+    n.marks.length+(n.marks.length===1?" mark":" marks")+"\n"+(n.comment?"“"+n.comment+"”":"");
+  $("clear").hidden=!n.marks.length;
+  const labels=n.marks.map(m=>m.side==="photo"?"Photo":modes[m.mode]+" · "+angles[m.angle]);
+  $("instruction").textContent=labels.length?"Marked on "+labels.join("  /  ")+". Switch views to revisit.":"Click or draw on either picture. A sentence alone works too.";
+}
+function picture(parent,url,side){
+  parent.replaceChildren();
+  const c=card(),n=note(),frame={side,...(side==="scene"?{angle,mode}:{})};
+  const image=new Image();
+  image.onload=()=>{
+    if(parent.image!==image)return;
+    const w=image.width,h=image.height,ns="http://www.w3.org/2000/svg";
+    function svg(tag,attrs){
+      const el=document.createElementNS(ns,tag);
+      for(const [key,v] of Object.entries(attrs))el.setAttribute(key,v);
+      return el;
+    }
+    const root=svg("svg",{viewBox:"0 0 "+w+" "+h,role:"img","aria-label":side==="photo"?c.ref:c.title+" "+modes[mode]});
+    root.append(svg("image",{width:w,height:h,href:url}));
+    if(side==="scene" && $("focusMark").checked){
+      const {left:l,right:r,top:t,bottom:b}=c[angle].box;
+      const d=[[l,t,1,1],[l,b,1,-1],[r,t,-1,1],[r,b,-1,-1]].map(([x,y,a,b])=>
+        "M"+(x-a*8)+" "+(y+b*6)+"v"+(-14*b)+"h"+(14*a)).join(" ");
+      for(const [color,size] of [["#291b12",4],["#ffd185",2]])
+        root.append(svg("path",{d,fill:"none",stroke:color,"stroke-width":size,"vector-effect":"non-scaling-stroke"}));
+    }
+    const lines=svg("g",{"stroke-linecap":"round","stroke-linejoin":"round",fill:"none"});
+    root.append(lines);parent.append(root);
+    const marks=()=>n.marks.filter(m=>m.side===side&&m.angle===frame.angle&&m.mode===frame.mode);
+    function draw(){
+      lines.replaceChildren();
+      for(const mark of marks()){
+        const pts=mark.points.map(([x,y])=>[x*w/1000,y*h/1000]);
+        for(const [stroke,size] of [["#291b12",6],["#ffaf45",3]]){
+          const style={stroke,"stroke-width":size,"vector-effect":"non-scaling-stroke"};
+          lines.append(pts.length>1?svg("polyline",{...style,points:pts.join(" ")}):
+            svg("circle",{...style,cx:pts[0][0],cy:pts[0][1],r:12/root.getScreenCTM().a}));
+        }
+      }
+    }
+    draw();
+    let mark;
+    function point(e){
+      const p=new DOMPoint(e.clientX,e.clientY).matrixTransform(root.getScreenCTM().inverse());
+      if(p.x>=0&&p.x<=w&&p.y>=0&&p.y<=h)return [Math.round(p.x*1000/w),Math.round(p.y*1000/h)];
+    }
+    root.onpointerdown=e=>{
+      if(!e.isPrimary||e.button!==0)return;
+      const p=point(e);if(!p)return;
+      if(n.marks.length>=4){$("instruction").textContent="Four marks on this topic. Clear to redraw.";return}
+      root.setPointerCapture(e.pointerId);
+      mark={...frame,points:[[...p]]};n.marks.push(mark);draw();context();
+    };
+    root.onpointermove=e=>{
+      if(!mark||!e.isPrimary)return;
+      const p=point(e);if(!p)return;
+      const [x,y]=mark.points.at(-1);
+      if(Math.hypot(p[0]-x,p[1]-y)<6)return;
+      mark.points.push(p);
+      if(mark.points.length>48)mark.points=mark.points.filter((_,i)=>!(i%2));
+      draw();context();
+    };
+    root.onlostpointercapture=()=>{mark=null};
+  };
+  parent.image=image;image.src=url;
+}
+function paint(){
+  const c=card();
+  buttons(document.querySelector("nav"),data.cards.map((v,i)=>"0"+(i+1)+"  "+v.title+(notes[i].marks.length||notes[i].comment?" •":"")),String(index),k=>index=Number(k));
+  buttons($("states"),modes,mode,k=>mode=k);
+  buttons($("angles"),angles,angle,k=>angle=k);
+  $("project").textContent=data.title+"  /  r"+data.revision;
+  $("finding").textContent=c.finding;
+  $("ref").textContent="Photo · "+c.ref;
+  $("question").textContent=c.question;
+  $("comment").placeholder=c.example;
+  $("comment").value=note().comment;
+  $("foot").textContent="Before shows the accepted revision. This edit isolates the named part. All edits shows the full proposal. Close-up uses the same eye with tighter framing. Review notes are examples written for this study.";
+  picture($("photo"),c.reference,"photo");picture($("scene"),c[angle][mode],"scene");
+  context();
+}
+$("comment").oninput=()=>{
+  const n=note();
+  n.comment=$("comment").value;
+  if(n.comment)n.source??={angle,mode};
+  else delete n.source;
+  context();
+};
+$("clear").onclick=()=>{note().marks=[];paint()};
+$("focusMark").onchange=paint;
+paint();
+</script>
+</html>

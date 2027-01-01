@@ -42,7 +42,18 @@ The [recent run audit](RETROSPECTIVE.md#where-did-the-model-time-and-cache-misse
 
 ## Show the player what Ash checked
 
-**First attach the relevant view.** Both [street builders](RETROSPECTIVE.md#give-the-model-a-programming-environment-and-keep-direct-actions) checked a pedestrian sightline but submitted an isometric review. The [current session](src/agent/session.ts#L603) can present an inspected base view. Extend that path to a changed draft. Let a player open Before and After at the inspected eye and lens, then return to their own camera. Invalidate stale evidence after a correction or partial acceptance.
+**Design study, before Studio integration.** Both [street builders](RETROSPECTIVE.md#give-the-model-a-programming-environment-and-keep-direct-actions) checked a pedestrian sightline but submitted an isometric review. In Saint-Louis step 7, Ash finished with six perspective checks and a 3,864-character summary covering nine changes. The proposal kept one generic angle. The [offline study](docs/EXPERIMENTS.md#visual-review-study) reconstructs the original cameras and isolates individual changes. In a 640 × 480 front view only 579 pixels changed for the pediment. Offer a detail view alongside the original to let the player judge both shape and visibility at a distance.
+
+Start with a decision the player can make from a picture. Preserve the context required to act on that decision.
+
+| Moment | What helps the player | What Ash needs next |
+|---|---|---|
+| Survey | A short finding on a view, a reference detail if relevant and a specific uncertainty. Open the full report on demand. | Accepted snapshot, inspected camera, visible subject, source region and a pointer to the measurement or report. Keep observation, assumption and player preference separate. |
+| Proposal | Compare Before, This edit and All edits at a fixed camera. Show the remaining discrepancy. An inspected view can cover several edits. | Proposal and change group, exact draft version, reviewed state, camera, selected instances and source. A view is evidence, never authority to accept the other visible edits. |
+| Correction | Type a sentence, point or draw on either side. Keep the chosen subject visible. For example, “Fuller here. Keep the window.” | Original wording and frame per mark. Resolve scene hits to placements or parts when possible. A photo stroke stays in image space until a correspondence is established. A silhouette in empty space is still useful. |
+| Recheck | Return to the same angle and one that reveals depth. Show what improved and what remains uncertain. | Prior check, requested change, protected features and fresh geometry. Recompute affected measurements. Ask about ambiguous scope before changing a shared model or its neighbours. |
+
+**First Studio slice.** Reuse the [presentation cameras](src/agent/presentation.ts), [review items](src/agent/review-items.ts), sketch and scoped comment flow. Keep the detailed surveys in the workspace. Let the agent name a few inspected frames and describe a finding after seeing each result. A progress caption written before rendering is only a check in progress. Studio supplies identities and camera data, verifies that the frame belongs to the reviewed draft and renders comparisons on demand. A saved workspace PNG alone has no registered scene camera. Keep the player's viewport unless they choose to open the view, and restore it on exit. Recheck evidence after revisions, partial acceptance or corrections. Old reports stay readable as history.
 
 Compare the default angle with the inspected angle on a street window, an occluded apartment object and a dome shoulder. Include a second angle that exposes a wrong depth. Ask the player to identify the change and a planted error. Record misses, review time and camera adjustments. Acceptance alone cannot measure quality.
 
