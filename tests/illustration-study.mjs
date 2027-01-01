@@ -9,6 +9,7 @@ import {adjustEnvironment} from "../src/core/environment.ts";
 import {daylight} from "../src/core/fixtures.ts";
 import {poster,illustrate,materialPigment,relief} from "../src/core/illustration.ts";
 import {linework} from "../src/core/linework.ts";
+import {distanceStudy} from "./distance-study.mjs";
 import {terrace} from "./terrace.ts";
 import {encodePng,composeSheet,makeImage} from "../src/core/png.ts";
 import {red,green,blue} from "../src/core/color.ts";
@@ -16,17 +17,18 @@ import {red,green,blue} from "../src/core/color.ts";
 const args=process.argv.slice(2);
 const second=args[0]==="--relief";
 const lines=args[0]==="--lines";
-if(second || lines)args.shift();
+const distance=args[0]==="--distance";
+if(second || lines || distance)args.shift();
 const stage=args[0]==="--stage";
 if(stage && !lines)throw Error("Use --lines --stage for the standalone terrace");
 if(stage)args.shift();
-const [root="projects",dest=lines?"out/lines":second?"out/relief":"out/illustration",file=new URL("illustration-shots.json",import.meta.url)]=args;
+const [root="projects",dest=distance?"out/distance":lines?"out/lines":second?"out/relief":"out/illustration",file=new URL(distance?"distance-shots.json":"illustration-shots.json",import.meta.url)]=args;
 const shots=stage?[]:JSON.parse(fs.readFileSync(file,"utf8"));
 if(lines && !shots.some(s=>s.fixture==="terrace"))
   shots.unshift(...JSON.parse(fs.readFileSync(new URL("line-shots.json",import.meta.url),"utf8")));
 const size=[448,280], frames=13;
 const template=fs.readFileSync(new URL("illustration-study.html",import.meta.url),"utf8");
-const names=lines?["Form","Silhouette","Hierarchy","Print"]:second?["Depth","Pigment","Lit edges","Form"]:["Original","Palette","Depth","Voxel"];
+const names=distance?["300 m","1,600 m","Air","Layers"]:lines?["Form","Silhouette","Hierarchy","Print"]:second?["Depth","Pigment","Lit edges","Form"]:["Original","Palette","Depth","Voxel"];
 const round=x=>Math.round(x*100)/100;
 const median=values=>round([...values].sort((a,b)=>a-b)[values.length>>1]);
 const luma=c=>red(c)*.27+green(c)*.59+blue(c)*.14;
@@ -98,9 +100,9 @@ function gradient(g,images,[x,y,w,h],stats,world) {
 }
 
 function study(shot,world,lighting) {
-  const render=rendererForSnapshot(world,lines?materialPigment:undefined),unit=world.metersPerUnit??1;
+  const render=rendererForSnapshot(world,lines || distance?materialPigment:undefined),unit=world.metersPerUnit??1;
   const g=surfaceBuffer(...size);
-  if(lines)g.incident=new Uint8Array(size[0]*size[1]);
+  if(lines || distance)g.incident=new Uint8Array(size[0]*size[1]);
   const lit=second?rendererForSnapshot(world,materialPigment):null;
   const surfaces=second?{...surfaceBuffer(...size),incident:new Uint8Array(size[0]*size[1])}:g;
   const stats={pairs:0,visible:0,local:0,edges:0,contrast:[0,0,0,0],jumps:[0,0,0,0]};
@@ -112,11 +114,13 @@ function study(shot,world,lighting) {
   const orderLines=["silhouette","hierarchy","print"];
   const creases=lines?new Float32Array(size[0]*size[1]):null;
   const plate=lines?makeImage(...size):null;
+  const distant=distance?distanceStudy(world,size,render,g,shot,frames):null;
   const cold=now();
   const first=render({...opts,surfaces:g});
   const firstMs=round(now()-cold);
   const styles=["control","material","lit","shape"];
-  if(lines) {
+  if(distance)distant.frame(opts,-1);
+  else if(lines) {
     const base=relief(first,g,world,"shape",creases);
     for(const style of orderLines)linework(base,first.meta,g,world,creases,style,lighting.sun>0);
   } else if(second) {
@@ -128,7 +132,11 @@ function study(shot,world,lighting) {
   for(let i=0;i<frames;i++) {
     opts.perspective=camera(shot,i,unit);
     let variants;
-    if(lines) {
+    if(distance) {
+      const sample=distant.frame(opts,i);
+      variants=sample.variants;
+      timings.push(sample.timing);
+    } else if(lines) {
       // The control is shared. Charge each treatment for the base as
       // well as its own pass. The diagnostic ink plate is untimed.
       if(shot.sunArc) {
@@ -173,17 +181,18 @@ function study(shot,world,lighting) {
       timings.push({baseMs,captureMs,filterMs:second?cost:cost.slice(1),totalMs});
     }
     if(patch)gradient(g,variants,shot.patch,patch,world);
-    previous=measure(g,variants,probe,previous,stats);
+    if(!distance)previous=measure(g,variants,probe,previous,stats);
     if(i===(frames>>1))postcard.push(...variants);
     if(lines)variants.push(plate);
     images.push(variants.map(img=>encodePng(img).toString("base64")));
   }
   const metrics={firstMs,renderMs:median(timings.map(t=>t.baseMs)),captureMs:median(timings.map(t=>t.captureMs)),
-    filterMs:second || lines?names.map((_,k)=>median(timings.map(t=>t.filterMs[k]))):[0,...[0,1,2].map(k=>median(timings.map(t=>t.filterMs[k])))],
+    ...(distant?.metrics()),
+    filterMs:second || lines || distance?names.map((_,k)=>median(timings.map(t=>t.filterMs[k]))):[0,...[0,1,2].map(k=>median(timings.map(t=>t.filterMs[k])))],
     totalMs:names.map((_,k)=>median(timings.map(t=>t.totalMs[k]))),
     ...(patch?{samples:patch.samples,steps:patch.steps,levels:names.map((_,k)=>median(patch.levels.map(a=>a[k])))}:{}),
     pairs:stats.pairs,jumps:stats.jumps.map(n=>stats.pairs?round(n/stats.pairs*100):null),
-    localPercent:round(stats.local/stats.visible*100),edges:stats.edges,
+    localPercent:stats.visible?round(stats.local/stats.visible*100):null,edges:stats.edges,
     contrast:stats.contrast.map(n=>stats.edges?round(n/stats.edges):null),
     bufferBytes:Object.values(surfaces).reduce((a,p)=>a+p.byteLength,0),
     peakMiB:round(process.resourceUsage().maxRSS/1024)};
@@ -219,6 +228,6 @@ fs.mkdirSync(dest,{recursive:true});
 fs.writeFileSync(path.join(dest,"metrics.json"),JSON.stringify({names,size,frames,records},null,2));
 fs.writeFileSync(path.join(dest,"shots.json"),JSON.stringify(records.map(r=>r.config),null,2));
 fs.writeFileSync(path.join(dest,"contact.png"),encodePng(composeSheet(sheet,{columns:4,gap:5,padding:5})));
-const data=JSON.stringify({names,size,frames,gallery,second,lines}).replaceAll("<","\\u003c");
+const data=JSON.stringify({names,size,frames,gallery,second,lines,distance}).replaceAll("<","\\u003c");
 fs.writeFileSync(path.join(dest,"index.html"),template.replace("/*DATA*/",()=>data));
 console.log("Open",path.resolve(dest,"index.html"));

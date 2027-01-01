@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {rgba,alpha} from "../src/core/color.ts";
+import {aerial,groupDetail} from "../src/core/aerial.ts";
+import {rgba,alpha,red,blue} from "../src/core/color.ts";
 import {daylight} from "../src/core/fixtures.ts";
 import {relief,materialPigment} from "../src/core/illustration.ts";
 import {contactShade,linework} from "../src/core/linework.ts";
@@ -76,4 +77,37 @@ test("contact shade requires nearby visible geometry on the open side of a surfa
   }
   g.depth[i+1]=2.96;
   assert.ok(contactShade(g,frame.meta)[i]>0);
+});
+
+test("distant grouping respects foreground, sky and depth breaks",()=>{
+  const base=makeImage(10,4,rgba(100,50,5));
+  const g=surfaceBuffer(10,4);
+  g.instance.fill(1);
+  g.face.fill(2);
+  g.depth.fill(350);
+  const c=rgba(230,235,255);
+  for(const i of [1,3,5,6])base.pixels[i]=c;
+  g.depth[1]=72;
+  g.instance[3]=0;
+  g.depth[5]=290;
+  const result=groupDetail(base,g);
+  for(const i of [1,3,5])assert.equal(result.pixels[i],c);
+  assert.notEqual(result.pixels[6],c);
+  assert.equal(result.pixels[9],base.pixels[9],"opposite side cannot wrap into this edge");
+});
+
+test("distant colour fades into the actual backdrop and keeps near highlights warm",()=>{
+  const base=makeImage(5,1,rgba(160,160,160));
+  const g={...surfaceBuffer(5,1),incident:new Uint8Array(5).fill(150)};
+  g.instance.set([1,1,1,1,0]);
+  g.depth.set([15,320,1100,1599,0]);
+  const sky=makeImage(5,1,rgba(215,218,240));
+  sky.pixels[3]=rgba(250,220,200);
+  const result=aerial(base,g,sky);
+  const [near,mid,far,end,empty]=result.pixels;
+  assert.ok(red(near)>blue(near));
+  assert.ok(blue(mid)>red(mid));
+  assert.equal(far,sky.pixels[2]);
+  assert.equal(end,sky.pixels[3]);
+  assert.equal(empty,base.pixels[4]);
 });

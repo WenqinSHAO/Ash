@@ -236,7 +236,7 @@ export function edgeLight(exposure:number) {
   return -1+2*clamp(exposure/105);
 }
 
-export function relief(image:RenderResult,g:Surfaces,world:World,style:"material"|"lit"|"shape",creases?:Float32Array):Image {
+export function relief(image:RenderResult,g:Surfaces,world:World,style:"material"|"lit"|"shape",creases?:Float32Array,air=true):Image {
   const {width:w,height:h,pixels,meta}=image;
   if(!g.incident || g.incident.length!==pixels.length)throw Error("Capture incident light for the relief study");
   // Optional crease strengths for the line study, before colour grading.
@@ -305,7 +305,7 @@ export function relief(image:RenderResult,g:Surfaces,world:World,style:"material
         }
       }
     }
-    const haze=cam?clamp((z-45)/210):0;
+    const haze=cam && air?clamp((z-45)/210):0;
     const smooth=count && size<1.6?(sum/count-tone[i])*.56*(1-detail):0;
     const ink=style==="material"?(edge?-edge:rim):edge*edgeLight(incident[i]);
     const shift=smooth/(1+soft)+ink*(.38+.62*detail)*(1-.8*haze);

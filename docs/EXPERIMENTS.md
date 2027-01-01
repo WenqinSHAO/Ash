@@ -279,3 +279,35 @@ Open `out/lines/index.html` under the selected checkout. Use separate output pat
 **Reading the numbers.** The timings cover the 65 project frames and charge each treatment for the base render. The rack has 21,082 visible boundary comparisons. Terrace jumps use 2,434 face matches on the moving camera track. Do not mix in the rotating sun, which changes brightness intentionally. All four treatments preserved zero large steps in the lamp patch. D2 reduced jumps compared with D1 on the terrace and the apartment, but increased them slightly on the dome (0.53% to 0.58%). The plate and saved PNGs are excluded from timing.
 
 **What to take forward.** D2 recovers most of the thin-line contrast while staying close to D1 in cost. D3 gives the ball a softer interior, with higher cost and more motion sensitivity. Its contact shade estimates how much nearby visible geometry rises above the receiving plane, up to 38 cm away. Hidden neighbours cannot contribute. The added linework uses placement and geometry. Semantic groups remain untested. D2 is the provisional baseline for distance.
+
+### Distance, colour and motion
+
+**Question.** How much of the city disappears at the walk camera's draw limit? Can the rendering suggest depth without erasing the skyline, and can it quiet distant movement without losing the character of the roofs?
+
+```bash
+npm run study:render -- --distance "$HOME/ash/projects" "$HOME/ash/out/distance"
+```
+
+Open `index.html` in the output directory. Start with **Long avenue**, A against B. Scrub through the gap where the cathedral should be. Then compare B and C above the square. For C against D, play the Louvre and look at the far windows. The [four tracks](../tests/distance-shots.json) use a fixed heading and lens per track. Each frame has one sample per pixel at 448 × 280. The 52 poses use the same D2 line style. Only A shares Studio's 300 m limit. Studio itself still uses its existing renderer.
+
+| Key | Treatment | What changes | Median CPU total |
+|---|---|---|---:|
+| A | 300 m | D2, short rays | 268 ms |
+| B | 1,600 m | D2, longer rays with the same atmospheric wash | 341 ms |
+| C | Air | Replace the extra 45–255 m wash with warm nearby highlights, cooler layers and a fade into the rendered sky | 381 ms |
+| D | Layers | Same colour as C. Reduce small variations within nearby depth ranges beyond 72 m. | 417 ms |
+
+**Distance.** On each pose the runner verifies that every short-ray hit retains the same placement and cell at long range. The table counts the percentage of all pixels that hit geometry beyond each distance, averaged over 13 frames. A hit can fade into the sky. This counts geometry available to draw, independent of how visible it becomes. The prior gallery used a 500 m limit.
+
+| Track | Beyond 300 m | Beyond 500 m | Large brightness changes C → D |
+|---|---:|---:|---:|
+| Over the square | 32.06% | 16.77% | 8.68% → 5.77% |
+| Dome & skyline | 7.97% | 4.80% | 12.89% → 10.53% |
+| Long avenue | 20.62% | 10.98% | 3.79% → 3.01% |
+| Louvre wings | 9.46% | 3.95% | 7.69% → 5.87% |
+
+**Motion.** Individual distant cells often project to less than one pixel. For each visible point beyond 140 m, project it onto the preceding frame using the known lateral camera travel. Keep the nearest pixel if its placement matches and its depth differs by at most 1.8%. Count brightness changes of at least 12 on a 0–255 scale for C and D on the same samples. The runner also checks that D preserves C within 72 m. [Measurement code](../tests/distance-study.mjs).
+
+**Interpretation.** Grouping helps on all four short tracks, with softer windows as the tradeoff. This measure still includes changes in coverage and missed matches. It can reward excessive blur. The daylight palette is tuned for these outdoor shots. The last part of the fade reaches the sky at 1,100 m. Empty space beyond the modeled terrain stays empty. Both C and D still trace the long rays at full resolution. The study answers an art direction question. It provides no live speedup.
+
+**Next engineering test.** Compare full rays with a lower-resolution distant pass or a cached, simplified representation of far blocks. Keep near geometry, editing and picking exact. Check the same tracks for missing landmarks, moving seams and abrupt transitions, along with median and slow-frame costs.
