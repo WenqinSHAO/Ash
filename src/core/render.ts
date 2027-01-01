@@ -592,7 +592,7 @@ function renderPerspectiveItems(items: RenderItem[], bounds: AABB, options: Rend
 
 // A worker owns an immutable snapshot. Hold only its most recent lighting
 // setup. Camera, resolution and sampling changes can reuse the same faces.
-function rendererForItems(items: RenderItem[], metres: number, worldView=false) {
+function rendererForItems(items: RenderItem[], metres: number, worldView=false, albedo?: (color:number)=>number) {
   const bounds = unionAABB(items.map(it => it.aabb));
   if (!bounds) throw new Error("nothing to render");
   let previous: string | undefined;
@@ -605,7 +605,9 @@ function rendererForItems(items: RenderItem[], metres: number, worldView=false) 
     const geometry=options.surfaces;
     if (geometry) {
       if (options.quality) throw Error("Surface capture requires single-sample rendering.");
-      for (const plane of [geometry.instance,geometry.cell,geometry.face,geometry.depth]) {
+      if (geometry.incident && !options.lighting) throw Error("Incident light requires lighting.");
+      for (const plane of [geometry.instance,geometry.cell,geometry.face,geometry.depth,geometry.incident]) {
+        if (!plane) continue;
         if (plane.length!==w*h) throw Error("Surface buffer size must match render size.");
         plane.fill(0);
       }
@@ -613,7 +615,7 @@ function rendererForItems(items: RenderItem[], metres: number, worldView=false) 
     // Background-only edits (e.g. cloud cover) can reuse cached face lighting.
     const env = options.lighting?.environment;
     const surface = env ? {...options.lighting,environment:{hour:env.hour,horizon:env.horizon}} : options.lighting;
-    const key = surface ? JSON.stringify([surface,options.clip]) :
+    const key = surface ? JSON.stringify([surface,options.clip,!!geometry?.incident]) :
       options.quality === "edges" || geometry ? "geometry" : undefined;
     if (key !== previous) {
       const lamps = resolveLamps(items,options.lighting,options.clip);
@@ -629,7 +631,7 @@ function rendererForItems(items: RenderItem[], metres: number, worldView=false) 
           return Math.min(1,1.25*(lower+upper));
         });
       }
-      shade = key ? makeShader(items,metres,light,lamps.sources,blocked,indoors?.bounce) : undefined;
+      shade = key ? makeShader(items,metres,light,lamps.sources,blocked,indoors?.bounce,albedo,!!geometry?.incident) : undefined;
       activeLamps = lamps.count;
       previous = key;
     }
@@ -854,9 +856,9 @@ export function renderWorld(world: World, options: RenderOptions = {}): RenderRe
 }
 
 /** For repeated views of one immutable scene. Discard on any world edit. */
-export function rendererForSnapshot(world: World) {
+export function rendererForSnapshot(world: World, albedo?: (color:number)=>number) {
   if (world.instances.length === 0) throw new Error("world has no placed instances");
-  return rendererForItems(renderItems(world), world.metersPerUnit ?? 1,true);
+  return rendererForItems(renderItems(world), world.metersPerUnit ?? 1,true,albedo);
 }
 
 function renderItems(world:World): RenderItem[] {

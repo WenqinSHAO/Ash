@@ -174,3 +174,137 @@ export function illustrate(image:RenderResult,g:Surfaces,world:World,style:"cont
   }
   return out;
 }
+
+// Study 2. Choose pigment once per authored colour. The ordinary face
+// shader then lights it, leaving the full range of lamp and bounce values.
+export function materialPigment(color:number) {
+  const ink=paint(color,lightness(color));
+  // Retain some of the source hue where two nearby stones straddle
+  // a ramp threshold. Very dark material can still reflect coloured light.
+  const blend=(f:(c:number)=>number)=>Math.round(.58*f(ink)+.42*f(color));
+  return rgba(blend(red),blend(green),blend(blue),alpha(color));
+}
+const byte=(n:number)=>Math.max(0,Math.min(255,Math.round(n)));
+function tint(color:number,shift:number,haze:number,incident:number) {
+  // Cool half tones, amber highlights, continuous aerial perspective.
+  const value=clamp((lightness(color)+shift)/255);
+  const sun=clamp(incident/110)*clamp((value-.18)*2.1);
+  const channel=(c:number,low:number,high:number,fog:number)=>
+    byte((c+shift+(low+(high-low)*sun)*4*value*(1-value))*(1-haze)+fog*haze);
+  return rgba(channel(red(color),-8,19,157),channel(green(color),-11,5,176),
+    channel(blue(color),19,-23,206),alpha(color));
+}
+
+// Measure exposed coplanar runs away from a fold. A one-cell staircase
+// changes direction again immediately. A masonry corner has two long planes.
+// Work entirely in local cells so colour changes and camera angle don't vote.
+function run(obj:ObjectVersion,cell:number,normal:number,along:number) {
+  const {w,d,h,voxels}=obj;
+  const stride=(a:number)=>a===1?1:a===2?w:w*d;
+  const limit=(a:number)=>a===1?w:a===2?d:h;
+  const n=Math.abs(normal),a=Math.abs(along),dn=stride(n),da=stride(a);
+  const x=Math.floor(cell/da)%limit(a),z=Math.floor(cell/dn)%limit(n);
+  const count=Math.min(4,along>0?limit(a)-x-1:x);
+  const border=normal>0?z===limit(n)-1:z===0;
+  let length=0;
+  for(let i=1;i<=count;i++) {
+    const j=cell+i*Math.sign(along)*da;
+    if(!voxels[j] || (!border && voxels[j+Math.sign(normal)*dn]))break;
+    length++;
+  }
+  return length;
+}
+export function foldStrength(obj:ObjectVersion,a:number,fa:number,b:number,fb:number) {
+  if(Math.abs(fa)===Math.abs(fb))return 0;
+  const convex=Math.min(run(obj,a,fa,-fb),run(obj,b,fb,-fa));
+  const concave=Math.min(run(obj,a,fa,fb),run(obj,b,fb,fa));
+  const span=Math.max(convex,concave);
+  // A thin shelf may have only a single voxel of thickness, but a long
+  // straight lip. Check for an uninterrupted ridge on both incident faces.
+  if(span>=3)return 1;
+  const axis=6-Math.abs(fa)-Math.abs(fb);
+  const ridge=Math.min(run(obj,a,fa,axis),run(obj,b,fb,axis))+
+    Math.min(run(obj,a,fa,-axis),run(obj,b,fb,-axis));
+  const thinLip=(cell:number,n:number,t:number)=>
+    run(obj,cell,n,-t)>=4 && run(obj,cell,-n,-t)>=4;
+  if(ridge>=6 && (thinLip(a,fa,fb) || thinLip(b,fb,fa)))return .85;
+  return .05+.19*span;
+}
+export function edgeLight(exposure:number) {
+  // Face irradiance is independent of material colour. A white wall in
+  // shadow still gets dark ink. A dark roof in direct sun can catch a glint.
+  return -1+2*clamp(exposure/105);
+}
+
+export function relief(image:RenderResult,g:Surfaces,world:World,style:"material"|"lit"|"shape"):Image {
+  const {width:w,height:h,pixels,meta}=image;
+  if(!g.incident || g.incident.length!==pixels.length)throw Error("Capture incident light for the relief study");
+  const out=makeImage(w,h),cam=meta.perspective;
+  const focal=cam?h/(2*Math.tan(cam.fov*Math.PI/360)):0;
+  const ortho=meta.scale/(world.metersPerUnit??1);
+  const objects=world.instances.map(({objectId,yaw})=>{
+    const obj=world.objects[objectId];
+    const [xx,xy]=worldToLocalVector(1,0,yaw),[yx,yy]=worldToLocalVector(0,1,yaw);
+    const fx=xx+2*xy,fy=yx+2*yy;
+    return {obj,unit:world.metersPerUnit===undefined?1:1/obj.density,local:[-3,-fy,-fx,0,fx,fy,3]};
+  });
+  const {instance,face,depth,cell,incident}=g;
+  const tone=Float32Array.from(pixels,lightness);
+  for(let i=0;i<pixels.length;i++) {
+    const c=pixels[i],id=instance[i];
+    if(!id){out.pixels[i]=paint(c,tone[i]);continue}
+    const {obj,unit,local}=objects[id-1];
+    const z=depth[i],footprint=cam?z/focal:1/ortho;
+    const size=unit/footprint,detail=clamp((size-.4)/1.8);
+    const gap=Math.max(footprint*2.8,unit*.8);
+    let sum=0,count=0,edge=0,rim=0,soft=0,light=0,r=0,b=0,greenSum=0;
+    for(let k=0;k<4;k++) {
+      if((!k && !(i%w)) || (k===1 && i%w===w-1))continue;
+      const j=i+(k===0?-1:k===1?1:k===2?-w:w);
+      if(j<0 || j>=pixels.length)continue;
+      const other=instance[j],dz=depth[j]-z,same=id===other;
+      if(!other){edge=Math.max(edge,38);continue}
+      if(same && Math.abs(dz)<gap){sum+=tone[j];count++}
+      if(!same && dz>gap){edge=Math.max(edge,36);continue}
+      if(style==="material") {
+        if(same && dz>gap*2)edge=Math.max(edge,13);
+        else if(face[i]===3 && face[j]!==3 && tone[i]>tone[j]+12)rim=20;
+        continue;
+      }
+      if(!same)continue;
+      // Do not outline printed texture, part labels, or a grazing flat
+      // surface. Only a volume break or an actual turn can get ink.
+      const bend=Math.abs(face[i])!==Math.abs(face[j]);
+      if(dz>Math.max(gap*2,unit*3)) {
+        const axis=Math.abs(local[face[i]+3]);
+        const stride=axis===1?1:axis===2?obj.w:obj.w*obj.d;
+        const extent=axis===1?obj.w:axis===2?obj.d:obj.h;
+        if(bend || Math.floor(cell[i]/stride)%extent!==Math.floor(cell[j]/stride)%extent)
+          edge=Math.max(edge,17);
+      } else if(bend && size>.6 && Math.abs(dz)<=Math.max(gap,unit*1.6)) {
+        const strength=style==="lit"?1:foldStrength(obj,cell[i],local[face[i]+3],cell[j],local[face[j]+3]);
+        // Pick one face per crease, preferring the better lit one.
+        if(incident[i]>incident[j] || (incident[i]===incident[j] && face[i]>face[j]))
+          edge=Math.max(edge,24*strength*detail);
+        // Blend incident light and lit colour only across small turns in
+        // the same material. Preserve the silhouette and painted details.
+        if(strength<1 && obj.voxels[cell[i]]===obj.voxels[cell[j]]) {
+          const weight=(1-strength)*.74;
+          soft+=weight;
+          light+=incident[j]*weight;
+          r+=red(pixels[j])*weight;
+          greenSum+=green(pixels[j])*weight;
+          b+=blue(pixels[j])*weight;
+        }
+      }
+    }
+    const haze=cam?clamp((z-45)/210):0;
+    const smooth=count && size<1.6?(sum/count-tone[i])*.56*(1-detail):0;
+    const ink=style==="material"?(edge?-edge:rim):edge*edgeLight(incident[i]);
+    const shift=smooth/(1+soft)+ink*(.38+.62*detail)*(1-.8*haze);
+    const mix=soft?rgba(byte((red(c)+r)/(1+soft)),byte((green(c)+greenSum)/(1+soft)),
+      byte((blue(c)+b)/(1+soft)),alpha(c)):c;
+    out.pixels[i]=tint(mix,shift,haze*.83,(incident[i]+light)/(1+soft));
+  }
+  return out;
+}

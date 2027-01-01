@@ -96,17 +96,26 @@ details p{max-width:88ch;color:var(--muted);font-size:14px}
 <summary>Measurements &amp; method</summary>
 <div id="numbers"></div><p id="extra"></p>
 <p>The same camera follows a short sideways track through a frozen scene. Each frame uses one ray per pixel, the same lighting and nearest-neighbour display. Play shows saved frames at eight frames per second. The controls select a treatment on the right and a comparison on the left. Drag the divider to compare details.</p>
-<p>Times are medians across the track after warm-up. Total includes the shared renderer and the selected treatment, excluding PNG encoding, browser display and measurement. C and D include the cost of collecting surface data. A and B use the normal renderer.</p>
+<p id="timing">Times are medians across the track after warm-up. Total includes the shared renderer and the selected treatment, excluding PNG encoding, browser display and measurement. C and D include the cost of collecting surface data. A and B use the normal renderer.</p>
 <p>Brightness jumps count the percentage of matched voxel faces whose mean brightness changed by at least 15 on a 0–255 scale between adjacent frames. Matches require at least four pixels in each frame. Shifting coverage and outlines affect this measure. It misses disappearing details. Where shown, edge contrast is the mean absolute brightness difference across the selected object's visible boundary. Neither measure can rank visual appeal.</p>
 </details>
 <script>
-const {gallery,names,frames,size}=/*DATA*/;
-const methods=[
+const {gallery,names,frames,size,second}=/*DATA*/;
+const methods=second?[
+ ["Depth from study 01","The earlier Depth treatment. Light and shade are already in the picture when the palette reduces them to twelve brightness levels."],
+ ["Colour before light","Choose pigment for the voxel, then let the sun, lamps and room fill vary continuously. Keep the earlier contour rules and use a smooth colour grade for shadows and distance."],
+ ["Light on the edges","Only geometry can earn a line. Each visible crease gets full emphasis. Direct light makes a bright stroke, shadow a dark one. Look for unwanted stripes on curves."],
+ ["Follow the form","Look along the two planes at a corner. Long flat runs keep a crisp line. Small steps get lighter strokes and share light with neighbours of the same material."]]:[
  ["Original light","The current Ash renderer. Authored colours, existing shadows and sky."],
  ["Printed colour","Step the finished image into a small set of colour ramps. Cool shadows and honey highlights come from colour alone."],
  ["Depth & line","Separate near edges from distant ones. Quiet small details with distance and catch light on upward faces. Uses depth, surface direction, placement and scale."],
  ["Marks on the model","Add shade inside recesses, accents at part boundaries and sparse marks tied to local cells. Compare with Depth to isolate their contribution."]];
 const $=id=>document.getElementById(id);
+if(second){
+  document.title="Ash · Light and form";
+  document.querySelector(".count").textContent="02  ·  Light and form  /  448 × 280";
+  $("timing").textContent="Times are medians across the track after warm-up, excluding PNG encoding, browser display and measurement. Each total includes one render and its display filter. All treatments capture geometry. B through D also record the direct light on each visible face. A is the Depth treatment from study 01.";
+}
 let diff=false,request=0;
 let scene=0,mode=3,other=2,frame=Math.floor(frames/2),split=false,timer,step=1;
 const shot=()=>gallery[scene];
@@ -136,7 +145,10 @@ function show(){
   $("question").textContent=s.question;
   $("numbers").innerHTML="<table><tr><th>Treatment</th><th>Filter</th><th>Total</th><th>Brightness jumps</th>"+(m.edges?"<th>Edge contrast</th>":"")+"</tr>"+
     names.map((name,i)=>"<tr><td>"+letter(i)+" · "+name+"</td><td>"+m.filterMs[i]+" ms</td><td>"+m.totalMs[i]+" ms</td><td>"+(m.jumps[i]===null?"—":m.jumps[i]+"%")+"</td>"+(m.edges?"<td>"+m.contrast[i]+"</td>":"")+"</tr>").join("")+"</table>";
-  $("extra").textContent="Across "+frames+" frames, local voxel effects changed "+m.localPercent+"% of visible geometry pixels relative to Depth. "+m.pairs.toLocaleString()+" face matches. "+(m.edges?m.edges.toLocaleString()+" boundary comparisons on "+s.probe+". ":"")+"Surface buffers use "+(m.bufferBytes/1048576).toFixed(2)+" MiB. Process peak through this shot was "+m.peakMiB+" MiB including the scene and earlier results.";
+  $("extra").textContent="Across "+frames+" frames, "+names[3]+" changed "+m.localPercent+"% of visible geometry pixels relative to "+names[2]+". "+m.pairs.toLocaleString()+" face matches. "+(m.edges?m.edges.toLocaleString()+" boundary comparisons on "+s.probe+". ":"")+"Surface buffers use "+(m.bufferBytes/1048576).toFixed(2)+" MiB. Process peak through this shot was "+m.peakMiB+" MiB including the scene and earlier results.";
+  if(m.samples){
+    $("extra").textContent+=" On a "+s.patch[2]+" × "+s.patch[3]+" patch of the wall, the median number of brightness levels per frame was "+m.levels.join(" / ")+" in A–D. Across "+m.samples.toLocaleString()+" adjacent pixel pairs, "+m.steps.join(" / ")+" jumps reached 8 brightness levels. This measures banding on one smooth material.";
+  }
   update();
 }
 function choose(i){

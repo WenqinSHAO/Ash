@@ -230,3 +230,30 @@ The table shows the second run. D spent 18–35 ms in the filter alone, B 2–3 
 **Motion check.** Compare mean brightness for each local voxel face of the same placement visible in consecutive frames with at least four pixels in both. At the entrance, 0.01% of 60,592 matches jumped by at least 15 levels in C and 0.20% in D. Across the square the corresponding shares were 0.17% and 0.16%. Changes in projected coverage alone can affect this diagnostic. The small samples omit thin features and disappearing faces. Inspect playback as well.
 
 **Next decision.** Try C first as the candidate for finished images. Ask which of B, C or D a player would keep in each shot, before revealing timings. Test recess shading and marks independently on selected materials. Keep geometry inspection neutral. Before attempting live rendering, profile the underlying raycast and check subpixel coverage of rails and cornices.
+
+### Light and form
+
+**Player feedback.** Depth helped the city. Inside, the light broke into noisy bands. A change of paint on a wall should not earn a line. The sunlit lip of a desk, a shaded corner and the steps around a dome call for different strokes.
+
+Run from the experiment checkout. Open the new output's `index.html`. Use a separate directory to keep the first gallery available.
+
+```bash
+npm run study:render -- --relief "$HOME/ash/projects" "$HOME/ash/out/relief"
+```
+
+As before, an optional file after the output directory selects shots. The new `shots.json` records lighting, revisions and any measurement patches for repeat runs. For this comparison we reused the first study's saved light and snapshots with the new questions and wall patch. All 65 control PNGs matched the first study's Depth images byte for byte. The runner checks that changing the pigment preserves hit instance, local cell, face and depth for every pixel.
+
+| Key | Treatment | What changes | Median total at 448 × 280 |
+|---|---|---|---:|
+| A | Depth | Previous study C. Reduce the lit image to stepped ramps. | 236 ms |
+| B | Pigment | Blend 58% palette pigment with 42% authored colour before shading. Preserve continuous light, shadow tint and distance grading. Keep depth outlines. | 252 ms |
+| C | Lit edges | Replace the previous outline rules with bright or dark strokes on depth breaks and face turns. Emphasize every qualifying crease equally at a given scale. | 255 ms |
+| D | Form | Weaken strokes where the adjoining planes are short. Blend light and colour across small turns in one material. | 268 ms |
+
+**Reading the comparison.** A to B tests a colour pipeline as a whole. It changes palette strength and grading as well as order. The palette applies to the receiving surface's base colour (albedo). Ash still estimates indoor bounce from room reflectance and lamp energy. The experiment leaves that estimate and shadow tests alone. Background pixels still use the earlier palette. C adds a byte per pixel for the strength of visible direct sun, lamp light and emission, also collected for B and D. Bright paint alone cannot turn a shadow into a highlight. D looks up to four local cells along each adjoining face. Long exposed runs favour crisp corners, including a special check for thin straight lips. This is a scale-dependent guess. A little carved step can look like part of a curve.
+
+**The lamp.** A 120 × 75 patch of the wall starting at pixel (290, 55) showed a median of 8 distinct rounded brightness levels per frame in A and 92 in B through D. Among 231,465 horizontal and vertical neighbour pairs over 13 frames, 3,966 differed by at least 8 levels in A and none did in B through D. The runner checks placement, face direction and authored colour throughout the patch. This is a banding check on a smooth wall. It says little about textured surfaces.
+
+**Where to look next.** Compare C and D on the dome and the figure's shoulders. The checkerboard on curved surfaces is quieter in D, though steps remain. The drying rack exposes a cost. Its mean visible boundary contrast was 65.9 / 68.9 / 56.1 / 56.6 in A–D. The apartment's matched-face brightness jumps were 0.09% / 0.00% / 0.00% / 0.07%, rounded. Smoothing between visible neighbours can move with the camera. Try keeping a dark outside silhouette on narrow objects while reserving light-catching strokes for internal creases. Compare a model-space estimate of curvature for stability at different camera distances.
+
+These are CPU timings for the same 65 warmed poses, excluding encoding and display. Median filter times were 14 / 33 / 33 / 46 ms. The two renderers used to check geometry agreement coexist in the study process. Each treatment's total includes just its own render and filter. Playback is precomputed and gives no live frame-rate guarantee.

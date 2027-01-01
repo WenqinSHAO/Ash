@@ -216,7 +216,7 @@ function nearbySources(sources: Source[], metres: number) {
 export function geometryBuffer(length: number) {
   return { depth:new Float32Array(length), face:new Int8Array(length), instance:new Uint32Array(length) };
 }
-export type Geometry = ReturnType<typeof geometryBuffer> & { cell?:Uint32Array };
+export type Geometry = ReturnType<typeof geometryBuffer> & { cell?:Uint32Array; incident?:Uint8Array };
 
 /** Visible surfaces for a single centre sample. Instance zero means background.
  * cell is the local row-major voxel offset, independent of placement and camera. */
@@ -224,7 +224,7 @@ export function surfaceBuffer(width:number,height:number) {
   const size=width*height;
   return {...geometryBuffer(size),cell:new Uint32Array(size)};
 }
-export type Surfaces = ReturnType<typeof surfaceBuffer>;
+export type Surfaces = ReturnType<typeof surfaceBuffer> & {incident?:Uint8Array};
 
 function entry(c: number, origin: number, dir: number, half: number) {
   return Math.abs(dir) < 1e-12 ? -Infinity : (c - Math.sign(dir)*half - origin)/dir;
@@ -235,7 +235,8 @@ const byte = (n: number) => Math.min(255,Math.round(n));
 // Shade a voxel face once per lighting setup. Blocky, camera-independent light samples
 // keep surfaces stable in motion. Haze is evaluated per ray after the cache.
 export function makeShader(items: RenderItem[], metres: number, light: Lighting | undefined,
-    lamps: Source[], blocked?: Blocked, bounce?: (p:Vec3)=>Vec3 | undefined) {
+    lamps: Source[], blocked?: Blocked, bounce?: (p:Vec3)=>Vec3 | undefined,
+    albedo?: (color:number)=>number, captureIncident=false) {
   const palette = light?.environment && skyPalette(light.environment);
   const horizon = palette?.horizon ?? rgba(184,207,224);
   const warmSun = palette?.warmth ?? 0;
@@ -246,7 +247,7 @@ export function makeShader(items: RenderItem[], metres: number, light: Lighting 
   let entries = 0;
 
   function shade(item: RenderItem, hit: Hit, point: Vec3, axis: number, sign: number) {
-    const {cx,cy,cz,color} = hit;
+    const {cx,cy,cz} = hit;
     const key = ((cz*item.object.d+cy)*item.object.w+cx)*6+axis*2+(sign>0 ? 1 : 0);
     const faces = cache[item.order];
     const cached = faces.get(key);
@@ -273,6 +274,7 @@ export function makeShader(items: RenderItem[], metres: number, light: Lighting 
       }
     }
     const fill = bounce?.(point);
+    const color = albedo ? albedo(hit.color) : hit.color;
     const lit = rgba(
       byte(red(color)*(sky*(.97-.26*night)+direct*(1.08+.28*warmSun)+warm+(fill?.[0] ?? 0))+glow*210),
       byte(green(color)*(sky*(1-.12*night)+direct*(1-.13*warmSun)+warm*.68+(fill?.[1] ?? 0))+glow*145),
@@ -283,9 +285,13 @@ export function makeShader(items: RenderItem[], metres: number, light: Lighting 
       for (const map of cache) map.clear();
       entries = 0;
     }
-    faces.set(key,lit);
+    // The material study also needs unoccluded direct light, independent
+    // of pigment brightness. Cache that byte above the packed 32-bit colour
+    // so even previously seen faces have it without a second shadow query.
+    const sample = captureIncident ? lit + byte((direct+warm+glow)*255)*0x100000000 : lit;
+    faces.set(key,sample);
     entries++;
-    return lit;
+    return sample;
   }
 
   return (i: number, item: RenderItem, hit: Hit, ox: number, oy: number, oz: number,
@@ -303,7 +309,9 @@ export function makeShader(items: RenderItem[], metres: number, light: Lighting 
       if (geometry.cell) geometry.cell[i]=(hit.cz*item.object.d+hit.cy)*item.object.w+hit.cx;
     }
     if (!light) return hit.color;
-    const c = shade(item,hit,p,axis,sign);
+    const sample = shade(item,hit,p,axis,sign);
+    if (geometry?.incident) geometry.incident[i] = Math.floor(sample/0x100000000);
+    const c = sample >>> 0;
     if (!light.haze) return c;
     const fog = 1-Math.exp(-depth*light.haze/160);
     return rgba(byte(red(c)*(1-fog)+red(horizon)*fog),byte(green(c)*(1-fog)+green(horizon)*fog),byte(blue(c)*(1-fog)+blue(horizon)*fog));
