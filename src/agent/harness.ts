@@ -81,6 +81,7 @@ export interface ActivityEntry {
 }
 
 export interface RunAgentTurnOptions {
+  live?:import("./live-build.ts").LiveBuild;
   studioWindowTokens?:number;
   resumeScene?:{id:string;runId:string};
   studioMaxMs?:number;
@@ -623,6 +624,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<RunAgentT
 }
 
 async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:TurnSession)=>CodingWorkspace): Promise<RunAgentTurnResult> {
+  const live=opts.live;
   const correcting=opts.correction;
   const compare=correcting ? undefined : opts.userText.trim().match(/^\/compare\s+(ref-\d+)\b/i)?.[1]?.toLowerCase();
   if(!compare && !correcting && /^\/compare\b/i.test(opts.userText.trim()))throw Error("Use /compare ref-0001 followed by an optional mark and question.");
@@ -998,9 +1000,17 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
   if(!inspecting && !opts.studyWindow)systemPrompt+="\nDistinguish future preferences from the requested edit. Use remember_instruction for explicit ongoing rules when available. They constrain future work and do not authorize retroactive changes. For a placement-only request, preserve existing appearance and shared models. Report any conflict instead of expanding the scope.";
   if (stepPlan) systemPrompt = coding ? systemPrompt+" Only execute this approved step. Use read_artifact for relevant past findings. If necessary, call refine_step alone before edits to split this step. Keep later steps for user approval." : buildStepSystemPrompt(systemPrompt);
   if(stepPlan && !splitMode && !coding?.sdk)systemPrompt+="\nCheck prerequisites before editing. If required evidence is missing, even if an old completion check says to stop, call finish_step alone with status blocked and request the missing input. Do not substitute guesses for required evidence. For a completed read-only step call finish_step alone with status done and evidence. For edits use submit_proposal.";
+  if(live && !client.nativeTools)systemPrompt+="\nAt a meaningful milestone or change of approach, you may include ONE public line alongside your tool calls: UPDATE: <short sentence for the player about a visible finding or intended check, in their language>. Skip routine calls. No private reasoning, code or paths. Follow later player guidance within the current scope.";
+  const priorId=resumeRunId ?? opts.resumeScene?.runId;
+  const prior=priorId ? store.getRun(priorId) : undefined;
+  const priorGuidance=[...(prior?.priorGuidance??[]),...(prior?.guidance??[]).filter(g=>g.state==="delivered").map(g=>g.text)];
+  const guidanceMessage=(lines:string[]):ModelMessage=>({role:"user",content:
+    "Additional player guidance for this request, in order. Preserve existing locks and approved scope. Recheck the draft before submission.\n"+JSON.stringify(lines)});
+  const deliveredGuidance=()=>[...priorGuidance,...(live?.guidance??[]).filter(g=>g.state==="delivered").map(g=>g.text)];
   const messages: ModelMessage[] = [
     { role: "system", content: systemPrompt },
     { role: "user", content: userContent },
+    ...(priorGuidance.length?[guidanceMessage(priorGuidance)]:[]),
   ];
   let tools = buildToolSchemas(webEnabled).concat(procedureTools(!!workspace,inspecting));
   if(stepPlan && !splitMode && !coding?.sdk)tools.push(finishStepTool());
@@ -1039,6 +1049,7 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
     messages.splice(0,messages.length,
       {role:"system",content:"Divide ONLY the specified approved step by calling refine_step alone. No edits. Keep titles brief and instructions under 500 characters. Use read_artifact for earlier findings if needed. Retain all constraints and references. No new scope."},
       {role:"user",content:sketch ? [{type:"text",text:scopeText+"\n"+sketchText},attachedImageParts.at(-1)!] : scopeText});
+    if(deliveredGuidance().length)messages.push(guidanceMessage(deliveredGuidance()));
     tools = tools.filter(t=>["refine_step","read_artifact"].includes(t.function.name));
   }
   if (splitMode) switchToSplit();
@@ -1068,7 +1079,7 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
 
   const { maxSteps, maxToolCalls, maxTotalMs } = turnLimits(opts,flexible);
   const timeLeft=()=>maxTotalMs-(Date.now()-startedMs);
-  let stop:"time"|"repeated-failure"|undefined;
+  let stop:"time"|"repeated-failure"|"user"|undefined;
   let handoffCalls=0, repeatedFailures=0, previousFailure="";
   const recordedCalls: RunRecord["toolCalls"] = [];
   const modelCalls: NonNullable<RunRecord["modelCalls"]> = [];
@@ -1201,7 +1212,7 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
         if (window && name==="handoff" && !session.submitted) {
           result=window.handoff(argsObj.note,batchSize);
         } else if (coding && name==="bash") {
-          result=await coding.shell(argsObj.command);
+          result=await coding.shell(argsObj.command,live?.signal);
         } else if (coding && name==="view_image") {
           result=await coding.preview(argsObj.file);
         } else if (coding && name==="build_object") {
@@ -1243,7 +1254,10 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
              argsObj.uses!==undefined || (argsObj.kind!==undefined && argsObj.kind!=="value")))throw Error("Use scratch value calculations only during review.");
           result = {text:JSON.stringify(await programs.execute(name,argsObj,recordedCalls.length+1))};
         } else if (name==="submit_proposal") {
-          result = session.submitProposalTool(argsObj,session.submitted ? undefined : await programs.checks());
+          const checks=session.submitted ? undefined : await programs.checks();
+          // A player can intervene while saved checks are running.
+          if(live?.stopping || live?.pending)throw Error("Submission paused for player input.");
+          result=session.submitProposalTool(argsObj,checks);
         } else if (workspace && ["save_artifact","read_artifact"].includes(name)) {
           if (session.submitted) throw Error("Finish the turn after submission.");
           const draft=session.revisingProposalId || session.hasNewEdits() ? session.currentWorld() : undefined;
@@ -1267,8 +1281,10 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
         result = { text: `Error: ${e instanceof Error ? e.message : String(e)}`, error: true };
       }
     }
-    if(!result.error && ["build_object","run_script","patch_script","edit_scene","organize_scene","apply_batch"].includes(name))
+    if(!result.error && ["build_object","run_script","patch_script","edit_scene","organize_scene","apply_batch"].includes(name)) {
       checkpoint();
+      if(live?.preview)live.preview.stale=true;
+    }
     const ms = Date.now() - t0;
     const record: RunRecord["toolCalls"][number] = {
       index: recordedCalls.length + 1,
@@ -1282,6 +1298,11 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
     if (result.imageDataUrl) {
       const saved = savedRenderPath(result.text);
       if (saved) record.renders = [saved];
+      if(live && !result.error && (name==="render_view" || name==="view_image")){
+        const label=name==="view_image" ? "Workspace preview" :
+          argsObj?.of==="base" ? "Accepted scene" : (argsObj?.of==="object" || argsObj?.objectId) ? "Model" : "Draft";
+        live.image(record.index,label,result.imageDataUrl);
+      }
       if (process.env.ASH_RECORD_PREVIEWS==="1" && name==="view_image" &&
           typeof argsObj?.file==="string" && !argsObj.file.startsWith("/scene/") &&
           result.imageDataUrl.startsWith("data:image/png;base64,")) {
@@ -1293,6 +1314,7 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
         }
       }
     }
+    if(live)live.recordAction(name,!!result.error);
     recordedCalls.push(record);
     emit(result.error ? "error" : "tool", describeCall(name, argsObj, rawArgs), clipText(result.text.replace(/\s+/g, " "), 140));
     pushToolResult(targetMessages, tc, result);
@@ -1396,6 +1418,7 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
   let reminded = false;
 
   work: while (true) {
+    if(live?.stopping)break;
     if (timeLeft() <= 0) {
       stop="time";
       error = `Agent reached the ${Math.round(maxTotalMs / 60_000)}-minute turn limit.`;
@@ -1419,6 +1442,8 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
         if(window.closing)handoffCalls++;
         if(window.events.length>count){
           emit("info","Continuing with fresh context",window.events.at(-1)?.reason);
+          const delivered=live?.guidance.filter(g=>g.state==="delivered").map(g=>g.text);
+          if(delivered?.length)messages.push(guidanceMessage(delivered));
           const captures=recordedCalls.filter(c=>c.name==="remember_instruction" && !c.error).map(c=>c.index);
           if(captures.length)messages.at(-1)!.content+="\nInstruction suggestions from tool calls "+captures.join(", ")+" already processed. New suggestions are INACTIVE pending player review in Instructions. Do not repeat them or claim they are active.";
         }
@@ -1451,9 +1476,18 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
       // A real user-role control message keeps the handoff request distinct
       // from untrusted tool output. Do not retain it in the next session.
       const closing=window?.mode==="pressure" && window.closing;
+      if(live){
+        live.phase=closing?"Saving context":session.submitted?"Proposal saved":planReason?"Planning":"Working";
+        if(!closing && live.pending){
+          const batch=live.send(modelCalls.length+1);
+          messages.push(guidanceMessage(batch.map(g=>g.text)));
+        }
+      }
       const request=closing?[...messages,{role:"user",content:budgetHint}]:messages;
       reply = await chatStep(client, request, client.nativeTools || session.seenReferences.size ? offered :
         offered.filter(t=>!["suggest_marks","reference_geometry","compare_reference","present_alignment"].includes(t.function.name)), modelCalls, closing ? undefined : budgetHint, flexible ? Math.max(1,timeLeft()) : undefined);
+      live?.delivered(modelCalls.length);
+      if(live?.stopping)break;
       // chatStep compacts older images before sending them. Only offer
       // frames that survived in at least one successful model request.
       for(const m of messages) if(m.role==="tool" && Array.isArray(m.content)) {
@@ -1462,6 +1496,7 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
       }
       budgetHint = undefined;
     } catch (e) {
+      if(live?.stopping)break;
       if(flexible && (timeLeft()<=0 || (e instanceof Error && e.message==="Ash reached the request time limit.")))stop="time";
       if(!stop && window?.mode==="pressure" && window.closing && e instanceof OutputLengthError){
         // No construction tools were offered. Fall back to the exchange archive.
@@ -1493,6 +1528,16 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
     if(window?.closing && (!calls.length || window.mode==="pressure")){
       if(!calls.length && reply.content?.trim())window.handoff(reply.content,1);
       continue;
+    }
+    // A reply already in flight cannot have seen newer instructions. Discard
+    // it before dispatch (including submission) and ask again with the update.
+    if(live?.pending && !session.submitted && !planCreatedId){
+      emit("info","Rechecking with new guidance");
+      continue;
+    }
+    if(calls.length && live){
+      const update=live.update(reply.content ?? "",modelCalls.length);
+      if(update)emit("info","Ash",update);
     }
     if (calls.length === 0) {
       if (splitMode || (stepPlan && recordedCalls.at(-1)?.name==="refine_step")) {
@@ -1553,6 +1598,12 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
         skippedTools.push({id:tc.id,name:tc.function.name,modelCall:modelCalls.length});
         continue;
       }
+      if(live?.stopping)break work;
+      if(live?.pending && !planCreatedId){
+        pushToolResult(messages,tc,{text:"Skipped. The player sent new guidance during this batch."});
+        continue;
+      }
+      if(live)live.phase=tc.function.name==="bash"?"Running a program":tc.function.name==="render_view"?"Rendering":"Working";
       if(correctionReminder && (tc.function.name!=="submit_proposal" || normalized.length!==1)) {
         error="The correction did not finish with a standalone submission.";
         break work;
@@ -1567,6 +1618,8 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
       } else {
         await executeToolCall(tc, messages,normalized.length);
       }
+      if(live && (session.submitted || planCreatedId || stepOutcome || refinement))live.canGuide=false;
+      if(live?.stopping)break work;
       if(flexible){
         const record=recordedCalls.at(-1)!;
         const failure=record.error ? JSON.stringify([record.name,record.arguments,record.error]) : "";
@@ -1579,6 +1632,7 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
         }
       }
     }
+    if(live?.pending && !session.submitted && !planCreatedId)continue;
     if(correctionReminder && !session.submitted) {
       error=recordedCalls.at(-1)?.error ?? "The replacement proposal was not submitted.";
       break;
@@ -1641,6 +1695,17 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
     }
   }
 
+  if(live)live.closed=true;
+  const interrupted=!!live?.stopping && !session.submitted && !planCreatedId && !stepOutcome && !refinement;
+  if(interrupted){
+    stop="user";
+    error="Stopped by you.";
+    answer="";
+  }
+  const liveRecord={
+    ...(interrupted?{interrupted:true}:{}),
+    ...(live?.guidance.length?{guidance:live.guidance}:{})
+  };
   const proposal = session.submitted;
   const proposalId = proposal?.id;
   // A proposal is authoritative even if the provider failed to narrate it.
@@ -1678,13 +1743,14 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
     else if (error) answer = "";
   }
   if (error && !answer) {
-    answer = `Agent error: ${error}`;
+    answer = interrupted ? error : `Agent error: ${error}`;
   }
 
   const assistantText = answer || (proposal ? "Proposal submitted for review." : "Done.");
   if(compare && !error)session.ensureComparison(compare,alignment?.corrections?undefined:opts.userText.match(/\bmark-\d+\b/)?.[0]);
   const presentation=session.views.length && !error ? {snapshot:baseSnapshot,revision:baseRevision,views:session.views}:undefined;
   const assistantMessage: ChatMessage = {
+    ...liveRecord,
     provider:{backend:client.backend,model:client.model,effort:client.effort},
     ...(!error && maps?{mapPreview:maps.preview(mapAudit)}:{}),
     ...(presentation?{photoEstimates:photoEstimates(presentation),viewRefs:presentation.views.map(v=>v.alignment?.ref??""),viewTitles:presentation.views.map(v=>v.alignment?"Align · "+v.title:v.title)}:{}),
@@ -1705,6 +1771,9 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
   if(!draft)store.appendChatMessage(assistantMessage);
 
   const run: RunRecord = {
+    ...liveRecord,
+    ...(priorGuidance.length?{priorGuidance}:{}),
+    ...(live?.updates.length?{updates:live.updates}:{}),
     baseSnapshot,
     ...(coding ? {codingWorkspace:coding.mode,gitBefore,gitAfter:await coding.head()} : {}),
     ...(window?.events.length ? {contextRenewals:window.events.map(({afterCall,reason,draft})=>({afterCall,reason,draft}))} : {}),

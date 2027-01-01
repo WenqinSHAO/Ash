@@ -39,7 +39,14 @@ The server keeps one active agent per project server. Scene edits, proposal deci
 
 Step edits check the project, step identity, previous run, instruction and completion check. The running step is locked. Pending, failed and blocked steps are editable. A separate reopen action can queue a completed check and later unaccepted steps again, once all reviews are resolved. It cannot cross accepted or partially accepted work, discard a private draft or start an agent. Completion reloads the plan before writing results. Studio sends the plan update stamp with approval and execution requests.
 
-A save does not inject a message into the working context. The prompt may already be built. Chat, revision and instruction indexes stay fixed after the first shell access. A native image import refreshes the reference index on the next shell command. Later calls may see newer metadata. A queued player message would require explicit delivery semantics.
+A save does not inject a message into the working context. The prompt may already be built. Chat, revision and instruction indexes stay fixed after the first shell access. A native image import refreshes the reference index on the next shell command. Later calls may see newer metadata.
+
+### Live scene controls
+
+[LiveBuild](src/agent/live-build.ts) belongs to one active Scene run. Controls check the project and run ID after reading the body. The object editor, annotation correction preview and controlled trials retain their separate flows. The regular activity poll carries metadata. Preview bytes are served by run ID and tool index only while that preview is current. The browser enlarges a copy without moving the viewport. Only a short explicit `UPDATE: …` alongside tools can become a builder caption. Other labels come from application events.
+
+- **Guide** is text-only for direct requests. Retry the same message ID and text to avoid duplicates. Each run accepts up to 20 messages of 1,200 characters each. Ash skips unexecuted actions and discards a reply generated before newly queued guidance. The next ordinary call receives the new text as player input. A successful response confirms delivery. Renewal and explicit draft resume carry delivered guidance forward. This does not edit the approved plan, change locks or grant extra time. A late submission race leaves the text with the player.
+- **Stop** signals the current provider and any active workspace Bash command. The run stays exclusive until cleanup. Other in-flight operations can finish. Files already written in the checkout remain there. Review and checkpoint rules still apply. Stopped runs use the existing unsuccessful-run recovery path with `interrupted:true`. [History metrics](src/eval/project.ts) distinguish player stops from errors and count public updates, guidance and confirmed delivery. A saved proposal remains successful even if the player cuts short the optional report.
 
 ## Use Hybrid in Studio
 

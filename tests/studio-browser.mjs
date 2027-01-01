@@ -16,7 +16,7 @@ const models = ["red", "blue"];
 let releaseBuild;
 const building=new Promise(resolve=>{releaseBuild=resolve});
 const turns = [
-  [["wait",{}]],
+  [["render_view",{of:"base",view:"top"}],["wait",{}]],
   [["revise_mark",{label:"Stone floor",shape:"box",points:[[220,200],[600,620]]}]],
   [
     ["render_view",{of:"base",view:"top",focus:{kind:"instances",instanceIds:["floor"]}}],
@@ -55,18 +55,20 @@ const app = await startAppServer({ projectDir:path.join(tmp,"studio"), backend:"
   makeClient(backend) {
     const calls = turns.shift() ?? [];
     const answer=calls[0]?.[0]==="present_alignment"?"Check mark-1. "+"A long explanation. ".repeat(32):"Done.";
-    return { model:"scripted", backend:backend==="codex"?"codex-app-server":"deepseek-thin", async chat(messages) {
+    let cancel;
+    return { cancel(){cancel?.()}, model:"scripted", backend:backend==="codex"?"codex-app-server":"deepseek-thin", async chat(messages) {
       const content=messages.find(m=>m.role==="user")?.content;
       if (messages.at(-1)?.role==="user" && Array.isArray(content) && content[0].text.includes("PLAYER SKETCH")) sketchRequests.push(content);
       const next = calls.shift();
       if (!next) return {content:answer,toolCalls:[],finish:"stop"};
       const [name,args] = next;
+      if(name==="until_stop")return new Promise((resolve,reject)=>{cancel=()=>reject(Error("Stop"))});
       if(name==="wait") {
         await building;
         return {content:"Finished checking",toolCalls:[],finish:"stop"};
       }
       if(name==="interrupt")throw Error("Simulated interruption after placement.");
-      return {content:"",finish:"tool_calls",toolCalls:[{id:"t"+calls.length,type:"function",
+      return {content:name==="render_view"?"UPDATE: Checking the floor.":"",finish:"tool_calls",toolCalls:[{id:"t"+calls.length,type:"function",
         function:{name,arguments:JSON.stringify(args)}}]};
     }};
   },
@@ -154,6 +156,14 @@ try {
   // Save a link during an in-flight build, then review an Ash suggestion.
   await run("chatInput.value='Check the scene';chatInput.dispatchEvent(new Event('input'));sendBtn.click()");
   await until("agentBackend.disabled && !briefBtn.disabled && !attachBtn.disabled");
+  await until("!buildDock.hidden && messages.innerText.includes('Checking the floor.') && messages.querySelector('.build-image img')?.naturalWidth>0");
+  assert(await run("!messages.querySelector('.live-build details').open"));
+  await click(".build-image");
+  await until("buildZoom.open && buildZoom.querySelector('canvas').width>0");
+  await click("#buildZoom button");
+  await run("buildNote.value='Protect the floor';buildNote.dispatchEvent(new Event('input'));guideBuild.click()");
+  await until("messages.innerText.includes('Queued') && !buildNote.value");
+
   await click("#briefBtn");
   await until("briefDialog.open && !briefDuring.hidden");
   await click("#briefClose");
@@ -190,6 +200,7 @@ try {
   assert(await run("markFeedback.disabled && agentBackend.disabled"));
   releaseBuild();
   await until("!markFeedback.disabled && !agentBackend.disabled && markBusy.hidden");
+  assert(await run("messages.innerText.includes('Delivered') && buildDock.hidden && !composeRow.hidden"));
   const mark=app.store.loadAnnotations().marks[0];
   assert.deepEqual(mark.target,{instanceIds:["floor"]});
   assert.equal(mark.intent,"appearance");
@@ -1115,8 +1126,18 @@ try {
   const confirmed=app.store.listViews().find(v=>v.photoLocation);
   assert.equal(confirmed.referenceId,"ref-0001");
   assert.deepEqual(confirmed.camera.eyeMetres,[0,1.8,2]);
+  await click("#tourClose");
+  turns.push([["until_stop",{}]]);
+  await run("chatInput.value='Check this';chatInput.dispatchEvent(new Event('input'));sendBtn.click()");
+  await until("!buildDock.hidden && !stopBuild.disabled && !guideRow.hidden");
+  await run("buildNote.value='Unsent change';buildNote.dispatchEvent(new Event('input'))");
+  await click("#stopBuild");
+  await until("messages.innerText.includes('Stopped by you') && !discardNote.hidden && !composeRow.hidden");
+  assert(await run("buildNote.value==='Unsent change' && chatInput.value===''"));
+  await click("#discardNote");
+  await until("buildDock.hidden");
   assert.deepEqual(errors,[]);
-  console.log("Studio passed · concurrent link save, History, Scene groups, minimap, Fly and Walk travel, photo location confirmation, command completion, mentions, scene and scoped After sketches, lens and aspect controls, reference camera, resume private draft, OSM import, feature pick, read-only map overlay, reference geometry, scene picker, pin links, inline correction, comparison, search, reuse, citations, suggestions, move, copy, delete, drag, snap, contacts, collisions, undo, redo, brief, plan, Walk/Fly, time of day, opaque and transparent sky exports, lighting, lamp, fixture batch, agent lighting preview, stable stats, smoothing, bookmarks, overlay, PNG, scoped comment, picks, separate outlines, item comparison, accept, reject, step progression");
+  console.log("Studio passed · live updates, preview, guidance, Stop, concurrent link save, History, Scene groups, minimap, Fly and Walk travel, photo location confirmation, command completion, mentions, scene and scoped After sketches, lens and aspect controls, reference camera, resume private draft, OSM import, feature pick, read-only map overlay, reference geometry, scene picker, pin links, inline correction, comparison, search, reuse, citations, suggestions, move, copy, delete, drag, snap, contacts, collisions, undo, redo, brief, plan, Walk/Fly, time of day, opaque and transparent sky exports, lighting, lamp, fixture batch, agent lighting preview, stable stats, smoothing, bookmarks, overlay, PNG, scoped comment, picks, separate outlines, item comparison, accept, reject, step progression");
 } finally {
   releaseBuild();
   ws?.close();

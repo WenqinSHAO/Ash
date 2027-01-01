@@ -5,6 +5,7 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {ProjectStore} from "../src/store/project.ts";
 import {evaluateProject} from "../src/eval/project.ts";
+import {LiveBuild} from "../src/agent/live-build.ts";
 import {runAgentTurn} from "../src/agent/harness.ts";
 import {acceptChange} from "../src/agent/review.ts";
 import {installRefinement} from "../src/agent/plan.ts";
@@ -202,4 +203,116 @@ test("ordinary text cannot silently discard edits or replace them with a plan",a
   assert.equal(store.listPlans().length,0);
   assert.equal(store.listProposals().length,0);
   assert.equal(store.sceneDraftKeys().length,0);
+});
+
+
+test("guidance supersedes an in-flight submission before any action runs and stays in the same draft",async t=>{
+  const store=project(t), live=new LiveBuild(true,()=>{});
+  const agent=script([build,place],[submit],[move,submit],"Ready");
+  const chat=agent.client.chat;
+  agent.client.chat=async(messages,tools)=>{
+    const reply=await chat(messages,tools);
+    if(agent.seen.length===2){
+      assert.ok(live.enqueue("A","Move three metres"));
+      assert.ok(live.enqueue("A","Move three metres"));
+      assert.equal(live.enqueue("A","Something else"),false);
+    }
+    return reply;
+  };
+  const result=await runAgentTurn({store,userText:"Place a cube",live,client:agent.client});
+  assert.ok(result.proposalId);
+  assert.deepEqual(result.run.toolCalls.map(t=>t.name),["run_script","edit_scene","edit_scene","submit_proposal"]);
+  assert.equal((JSON.stringify(agent.seen[2]).match(/Move three metres/g)??[]).length,1);
+  assert.equal(agent.seen[2].at(-1)?.role,"user");
+  assert.deepEqual(result.run.guidance,[{id:"A",text:"Move three metres",call:3,state:"delivered"}]);
+  assert.deepEqual(store.loadChat().messages.at(-1)?.guidance,result.run.guidance);
+  assert.equal(store.loadCurrentWorld().instances.length,0);
+  assert.equal(live.enqueue("B","too late"),false);
+});
+
+test("Stop cancels a shell, skips the rest of the batch and resumes with delivered guidance",linux,async t=>{
+  const store=project(t), live=new LiveBuild(true,()=>{});
+  const agent=script([tool("bash",{command:"echo '"+source+"' > cube.js"}),tool("build_object",{file:"cube.js",name:"cube"}),place,
+    tool("bash",{command:"touch sleeping && sleep 17"}),submit]);
+  live.enqueue("one","Keep the cube blue");
+  const timer=setInterval(()=>{
+    if(existsSync(join(store.root,"coding","sleeping")))live.stop();
+  },20);
+  t.after(()=>clearInterval(timer));
+  const result=await runAgentTurn({store,...hybrid,live,userText:"Build a cube",client:agent.client});
+  assert.equal(result.run.interrupted,true);
+  assert.equal(result.run.resources?.stop,"user");
+  assert.ok(result.run.resources!.elapsedMs<14000);
+  assert.match(result.answer,/Stopped by you.*saved privately/);
+  assert.equal(result.proposalId,undefined);
+  assert.equal(result.run.toolCalls.length,4);
+  const resumed=script([submit]);
+  const next=await runAgentTurn({store,...hybrid,userText:"Build a cube",client:resumed.client,
+    resumeScene:{id:store.sceneDraftKeys()[0],runId:result.runId}});
+  assert.ok(next.proposalId);
+  assert.match(JSON.stringify(resumed.seen[0]),/Keep the cube blue/);
+  assert.equal(store.loadCurrentWorld().instances.length,0);
+});
+
+test("guidance remains available through forced context renewal, separate from the model's continuation",linux,async t=>{
+  const store=project(t),live=new LiveBuild(true,()=>{});
+  live.enqueue("one","Keep the roof red");
+  const agent=script([tool("bash",{command:"pwd"})],"Saved my work","Checked");
+  const chat=agent.client.chat;
+  agent.client.chat=async(messages,tools)=>{
+    const reply=await chat(messages,tools);
+    return {...reply,usage:{prompt_tokens:agent.seen.length===1?28000:4000}};
+  };
+  const result=await runAgentTurn({store,...hybrid,live,userText:"Check the scene",client:agent.client});
+  assert.equal(result.run.contextRenewals?.length,1);
+  assert.equal((JSON.stringify(agent.seen[2]).match(/Keep the roof red/g)??[]).length,1);
+  assert.match(JSON.stringify(agent.seen[2]),/Saved my work/);
+});
+
+test("Stop during the report cannot undo a saved proposal",async t=>{
+  const store=project(t),live=new LiveBuild(true,()=>{});
+  const agent=script([build,place,submit],"Finished");
+  const chat=agent.client.chat;
+  agent.client.chat=async(messages,tools)=>{
+    if(!tools.length){
+      assert.equal(live.enqueue("after","Too late"),false);
+      live.stop();
+      throw Error("cancelled");
+    }
+    return chat(messages,tools);
+  };
+  const result=await runAgentTurn({store,live,userText:"Place a cube",client:agent.client});
+  assert.ok(result.proposalId);
+  assert.equal(result.run.interrupted,undefined);
+  assert.equal(result.run.status,"ok");
+  assert.match(result.answer,/Cube ready/);
+});
+
+test("guidance between tools preserves completed work and pairs skipped calls before asking again",async t=>{
+  const store=project(t),live=new LiveBuild(true,()=>{});
+  const agent=script([build,place,submit],[place,submit],"Ready");
+  const chat=agent.client.chat;
+  agent.client.chat=async(messages,tools)=>{
+    const reply=await chat(messages,tools);
+    if(agent.seen.length===1)reply.content="UPDATE: Testing the shape.";
+    else if(agent.seen.length===2)reply.content="unmarked intermediate text";
+    return reply;
+  };
+  let queued=false;
+  const result=await runAgentTurn({store,live,userText:"Place a cube",client:agent.client,onActivity(entry){
+    if(entry.kind==="tool" && !queued){
+      queued=live.enqueue("mid-batch","Leave the shape as it is.");
+    }
+  }});
+  assert.ok(result.proposalId);
+  assert.deepEqual(result.run.toolCalls.map(c=>c.name),["run_script","edit_scene","submit_proposal"]);
+  const partial=agent.seen[1].filter(m=>m.role==="tool");
+  assert.deepEqual(partial.map(m=>m.tool_call_id),["1-0","1-1","1-2"]);
+  assert.ok(partial.slice(1).every(m=>String(m.content).startsWith("Skipped.")));
+  assert.match(String(agent.seen[1].at(-1)?.content),/Leave the shape/);
+  assert.deepEqual(result.run.updates,[{call:1,text:"Testing the shape."}]);
+  const history=evaluateProject(store.root,true).history![0];
+  assert.equal(history.publicUpdates,1);
+  assert.equal(history.guidanceDelivered,1);
+  assert.equal(history.playerStops,0);
 });

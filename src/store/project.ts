@@ -71,6 +71,8 @@ export interface SavedView {
 }
 
 export interface ChatMessage {
+  interrupted?:boolean;
+  guidance?:import("../agent/live-build.ts").Guidance[];
   /** Accepted scene when this reply started. Older replies may lack it. */
   baseSnapshot?:string;
   photoNotes?:import("../agent/photos.ts").PhotoNote[];
@@ -113,6 +115,10 @@ export interface ChatRecord {
 }
 
 export interface RunRecord {
+  interrupted?:boolean;
+  guidance?:import("../agent/live-build.ts").Guidance[];
+  priorGuidance?:string[];
+  updates?:{call:number;text:string}[];
   contextRenewals?:{afterCall:number;reason:"pressure"|"recovery"|"voluntary";draft:boolean}[];
   baseSnapshot?:string;
   codingWorkspace?:boolean | "sdk" | "hybrid";
@@ -157,7 +163,7 @@ export interface RunRecord {
   steps: number;
   resources?:ReturnType<typeof import("../agent/resources.ts").usageSummary> & {
     windowTokens:number;peakEstimate:number;warnings:number;maxMs:number;elapsedMs:number;toolMs:number;
-    stop?:"time"|"repeated-failure";handoffCalls:number;
+    stop?:"time"|"repeated-failure"|"user";handoffCalls:number;
   };
   toolBudget?: { limit: number|null; used: number; reserveUsed: boolean };
   stepOutcome?: {status:"done"|"blocked"; summary:string};

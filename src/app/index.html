@@ -520,6 +520,23 @@
   .chip.target { background:transparent; border:none; padding:0; font-size:11px; }
   #reviewActions,.plan-actions { display:flex; align-items:center; flex-wrap:wrap; gap:5px; margin:0; }
   #reviewActions strong,.plan-actions strong { font-size:12px; text-overflow:ellipsis; overflow:hidden; white-space:nowrap; flex:1; min-width:90px; }
+  .live-build { border:1px solid var(--line); background:var(--panel); display:grid; gap:7px; }
+  .live-build time { margin-left:auto; color:var(--muted); font:11px monospace; }
+  .live-build .activity-title { margin:0; }
+  .build-caption,.build-guidance { font-size:13px; line-height:1.45; overflow-wrap:anywhere; }
+  .build-caption:empty,.build-notes:empty { display:none; }
+  .build-guidance { padding:5px 8px; margin:4px 0; border-left:2px solid var(--amber); white-space:pre-wrap; }
+  .live-build summary { font-size:12px; color:var(--muted); cursor:pointer; }
+  .build-image { display:flex; text-align:left; align-items:center; gap:9px; padding:4px; font-size:11px; }
+  .build-image img { width:42%; height:76px; object-fit:contain; image-rendering:pixelated; background:#1b1b19; }
+  #buildZoom { padding:10px; border:1px solid var(--line); background:#1b1b19; }
+  #buildZoom::backdrop { background:#0009; }
+  #buildZoom canvas { display:block; max-width:85vw; max-height:77vh; image-rendering:pixelated; margin:8px auto 0; }
+  #buildDock header,#guideRow { display:flex; align-items:center; gap:6px; justify-content:space-between; }
+  #buildDock header { height:auto; background:none; padding:0; border:none; font-size:11px; color:var(--muted); }
+  #guideRow { margin-top:5px; }
+  #buildNote { flex:1; min-width:0; resize:vertical; background:#191918; color:inherit; border:1px solid var(--line); font:inherit; padding:6px; }
+  #stopBuild { color:var(--red); }
   .composer-row { align-items:stretch; }
   #chatInput { min-width:0; background:#191918; }
   .composer-row button { padding:6px 9px; }
@@ -944,7 +961,16 @@
         <div id="trialPrompts" hidden></div>
         <div class="chips" id="composerChips"></div>
         <div id="mentions" role="listbox" aria-label="Commands and mentions" hidden></div>
-        <div class="composer-row">
+        <div id="buildDock" hidden>
+          <header><span id="buildHint"></span><button type="button" id="stopBuild">Stop</button></header>
+          <div id="guideRow">
+            <button type="button" id="buildImage" title="Upload to Refs for a later request">＋ Image</button>
+            <textarea rows="2" id="buildNote" maxlength="1200" aria-label="Guidance for current build" placeholder="Guide this build…"></textarea>
+            <button type="button" id="guideBuild" class="primary">Guide</button>
+            <button type="button" id="discardNote" hidden>Discard</button>
+          </div>
+        </div>
+        <div class="composer-row" id="composeRow">
           <button id="attachBtn" type="button" title="Attach a reference image (sketch, floor plan, photo, concept art…)">＋ Image</button>
           <input type="file" id="fileInput" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden />
           <textarea id="chatInput" aria-autocomplete="list" aria-controls="mentions" rows="2" placeholder="Describe what you want to build or change… a prop, a piece of furniture, a room, a building, a landscape, a scene. Attach reference images if you have them."></textarea>
@@ -955,6 +981,10 @@
     </section>
   </div>
 </div>
+<dialog id="buildZoom" aria-label="Build preview">
+  <form method="dialog"><button>Close preview</button></form>
+  <canvas></canvas>
+</dialog>
 <dialog id="stepEditor" aria-labelledby="stepHeading">
   <form id="stepForm">
     <strong id="stepHeading">Edit step</strong>
@@ -999,6 +1029,7 @@
 <div id="lightbox"><img id="lightboxImg" alt="" /></div>
 
 <script type="module">
+import { liveStudio } from "/live.js";
 import { createMinimap } from "/minimap.js";
 import { setupMentions, markMentions } from "/mentions.js";
 import { createMaps } from "/maps.js";
@@ -6228,7 +6259,9 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     }
   }
 
+  const liveUI=liveStudio({state,fetchJson,toast,refreshState});
   function renderChat() {
+    liveUI.controls();
     const container = $("messages");
     const d = state.data;
     if (!d) return;
@@ -6254,13 +6287,18 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     // A recovered proposal can postdate the original, immutable run transcript.
     const recovered = new Map(d.proposals.filter(p => p.recoveredFromRunId).map(p => [p.recoveredFromRunId, p]));
     for (const [messageIndex,m] of d.chat.entries()) {
+      if(m.guidance?.length){
+        const notes=document.createElement("div");
+        liveUI.notes(notes,m.guidance,true);
+        container.append(notes);
+      }
       const div = document.createElement("div");
-      div.className = "msg " + m.role + (m.error ? " error" : "");
+      div.className = "msg " + m.role + (m.error && !m.interrupted ? " error" : "");
       const head = document.createElement("div");
       head.className = "msg-head";
       head.innerHTML =
         `<strong>${m.role === "user" ? "You" : "Ash"}</strong><span>${fmtTime(m.createdAt)}</span>` + providerBadge(m) +
-        (m.error ? '<span class="badge conflict">error</span>' : "") +
+        (m.interrupted ? '<span class="badge">stopped</span>' : m.error ? '<span class="badge conflict">error</span>' : "") +
         (m.revisesProposalId ? `<span class="badge">Review · ${esc(proposalById(m.revisesProposalId)?.reviewItems.find(i => m.reviewChangeIds?.includes(i.id))?.title || m.revisesProposalId)}</span>` : "") +
         (m.planSubtaskId ? `<span class="badge">plan step ${esc(String(m.planStepLabel ?? (m.planStepIndex ?? 0) + 1))}</span>` : "") +
         (m.planId && !m.planSubtaskId ? `<span class="badge">plan</span>` : "") +
@@ -6458,7 +6496,8 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       container.appendChild(div);
     }
 
-    if (busy && d.activeRun) {
+    if(busy && d.activeRun?.live)container.append(liveUI.card(d.activeRun));
+    else if (busy && d.activeRun) {
       const act = document.createElement("div");
       act.className = "activity";
       const items = (d.activeRun.activity || []).slice(-14);
@@ -6835,6 +6874,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     }
   }
 
+  $("buildImage").onclick=()=>$("attachBtn").click();
   $("attachBtn").addEventListener("click", () => $("fileInput").click());
   $("fileInput").addEventListener("change", async () => {
     const files = Array.from($("fileInput").files || []);
@@ -6964,6 +7004,8 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
         const prev = state.data?.activeRun;
         if (!activeRun || prev?.id !== activeRun.id) {
           await refreshState();
+        } else if (activeRun.live) {
+          if(state.data.activeRun?.id===activeRun.id)liveUI.sync(activeRun);
         } else if (prev.activity.length !== activeRun.activity.length) {
           state.data.activeRun = activeRun;
           const list = $("messages").querySelector(".activity ul");

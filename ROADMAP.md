@@ -4,7 +4,7 @@
 
 | Order | Player experience | First test |
 |---|---|---|
-| 1 | [See and steer a build](#watching-ash-work) | Show an occasional explanation and a useful view, keep the controls responsive, then add [Stop and follow-up messages](#steering-and-parallel-work). Carry the same view into review. |
+| 1 | [See and steer a build](#watching-ash-work) | Test [Stop and guidance](#steering-and-parallel-work) during real builds. Carry the useful view into review. |
 | Alongside 1 | [Waste less work](#stabilize-the-current-build) | Separate provider cache misses, repeated computation and time waiting. Test the final reply and preview failures first. |
 | 2 | [Learn by shaping](#help-the-player-describe-a-shape) | Turn ordinary language into one editable visual choice. Use linked drawings when several views matter. |
 | Early art study | [Find a distinctive look](#what-can-voxels-do-for-the-picture) | Compare a few stills from the same world before committing to a renderer or a modelling pipeline. |
@@ -14,18 +14,14 @@ This page is the active queue. The [Studio guide](README.md) describes available
 
 ## Watching Ash work
 
-**Start live.** Offline replay is useful for diagnosing a run afterwards. During the build the player needs to know what Ash is attempting, what it has seen and whether to intervene. Keep one current line in chat, a small optional preview and a collapsed activity list containing the actual calls and errors. Leave the main camera alone. Preserve the last useful image with its draft version and label any superseded image.
-
-- On a change of approach, a surprising result or a decision that matters, let the builder include one public sentence alongside its next ordinary action. For example, “The towers match from the front. I’m checking whether they extend too far back.” Skip routine iterations. Trial a reminder after prolonged silence. Avoid extra polling calls to a second model.
-- Use application events for facts such as a tool starting, a saved proposal or a blocked step. Show a neutral waiting state while a long call is in flight. Separate an intended check from its result. Never stream private reasoning or raw shell output into the headline.
-- Let the player open an already generated view at full size. Carry an inspected view through to [proposal review](#show-the-player-what-ash-checked). A local PNG can illustrate progress. Recreating an interactive view also needs the camera, lens, framing and draft identity.
+**First version available.** [Scene chat](README.md#while-ash-is-working) has an expandable preview and activity list. Direct DeepSeek can add a public sentence alongside a tool request. Test how often this happens in ordinary builds before introducing reminders. The app supplies factual labels in the meantime. [Use the inspected camera at review](#show-the-player-what-ash-checked) next. A local PNG can illustrate progress. Recreating an interactive view also needs the camera, lens, framing and draft identity.
 
 Compare tools alone, event labels and occasional builder captions on the same recorded milestones. Ask when a player noticed a planted wrong turn and what they would change. In live trials count misleading updates, distractions, calls, added output, time until a useful view and work spent after a correction. Keep [offline replay](CORE_CONTRACT.md#replay-a-run) as a diagnostic.
 
 ## Steering and parallel work
 
-1. **Stop and resume.** Acknowledge immediately. Cancel waiting work where possible, stop dispatching changes and preserve the last valid checkpoint. Distinguish stopping from stopped. Show what survives, including an earlier pending card if a correction stops. If submission already won the race, keep the card. Test during a model call, shell command, renewal and submission. Measure time to acknowledge, time to stop and work repeated on resume.
-2. **Add a message during work.** Show queued and delivered states. Deliver once between batches, preserve the message through renewal and check scope, locks and the snapshot again. If it arrives after submission, offer it as a comment on that review. A queued correction cannot prevent an action already in flight. Offer Stop for an immediate change of direction.
+1. **Stop and resume.** [Implemented for scene runs](CORE_CONTRACT.md#live-scene-controls). Measure acknowledgement time, cancellation latency and repeated work on resume. Include a correction to a pending card.
+2. **Add a message during work.** Direct requests now support text guidance. Test whether corrections change the next proposal and how often delivery arrives too late. Consider an explicit way to attach a pin or view after testing text. Investigate safe delivery on Codex separately.
 3. **Later, try parallel read-only surveys.** Start with two independent views on the same snapshot. Compare with serial surveys. Give each worker separate files and propagate Stop. One builder reconciles evidence, stages edits and submits one proposal. Include coordination time, all workers’ usage, conflicting answers and final quality. Expand only if equivalent quality arrives sooner.
 
 ## Stabilize the current build

@@ -25,6 +25,7 @@ import {
 import { hybridSettings } from "../agent/resources.ts";
 import { readSceneDraft, readStepDraft } from "../agent/recovery.ts";
 import { changeBrief } from "../agent/context.ts";
+import { LiveBuild } from "../agent/live-build.ts";
 import { runAgentTurn, type ActivityEntry } from "../agent/harness.ts";
 import { canSplit, installRefinement, isResolvedStepStatus, planBlocker, planView, type PlanRecord, type PlanStepState } from "../agent/plan.ts";
 import {CODEX_DEEPSEEK_MODEL} from "../agent/codex-deepseek.ts";
@@ -245,6 +246,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
   const mapsModule=fs.readFileSync(path.join(HERE,"maps.js"),"utf8");
   const pairModule=fs.readFileSync(path.join(HERE,"pair-review.js"),"utf8");
   const alignmentModule=fs.readFileSync(path.join(HERE,"alignment.js"),"utf8");
+  const liveModule = fs.readFileSync(path.join(HERE,"live.js"),"utf8");
   const annotationModule = fs.readFileSync(path.join(HERE,"annotations.js"),"utf8");
   const indexHtml = fs.readFileSync(INDEX_HTML_PATH, "utf8");
   let codex:CodexClient|undefined;
@@ -258,7 +260,14 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
     return new DeepSeekClient({model:deepseekModel});
   }
 
-  let activeRun: { id: string; startedAt: string; request: string; activity: ActivityEntry[]; planId?: string; subtaskId?: string; objectEditId?: string } | null = null;
+  function liveBuild(client:AgentClient){
+    if(options.trialGuide || options.trialPrompts)return;
+    return new LiveBuild(!client.nativeTools && !mock,()=>{
+      if(client.nativeTools)client.close?.();
+      else client.cancel?.();
+    });
+  }
+  let activeRun: { live?:LiveBuild; id: string; startedAt: string; request: string; activity: ActivityEntry[]; planId?: string; subtaskId?: string; objectEditId?: string } | null = null;
   let navCache: {
     key: string;
     cellMetres: number;
@@ -763,7 +772,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
     plan.updatedAt = now;
     store.savePlan(plan);
     activeRun = {
-      id: runId,
+      live:liveBuild(client), id: runId,
       startedAt: now,
       request: `Plan ${plan.id} step ${plan.subtasks[index].label ?? index + 1}: ${plan.subtasks[index].title}`.slice(0, 300),
       activity: [],
@@ -779,7 +788,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       fresh.updatedAt = at;
       store.savePlan(fresh);
     };
-    void runAgentTurn({codingWorkspace,...studioHybrid,
+    void runAgentTurn({codingWorkspace,...studioHybrid,live:myActive.live,
       store,
       runId,
       userText: plan.request.text,
@@ -1165,6 +1174,11 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         res.end(geometryModule);
         return;
       }
+      if (url.pathname === "/live.js") {
+        res.writeHead(200,{"Content-Type":"text/javascript","Cache-Control":"no-store"});
+        res.end(liveModule);
+        return;
+      }
       if (url.pathname === "/annotations.js" || url.pathname === "/alignment.js" || url.pathname === "/pair-review.js") {
         res.writeHead(200, { "Content-Type":"text/javascript","Cache-Control":"no-store" });
         res.end(url.pathname==="/pair-review.js"?pairModule:url.pathname==="/alignment.js"?alignmentModule:annotationModule);
@@ -1231,6 +1245,14 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         const key = sceneKey(id, item);
         const snapshot = id ? previewWorldFor(id, item) : store.loadCurrentWorld();
         sendJson(res, 200, { sceneKey: key, groups: groupSummaries(snapshot) });
+        return;
+      }
+      if (url.pathname === "/api/activity/preview") {
+        const png=activeRun && activeRun.id===url.searchParams.get("runId") ?
+          activeRun.live?.png(Number(url.searchParams.get("index"))) : undefined;
+        if(!png)throw new HttpError(404,"Preview superseded.");
+        res.writeHead(200,{"Content-Type":"image/png","Content-Length":png.length,"Cache-Control":"no-store"});
+        res.end(png);
         return;
       }
       if (url.pathname === "/api/activity") {
@@ -1333,6 +1355,18 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
 
     if (method !== "POST") {
       sendText(res, 405, "method not allowed");
+      return;
+    }
+
+    if(url.pathname==="/api/activity/guide" || url.pathname==="/api/activity/stop"){
+      const body=await mutationBody(req,"metadata");
+      const live=activeRun?.live;
+      if(!live || activeRun?.id!==body.runId || live.closed)
+        throw new HttpError(409,"This build has ended. Check the latest result before sending a follow-up.");
+      if(url.pathname==="/api/activity/stop")live.stop();
+      else if(typeof body.id!=="string" || typeof body.text!=="string" || !live.enqueue(body.id,body.text.trim()))
+        throw new HttpError(409,"Guidance unavailable. Use up to 1,200 characters and 20 messages per build.");
+      sendJson(res,200,{activeRun});
       return;
     }
 
@@ -1627,9 +1661,9 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       const {lighting} = presentation(prior?prior.lighting:body.lighting,undefined);
       const runId = newId("run");
       const client = makeClient(req);
-      activeRun = { id: runId, startedAt: new Date().toISOString(), request: text.slice(0, 300), activity: [] };
+      activeRun = { live:liveBuild(client), id: runId, startedAt: new Date().toISOString(), request: text.slice(0, 300), activity: [] };
       const myActive = activeRun;
-      void runAgentTurn({codingWorkspace,...studioHybrid,resumeScene,
+      void runAgentTurn({codingWorkspace,...studioHybrid,live:myActive.live,resumeScene,
         store,
         runId,
         userText: text,
@@ -2004,9 +2038,9 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         const runId = newId("run");
         const client = makeClient(req);
         const { selectionGroups, modelRefs, refIds, viewport, alignment, sketch } = messageContext(body);
-        activeRun = { id: runId, startedAt: new Date().toISOString(), request: `Revise plan ${planId}: ${text.slice(0, 240)}`, activity: [] };
+        activeRun = { live:liveBuild(client), id: runId, startedAt: new Date().toISOString(), request: `Revise plan ${planId}: ${text.slice(0, 240)}`, activity: [] };
         const myActive = activeRun;
-        void runAgentTurn({codingWorkspace,...studioHybrid,
+        void runAgentTurn({codingWorkspace,...studioHybrid,live:myActive.live,
           store,
           runId,
           userText: text,
@@ -2070,9 +2104,9 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       const {lighting} = presentation(body.lighting,undefined);
       const runId = newId("run");
       const client = makeClient(req);
-      activeRun = { id: runId, startedAt: new Date().toISOString(), request: `Revise ${proposalId}: ${text.slice(0, 240)}`, activity: [] };
+      activeRun = { live:liveBuild(client), id: runId, startedAt: new Date().toISOString(), request: `Revise ${proposalId}: ${text.slice(0, 240)}`, activity: [] };
       const myActive = activeRun;
-      void runAgentTurn({codingWorkspace,...studioHybrid,
+      void runAgentTurn({codingWorkspace,...studioHybrid,live:myActive.live,
         store,
         runId,
         userText: text,

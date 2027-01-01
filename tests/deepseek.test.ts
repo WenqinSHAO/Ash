@@ -267,3 +267,22 @@ test("the remaining Hybrid deadline interrupts an in-flight model request",async
   const client=new DeepSeekClient({apiKey:"local-test-fixture",baseUrl:"http://127.0.0.1:"+address.port,totalMs:3000});
   await assert.rejects(client.chat([{role:"user",content:"test"}],[],100),/request time limit/);
 });
+
+test("player cancellation interrupts a streaming DeepSeek reply",async t=>{
+  let ready!:()=>void;
+  const clientReady=new Promise<void>(resolve=>{ready=resolve});
+  const server=http.createServer((_req,res)=>{
+    res.writeHead(200,{"Content-Type":"text/event-stream"});
+    res.write(": still waiting\n\n");
+    ready();
+  });
+  await new Promise<void>(resolve=>server.listen(0,"127.0.0.1",resolve));
+  t.after(()=>{server.closeAllConnections();server.close()});
+  const address=server.address();
+  assert(address && typeof address!=="string");
+  const client=new DeepSeekClient({apiKey:"local-test-fixture",baseUrl:"http://127.0.0.1:"+address.port,totalMs:5000});
+  const request=client.chat([{role:"user",content:"test"}],[]);
+  await clientReady;
+  client.cancel();
+  await assert.rejects(request,e=>e instanceof Error && !/time limit/.test(e.message));
+});

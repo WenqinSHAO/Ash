@@ -1966,3 +1966,53 @@ test("Hybrid Studio brokers public evidence during a step and the next shell see
   assert.match(run.toolCalls[6].resultText!,new RegExp(done.maps[0].id));
   assert.equal(done.plans[0].steps[0].status,"done");
 });
+
+test("live scene controls bind to one active run, keep preview bytes out of polling and wait for cancellation",async t=>{
+  const dir=tempDir();
+  let called=0,cancels=0;
+  let finish!:(r:ModelReply)=>void;
+  const app=await startAppServer({projectDir:dir,port:0,makeClient:()=>({
+    model:"fixture",backend:"test",
+    cancel(){cancels++},
+    async chat(){
+      if(++called===1)return {content:"UPDATE: Checking the floor.",finish:"tool_calls",toolCalls:[
+        {type:"function",id:"a",function:{name:"render_view",arguments:'{"of":"base","view":"top"}'}}
+      ]};
+      return new Promise<ModelReply>(resolve=>{finish=resolve});
+    }
+  })});
+  t.after(async()=>{finish?.({content:"",toolCalls:[],finish:"stop"});await app.close();fs.rmSync(dir,{recursive:true,force:true})});
+  const w=app.store.loadCurrentWorld();
+  addObject(w,runScript('const s=stack();s.box([0,0,0],[4,4,0],"#fff");return s;',{name:"floor"}));
+  placeInstance(w,{id:"floor",objectId:"floor",at:[0,0,0]});
+  app.store.addRevision(w,{reason:"fixture"});
+  const post=(path:string,data:object)=>fetch(app.url+"/api/"+path,{method:"POST",
+    headers:{"Content-Type":"application/json"},body:JSON.stringify(data)});
+  const activity=async()=>(await (await fetch(app.url+"/api/activity")).json()).activeRun;
+  const {runId}=await (await post("chat",{text:"Check the floor"})).json();
+  const active=await waitFor(async()=>{const r=await activity();return r?.live?.preview?r:null});
+  assert.equal(active.live.caption,"Checking the floor.");
+  assert.doesNotMatch(JSON.stringify(active),/base64|iVBOR/);
+  const preview=app.url+"/api/activity/preview?runId="+runId+"&index="+active.live.preview.index;
+  assert.equal((await fetch(preview)).headers.get("content-type"),"image/png");
+  assert.equal((await fetch(preview+"0")).status,404);
+  assert.equal((await post("activity/stop",{runId:"old"})).status,409);
+  assert.equal((await post("activity/guide",{runId,id:"A",text:"x".repeat(1201)})).status,409);
+  const note={runId,id:"n1",text:"Keep the doorway"};
+  for(let i=0;i<2;i++)assert.equal((await post("activity/guide",note)).status,200);
+  assert.equal((await activity()).live.guidance.length,1);
+  assert.equal((await post("activity/stop",{runId})).status,200);
+  assert.equal((await post("activity/stop",{runId})).status,200);
+  assert.equal(cancels,1);
+  assert.ok((await activity()).live.stopping);
+  assert.equal((await post("activity/guide",{...note,id:"n2"})).status,409);
+  assert.equal((await post("chat",{text:"Second build"})).status,409);
+  finish({content:"Done",toolCalls:[],finish:"stop"});
+  await waitFor(async()=>await activity()?null:true);
+  assert.equal((await fetch(preview)).status,404);
+  const record=app.store.getRun(runId)!;
+  assert.equal(record.interrupted,true);
+  assert.equal(record.guidance?.[0].state,"queued");
+  assert.equal(record.answer,"Stopped by you.");
+  assert.equal((await post("activity/guide",note)).status,409);
+});

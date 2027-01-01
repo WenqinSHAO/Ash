@@ -115,6 +115,8 @@ export function historyText(messages: ChatMessage[], proposals: ProposalRecord[]
     const targets = p ? (p.changes ?? []).slice(0,8).map(c => c.lock.id + " " + c.status) :
       [...(m.modelRefs ?? []), ...(m.selections ?? []).map(s => s.summary)];
     lines.push(`- ${m.role}: ${m.text.replace(/\s+/g," ").slice(0,count === 2 ? 400 : 1000)}`);
+    const guidance=m.guidance?.filter(g=>g.state==="delivered").map(g=>g.text).join(" / ");
+    if(guidance)lines.push("  Player guidance during this build: "+guidance.replace(/\s+/g," ").slice(-600));
     if (targets.length) lines.push("  targets: " + targets.join(", ").slice(0,400));
     if (m.referenceIds?.length) lines.push("  images: " + m.referenceIds.join(", "));
   }

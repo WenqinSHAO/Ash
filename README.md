@@ -43,7 +43,12 @@ For larger builds, try “Plan first. Show me the main shapes from two sides bef
 
 ## While Ash is working
 
-You can keep exploring the scene. The current build may already have read the earlier settings. Count on new information being available for the next request. To change direction, wait for the current result and comment before accepting.
+In Scene chat, open **Activity** for the detailed calls and errors. The live card shows elapsed time and the latest preview when available. Click the image to enlarge it without moving your camera. A workspace image can be an experiment. **Before latest edits** means the draft has changed since that image.
+
+- **Guide** sends text to the current build with direct DeepSeek. Try “Keep the tower width. Only change the roof.” Ash may also give short public updates. **Queued** waits for a safe point. **Sending** means Ash is waiting for the model. **Delivered** means it replied with the guidance in context. Check the result before accepting. If delivery is unconfirmed or the build already ended, send a follow-up yourself.
+- **Stop** interrupts a scene request, including an approved plan step. Wait for **Stopping…** to finish. A tool already running may finish. Saved proposals survive. See [recovery](#recover-after-a-stop) for private drafts. Codex supports Stop. For new instructions with Codex, follow up after stopping or completing the request.
+
+You can keep exploring the scene. New uploads, selections and settings are separate from text guidance. The current build may already have read the earlier settings. Count on new information being available for the next request.
 
 - Open **Instructions** beside **Projects** to add, edit, remove or undo an instruction. Choose the whole project, a model or a scene group. The current request takes precedence. Ash’s new suggestions stay inactive until you select **Keep** or **Replace**. Review the original quote, edit first or dismiss it. You can also open a pending suggestion from its chat message. Accepting a model change and keeping a preference are independent decisions.
 - In **Refs**, use **Link to scene** on a photo. Choose an existing selection or **Pick in scene**, then **Save link**. A label and note are optional with a target. To link part of the picture, draw a mark first. For the camera position, enter Walk or Fly in the accepted scene and choose **Pin camera here** on the photo. These saves need no agent.

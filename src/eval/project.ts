@@ -100,7 +100,11 @@ function history(root: string, store: ReturnType<typeof ProjectStore.readOnly>) 
       } else outcomes.missing++;
     }
     return { backend:first.backend, model:first.model, context:first.sceneContext?.version ?? "unversioned",
-      runs:runs.length, errors:runs.filter(r => r.status === "error").length, outcomes, promotions,
+      runs:runs.length, errors:runs.filter(r => r.status === "error" && !r.interrupted).length, outcomes, promotions,
+      publicUpdates:runs.reduce((n,r)=>n+(r.updates?.length??0),0),
+      playerStops:runs.filter(r=>r.interrupted).length,
+      guidance:runs.reduce((n,r)=>n+(r.guidance?.length??0),0),
+      guidanceDelivered:runs.reduce((n,r)=>n+(r.guidance?.filter(g=>g.state==="delivered").length??0),0),
       reportWarnings:runs.filter(r=>r.reportWarning).length,
       skippedAfterSubmission:runs.reduce((n,r)=>n+(r.skippedTools?.length ?? 0),0),
       interface:first.codingWorkspace===true?"workspace":first.codingWorkspace||"native",

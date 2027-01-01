@@ -21,7 +21,7 @@ const identity = {
   GIT_AUTHOR_EMAIL:"ash@localhost", GIT_COMMITTER_EMAIL:"ash@localhost",
 };
 
-function sandbox(work:string, scene:string|undefined, command:string[], limit:number) {
+function sandbox(work:string, scene:string|undefined, command:string[], limit:number, signal?:AbortSignal) {
   const args = [
     "--unshare-all","--unshare-user","--disable-userns","--die-with-parent","--new-session",
     "--cap-drop","ALL","--clearenv",
@@ -40,7 +40,10 @@ function sandbox(work:string, scene:string|undefined, command:string[], limit:nu
     "--","/usr/bin/prlimit","--cpu=20","--nofile=256","--fsize=67108864","--nproc=512","--core=0","--",...command,
   ];
   return new Promise<{stdout:Buffer;stderr:string;code:number|null;truncated:boolean}>((resolve,reject)=>{
+    signal?.throwIfAborted();
     const child=spawn("/usr/bin/bwrap",args,{env:{},cwd:"/",stdio:["ignore","pipe","pipe"]});
+    const abort=()=>child.kill('SIGKILL');
+    signal?.addEventListener('abort',abort,{once:true});
     const stdout:Buffer[]=[], stderr:Buffer[]=[];
     let truncated=false, timedOut=false;
     const timer=setTimeout(()=>{timedOut=true;child.kill("SIGKILL")},25_000);
@@ -54,6 +57,7 @@ function sandbox(work:string, scene:string|undefined, command:string[], limit:nu
     }
     child.on("error",err=>{clearTimeout(timer);reject(Error("Cannot start the Linux coding sandbox: "+err.message))});
     child.on("close",code=>{
+      signal?.removeEventListener("abort",abort);
       clearTimeout(timer);
       if(timedOut)return reject(Error("Sandbox command exceeded 25 seconds. Split the calculation and save partial results in /work."));
       resolve({stdout:Buffer.concat(stdout),stderr:Buffer.concat(stderr).toString(),truncated,code});
@@ -151,8 +155,8 @@ export class CodingWorkspace {
         writeFileSync(join(scene,"brief.json"),JSON.stringify({version,entries},null,2));
         const revisions=store.listRevisions().map(r=>({...r,status:r.number===baseRevision?"base":r.number<baseRevision?"past":"redo"}));
         const messages=store.loadChat().messages;
-        const chat=messages.map(({id,createdAt,role,text,referenceIds,planId,planSubtaskId,proposalId,runId,baseSnapshot})=>
-          ({id,createdAt,role,text,referenceIds,planId,planSubtaskId,proposalId,runId,baseSnapshot}));
+        const chat=messages.map(({id,createdAt,role,text,referenceIds,planId,planSubtaskId,proposalId,runId,baseSnapshot,guidance})=>
+          ({id,createdAt,role,text,referenceIds,planId,planSubtaskId,proposalId,runId,baseSnapshot,guidance}));
         for(const [file,rows] of [["chat",chat],["revisions",revisions]] as const)
           writeFileSync(join(scene,file+".jsonl"),rows.map(row=>JSON.stringify(row)).join("\n")+"\n");
       }
@@ -219,14 +223,14 @@ export class CodingWorkspace {
     writeFileSync(join(dir,id+".json"),text);
   }
 
-  async shell(command:unknown):Promise<ToolResult> {
+  async shell(command:unknown,signal?:AbortSignal):Promise<ToolResult> {
     if(typeof command!=="string" || !command.trim() || Buffer.byteLength(command)>65536)
       throw Error("Provide a Bash command of up to 64 KiB.");
     const scene=this.snapshot();
     const start=Date.now();
     // Otherwise a killed numerical search piped to head/tail can look successful.
     const result=await sandbox(this.work,scene,["/bin/bash","-o","pipefail","-c",
-      "if [[ ! -e .git ]]; then git init -q -b main || exit 1; fi\n"+command],24_000);
+      "if [[ ! -e .git ]]; then git init -q -b main || exit 1; fi\n"+command],24_000,signal);
     const warning=Date.now()-start>=19_500 || result.code===137 || result.code===null
       ? "Check that the calculation finished. Processes have 20 CPU seconds each and commands have 25 seconds elapsed. Save smaller batches to /work and resume from the best result." : "";
     return {text:[result.code===0?"":"Error: Bash command failed.",warning,result.stdout.toString(),result.stderr,result.truncated?"[output truncated]":"",

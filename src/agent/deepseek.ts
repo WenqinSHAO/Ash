@@ -44,6 +44,7 @@ export interface AgentClient {
   /** A stateful client owns a single native tool session per agent run. */
   readonly nativeTools?: boolean;
   readonly effort?: string;
+  cancel?():void;
   close?():void;
   chat(messages: ModelMessage[], tools: unknown[], remainingMs?:number): Promise<ModelReply>;
   search?(query: string, count: number): Promise<SearchItem[]>;
@@ -112,6 +113,8 @@ function abortMessage(controller: AbortController, fallback: string): string {
 export class DeepSeekClient implements AgentClient {
   readonly model: string;
   readonly backend = "deepseek-thin";
+  private readonly cancellation=new AbortController();
+  cancel(){ this.cancellation.abort(); }
   private readonly apiKey: string;
   private readonly base: string;
   private readonly idleMs: number;
@@ -140,7 +143,7 @@ export class DeepSeekClient implements AgentClient {
           Accept: "application/json, text/event-stream",
         },
         body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: AbortSignal.any([this.cancellation.signal,AbortSignal.timeout(timeoutMs)]),
       });
     } catch (e) {
       if (e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError")) {
@@ -201,7 +204,7 @@ export class DeepSeekClient implements AgentClient {
             Accept: "application/json, text/event-stream",
           },
           body,
-          signal: controller.signal,
+          signal: AbortSignal.any([this.cancellation.signal,controller.signal]),
         });
       } catch (e) {
         if (controller.signal.aborted) throw new Error(abortMessage(controller, "DeepSeek request timed out."));
