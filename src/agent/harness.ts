@@ -1,7 +1,8 @@
+import {compactImages,savedRenderPath,type ImagePolicy} from "./image-window.ts";
 import {CodingWorkspace, codingTools} from "./coding-workspace.ts";
 import {capturePhotos,namePhotoPlaces,photoEstimates,photoContext,type PhotoNote} from "./photos.ts";
 import {mapRuntime} from "./maps.ts";
-import {finishStepTool,geographicTools} from "./tools.ts";
+import {type OpenAITool,finishStepTool,geographicTools} from "./tools.ts";
 import { investigation,recallAlignment,reviewFrameBounds } from "./alignment-checks.ts";
 import { alignmentContext,reviewEvidence,type AlignmentFeedback } from "./alignment.ts";
 import { linkedBounds, compareMarks, comparisonPage, comparisonImage, comparePrompt, revisedPrompt } from "./comparison.ts";
@@ -525,50 +526,11 @@ function describeCall(name: string, args: Record<string, unknown> | null, rawArg
   }
 }
 
-function savedRenderPath(text: string): string | null {
-  try {
-    const parsed: unknown = JSON.parse(text);
-    if (typeof parsed === "object" && parsed !== null) {
-      const saved = (parsed as Record<string, unknown>).saved;
-      if (typeof saved === "string") return saved;
-    }
-  } catch {
-    // not JSON
-  }
-  return null;
-}
-
-// Keep tool-call/result pairs intact while bounding the visual working set.
-// Metadata and saved files remain available even after images are evicted.
-function compactImages(messages: ModelMessage[]): number {
-  const seen = new Set<string>();
-  for (const m of messages) {
-    if (m.role !== "user" || !Array.isArray(m.content)) continue;
-    for (const part of m.content) if (part.type === "image_url") seen.add(part.image_url.url);
-  }
-  let renders = 0, refs = 0;
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const m = messages[i];
-    if (m.role !== "tool" || !Array.isArray(m.content)) continue;
-    const url = m.content.find(p => p.type === "image_url")?.image_url.url;
-    if (!url) continue;
-    const text = String(m.content[0].text);
-    const isRender = savedRenderPath(text) !== null;
-    const duplicate = seen.has(url);
-    if (duplicate || (isRender ? renders >= 2 : refs >= 3)) {
-      m.content = text + (duplicate ? "\n[Identical image already in context]" : "\n[Earlier image omitted]");
-    } else {
-      seen.add(url);
-      if (isRender) renders++;
-      else refs++;
-    }
-  }
-  return seen.size;
-}
-
-async function chatStep(client: AgentClient, messages: ModelMessage[], tools: unknown[],
-  calls: NonNullable<RunRecord["modelCalls"]>, hint?: string, remainingMs?:number) {
-  const retained = compactImages(messages);
+async function chatStep(client: AgentClient, messages: ModelMessage[], tools: OpenAITool[],
+  calls: NonNullable<RunRecord["modelCalls"]>, hint?: string, remainingMs?:number,
+  imagePolicy:ImagePolicy="rolling",trace?:{previous:WeakSet<ModelMessage>;menu?:string;delivered:Set<string>}) {
+  const {images:retained,evicted,duplicates,rewritten,delivered}=compactImages(messages,imagePolicy,trace?.previous);
+  const original=messages;
   const latest = messages.at(-1)?.content;
   // App-server already holds prior images. Count only those sent on this exchange.
   const images = client.nativeTools ? (Array.isArray(latest) ? latest.filter(p=>p.type==="image_url").length : 0) : retained;
@@ -582,11 +544,22 @@ async function chatStep(client: AgentClient, messages: ModelMessage[], tools: un
     messages = [...messages.slice(0,-1), { ...last, content }];
   }
   const started = Date.now();
-  const metrics:NonNullable<RunRecord["modelCalls"]>[number] = {ms:0,images};
+  const metrics:NonNullable<RunRecord["modelCalls"]>[number] = {ms:0,images,
+    ...(evicted?{imagesEvicted:evicted}:{}),...(duplicates?{imagesDeduplicated:duplicates}:{})};
+  if(trace){
+    const menu=JSON.stringify(tools.map(t=>t.function.name));
+    if(trace.menu!==undefined && trace.menu!==menu)metrics.menuChanged=true;
+    if(rewritten)metrics.imagesRewritten=rewritten;
+    trace.menu=menu;
+  }
   try {
     const reply = await client.chat(messages, tools, remainingMs);
     metrics.requestBytes = reply.requestBytes;
     metrics.usage = reply.usage;
+    if(trace){
+      for(const path of delivered)trace.delivered.add(path);
+      for(const m of original)if(m.role==="tool" && Array.isArray(m.content))trace.previous.add(m);
+    }
     return reply;
   } catch (e) {
     if (e instanceof OutputLengthError) Object.assign(metrics,e.metrics,{truncated:true});
@@ -765,6 +738,7 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
   const flexible=useCoding && opts.codingWorkspace==="hybrid" && !!opts.studioWindowTokens && !client.nativeTools && !opts.studyWindow;
   const userMessageId=newId("m");
   const saveScene=flexible && newRequest;
+  const imagePolicy:ImagePolicy=flexible ? "batched" : "rolling";
   const sceneKey=opts.resumeScene?.id ?? "scene-"+userMessageId;
   const resumeRunId=opts.planStep?.resumeRunId;
   let restored;
@@ -1035,6 +1009,16 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
     if(!selections.length)tools=tools.filter(t=>t.function.name!=="inspect_selection");
   }
 
+  if(flexible){
+    // Avoid a tool-free closing call with a different prompt prefix. The
+    // submitted summary must stand on its own, including unmet checks.
+    const submit=tools.find(t=>t.function.name==="submit_proposal")!.function;
+    submit.description="Submit the draft for player review. Its summary IS your final reply. Start with what changed and any uncertainty or unmet checks. Include assumptions, evidence and sources when relevant. Use the player's language. Preserve placement IDs with moves. Link genuine swaps via replacements.";
+    const properties=submit.parameters.properties as Record<string,unknown>;
+    properties.summary={type:"string",maxLength:4000,description:"Final player-facing reply. Be concise and explicit about remaining gaps."};
+  }
+
+  const trace={previous:new WeakSet<ModelMessage>(),delivered:session.deliveredRenders};
   if(opts.studyWindow && (!coding || coding.mode!=="hybrid" || client.nativeTools || !skipPlan))
     throw Error("Session study requires a direct Hybrid task with no plan.");
   const window=opts.studyWindow ?? (flexible ? new SessionWindow("pressure",opts.studioWindowTokens) : undefined);
@@ -1485,15 +1469,9 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
       }
       const request=closing?[...messages,{role:"user",content:budgetHint}]:messages;
       reply = await chatStep(client, request, client.nativeTools || session.seenReferences.size ? offered :
-        offered.filter(t=>!["suggest_marks","reference_geometry","compare_reference","present_alignment"].includes(t.function.name)), modelCalls, closing ? undefined : budgetHint, flexible ? Math.max(1,timeLeft()) : undefined);
+        offered.filter(t=>!["suggest_marks","reference_geometry","compare_reference","present_alignment"].includes(t.function.name)), modelCalls, closing ? undefined : budgetHint, flexible ? Math.max(1,timeLeft()) : undefined,imagePolicy,trace);
       live?.delivered(modelCalls.length);
       if(live?.stopping)break;
-      // chatStep compacts older images before sending them. Only offer
-      // frames that survived in at least one successful model request.
-      for(const m of messages) if(m.role==="tool" && Array.isArray(m.content)) {
-        const path=savedRenderPath(String(m.content[0]?.text));
-        if(path && m.content.some(p=>p.type==="image_url"))session.deliveredRenders.add(path);
-      }
       budgetHint = undefined;
     } catch (e) {
       if(live?.stopping)break;
@@ -1646,6 +1624,7 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
       break;
     }
     if (planReason && planCreatedId) break; // The card already has the goal and steps.
+    if(flexible && session.submitted)break;
     if (session.submitted || planCreatedId) {
       // The reviewable record is already durable. A final message is optional.
       if (steps >= maxSteps || toolCallCount >= maxToolCalls) break;
@@ -1734,6 +1713,7 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
     savedChanges=undefined;
     try {store.clearStepDraft(stepPlan.id)} catch {emit("error","Could not clear obsolete draft")}
   }
+  if (proposal && flexible) answer=proposal.summary;
   if (!answer) {
     if (proposal) answer = "Proposal ready for review. "+proposal.summary;
     else if (planReason && planCreatedId) {
@@ -1804,6 +1784,7 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
     ...(error ? { error } : {}),
     steps,
     toolBudget: { limit: Number.isFinite(maxToolCalls)?maxToolCalls:null, used: toolCallCount, reserveUsed: usedReserve },
+    ...(flexible?{imagePolicy,proposalReply:"summary" as const}:{}),
     ...(flexible && window ? {resources:{...usageSummary(modelCalls,opts.studioFlashPricing && client.backend==="deepseek-thin" && client.model==="deepseek-flash"),
       windowTokens:window.limit,peakEstimate:window.peakEstimate,warnings:window.warnings,handoffCalls,
       maxMs:maxTotalMs,elapsedMs:Date.now()-startedMs,toolMs:recordedCalls.reduce((n,c)=>n+c.ms,0),stop}} : {}),

@@ -57,7 +57,7 @@ if (port && workerData?.ashViewport) {
     try {
       if (world) {
         render = undefined;
-        render = before ? opts => renderComparison(world,before,opts) : rendererForSnapshot(world);
+        render = before ? (opts = {}) => renderComparison(world,before,opts) : rendererForSnapshot(world);
       }
       if (!render) throw new Error("Missing viewport snapshot");
       const image = render(options);

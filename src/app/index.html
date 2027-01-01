@@ -6491,7 +6491,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
           div.append(tryLook);
         }
         const p = m.proposalId ? proposalById(m.proposalId) : recovered.get(m.runId);
-        if (p) div.appendChild(renderProposalCard(p));
+        if (p) div.appendChild(renderProposalCard(p,m.text));
       }
       container.appendChild(div);
     }
@@ -6524,7 +6524,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     container.scrollTop = container.scrollHeight;
   }
 
-  function renderProposalCard(p) {
+  function renderProposalCard(p,reply) {
     const pending = p.status === "pending";
     const card = document.createElement(pending ? "div" : "details");
     card.className = "proposal";
@@ -6543,7 +6543,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     const summary = document.createElement("details");
     summary.className = "proposal-summary";
     summary.innerHTML = "<summary>Design notes</summary>" + renderText(p.summary || "");
-    card.append(summary);
+    if(reply!==p.summary)card.append(summary);
     if (p.procedureChecks?.length) {
       const checks = document.createElement("details");
       checks.className = "proposal-summary";

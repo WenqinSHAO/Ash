@@ -143,3 +143,19 @@ The [intent study](../RETROSPECTIVE.md#what-should-ash-remember-from-a-player-me
 DEEPSEEK_API_KEY="$DS_API_KEY" ASH_TRIAL_ROOT=out/intent-a npm run intent -- run
 ASH_TRIAL_ROOT=out/intent-a npm run intent -- report
 ```
+
+## Image retention and preview recovery
+
+[Read the comparison](../RETROSPECTIVE.md#how-often-should-ash-drop-images). The offline synthetic fixture shows frame traffic and eviction counts. Live mode sends 56 paid DeepSeek Flash requests with synthetic images only. Check that each row reports all 14 calls. Sum the two rows per policy for input and correctness and take the maximum prompt size.
+
+```sh
+node tests/image-window-bench.mjs
+DEEPSEEK_API_KEY="$DS_API_KEY" node tests/image-window-bench.mjs --live
+```
+
+The following offline audit reads local run records, selecting direct Hybrid Flash proposals with complete usage by start time. It counts calls immediately following a successful submission and tries failed preview paths in the current coding directories using the Linux read-only sandbox. It never reruns saved commands. Supply the actual project paths on this machine. A later checkout can have different files, and the offline importer has no active Studio render directory.
+
+```sh
+ASH_AFTER=2026-12-31T00:00:00Z ASH_BEFORE=2027-01-01T09:30:00Z \
+  node tests/preview-replay.mjs projects/saint-louis projects/louvre-square
+```

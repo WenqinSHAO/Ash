@@ -95,10 +95,11 @@ test("submission closes a batch, including shell commands and subsequent edits",
   const stats=evaluateProject(store.root,true).history![0];
   assert.equal(stats.skippedAfterSubmission,2);
   assert.equal(stats.toolCounts.bash,1);
-  const replies=agent.seen[1].filter(m=>m.role==="tool").slice(-2);
-  assert.deepEqual(replies.map(r=>r.tool_call_id),["1-4","1-5"]);
-  assert.ok(replies.every(r=>/skipped/i.test(String(r.content))));
-  assert.deepEqual(agent.menus[1],[]);
+  assert.deepEqual(result.run.skippedTools?.map(r=>r.id),["1-4","1-5"]);
+  assert.equal(agent.seen.length,1);
+  assert.equal(result.answer,"Cube ready");
+  assert.equal(result.run.proposalReply,"summary");
+  assert.equal(store.loadChat().messages.at(-1)?.text,"Cube ready");
   assert.equal(store.loadCurrentWorld().instances.length,0);
 });
 
@@ -315,4 +316,24 @@ test("guidance between tools preserves completed work and pairs skipped calls be
   assert.equal(history.publicUpdates,1);
   assert.equal(history.guidanceDelivered,1);
   assert.equal(history.playerStops,0);
+});
+
+test("legacy reporting still pairs skipped edits and closes its menu",async t=>{
+  const agent=script([build,place,submit,move],"Reported.");
+  const result=await runAgentTurn({store:project(t),userText:"Build a cube",client:agent.client});
+  assert.equal(result.answer,"Reported.");
+  assert.deepEqual(agent.menus[1],[]);
+  const skipped=agent.seen[1].at(-1)!;
+  assert.equal(skipped.tool_call_id,"1-3");
+  assert.match(String(skipped.content),/Skipped/);
+});
+
+test("direct Hybrid can repair a failed submission before closing",linux,async t=>{
+  const agent=script([submit],[tool("bash",{command:"echo '"+source+"' > cube.js"}),
+    tool("build_object",{file:"cube.js",name:"cube"}),place,submit]);
+  const result=await runAgentTurn({store:project(t),...hybrid,userText:"Build a cube",client:agent.client});
+  assert.ok(result.run.toolCalls[0].error);
+  assert.ok(result.proposalId);
+  assert.equal(result.answer,"Cube ready");
+  assert.equal(agent.seen.length,2);
 });

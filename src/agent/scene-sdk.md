@@ -40,5 +40,7 @@ if (report.complete && !report.counts.introduced) writeEdits("layout.json",ops);
 - Inspect /scene/refs/ and /scene/references.json. render_view exposes PNG
   shellPath under /scene/renders/ for this turn. Local renderWorld(world,
   {camera:"front",size:[480,360]}) returns a frame for encodePng(frame).
+  For many cameras, reuse rendererForSnapshot(world) until the world changes.
+  view_image fits a copy within 1024 per side and 2 MiB. Measure the original.
   readPlanPixels(pngBuffer) returns width, height and RGBA bytes in data.
   Core SDK functions come from /ash/core/*.ts and /ash/dsl/sandbox.ts.

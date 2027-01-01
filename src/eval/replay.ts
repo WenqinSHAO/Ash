@@ -3,7 +3,7 @@ import {readFileSync,statSync} from "node:fs";
 import {join} from "node:path";
 import {ProjectStore,type RunRecord} from "../store/project.ts";
 import {workspacePreview} from "../agent/coding-workspace.ts";
-import {encodePng,readPlanPixels,makeImage} from "../core/png.ts";
+import {encodePng,readPlanPixels,fitPreview} from "../core/png.ts";
 import {usageSummary} from "../agent/resources.ts";
 
 type Call = RunRecord["toolCalls"][number];
@@ -23,15 +23,8 @@ function describe(t:Call) {
 // Only workspace images are thumbnailed. Keep scene renders at recorded size.
 function thumbnail(png:Buffer) {
   const {width,height,data}=readPlanPixels(png);
-  const ratio=Math.max(width,height)/448;
-  if(ratio<=1)return png;
-  const out=makeImage(Math.max(1,Math.round(width/ratio)),Math.max(1,Math.round(height/ratio)));
-  const pixels=new Uint32Array(data.buffer,data.byteOffset,width*height);
-  for(let y=0;y<out.height;y++)for(let x=0;x<out.width;x++) {
-    const sx=Math.floor((x+.5)*width/out.width),sy=Math.floor((y+.5)*height/out.height);
-    out.pixels[y*out.width+x]=pixels[sy*width+sx];
-  }
-  return encodePng(out);
+  if(Math.max(width,height)<=448)return png;
+  return encodePng(fitPreview({width,height,pixels:new Uint32Array(data.buffer,data.byteOffset,width*height)},448));
 }
 
 export async function collectReplay(root:string,ids:string[],recover=false) {

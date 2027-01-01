@@ -69,7 +69,7 @@ function history(root: string, store: ReturnType<typeof ProjectStore.readOnly>) 
     const run = store.getRun(file.slice(0,-5));
     if (!run || run.request.objectEditId) continue;
     const key = JSON.stringify([run.backend, run.model, run.sceneContext?.version,run.codingWorkspace,
-      run.resources?.windowTokens,run.resources?.maxMs]);
+      run.resources?.windowTokens,run.resources?.maxMs,run.imagePolicy,run.proposalReply]);
     if (!buckets.has(key)) buckets.set(key,[]);
     buckets.get(key)!.push(run);
   }
@@ -101,6 +101,16 @@ function history(root: string, store: ReturnType<typeof ProjectStore.readOnly>) 
     }
     return { backend:first.backend, model:first.model, context:first.sceneContext?.version ?? "unversioned",
       runs:runs.length, errors:runs.filter(r => r.status === "error" && !r.interrupted).length, outcomes, promotions,
+      imagePolicy:first.imagePolicy,proposalReply:first.proposalReply,
+      images:{sentPerCall:metric(calls.map(c=>c.images)),
+        previewFailures:tools.filter(t=>t.name==="view_image" && t.error).length,
+        renderFailures:tools.filter(t=>t.name==="render_view" && t.error).length,
+        evicted:calls.reduce((n,c)=>n+(c.imagesEvicted??0),0),
+        deduplicated:calls.reduce((n,c)=>n+(c.imagesDeduplicated??0),0),
+        rewrittenCalls:calls.filter(c=>c.imagesRewritten).length,
+        menuChanges:calls.filter(c=>c.menuChanged).length,
+        uncachedWithoutRewrite:first.imagePolicy?metric(calls.filter(c=>!c.imagesRewritten).map(c=>c.usage?.prompt_cache_miss_tokens)):undefined,
+        uncachedAfterRewrite:metric(calls.filter(c=>c.imagesRewritten).map(c=>c.usage?.prompt_cache_miss_tokens))},
       publicUpdates:runs.reduce((n,r)=>n+(r.updates?.length??0),0),
       playerStops:runs.filter(r=>r.interrupted).length,
       guidance:runs.reduce((n,r)=>n+(r.guidance?.length??0),0),

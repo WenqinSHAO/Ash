@@ -7,12 +7,14 @@ import {join} from "node:path";
 import {runAgentTurn} from "../src/agent/harness.ts";
 import {acceptAllRemaining} from "../src/agent/review.ts";
 import {buildToolSchemas,geographicTools,finishStepTool,planTools,procedureTools,type OpenAITool} from "../src/agent/tools.ts";
-import {codingTools} from "../src/agent/coding-workspace.ts";
+import {randomBytes} from "node:crypto";
+import {encodePng,readPlanPixels} from "../src/core/png.ts";
+import {codingTools,workspacePreview} from "../src/agent/coding-workspace.ts";
 import {ProjectStore} from "../src/store/project.ts";
 
-function turn(store:ProjectStore,calls:[string,object][],codingWorkspace:boolean|"sdk"|"hybrid"=true,nativeTools=codingWorkspace!=="sdk") {
+function turn(store:ProjectStore,calls:[string,object][],codingWorkspace:boolean|"sdk"|"hybrid"=true,nativeTools=codingWorkspace!=="sdk",runId?:string) {
   let index=0;
-  return runAgentTurn({store,userText:"Make one small blue cube.",codingWorkspace,client:{
+  return runAgentTurn({store,runId,userText:"Make one small blue cube.",codingWorkspace,client:{
     model:"fixture",backend:"test",nativeTools,
     async chat(messages,tools){
       const names=(tools as OpenAITool[]).map(t=>t.function.name);
@@ -72,8 +74,10 @@ git log -1 --oneline`}],
     ["edit_scene",{file:"/work/ops.json"}],
     ["bash",{command:`node --input-type=module <<'JS'
 import {writeFileSync} from "node:fs";
-import {world,measure,renderWorld,encodePng} from "/ash/sdk/index.mjs";
-writeFileSync("test.png",encodePng(renderWorld(world)));
+import {world,measure,rendererForSnapshot,renderWorld,encodePng} from "/ash/sdk/index.mjs";
+const render=rendererForSnapshot(world);
+if(!encodePng(render()).equals(encodePng(renderWorld(world))))throw Error("snapshot differs");
+writeFileSync("test.png",encodePng(render()));
 writeFileSync("wide.png",encodePng({width:1025,height:1,pixels:new Uint32Array(1025)}));
 console.log(world.objects.blue.voxels.length,world.instances[0].origin,measure(world,world.instances[0].id),encodePng(renderWorld(world)).length);
 JS`}],
@@ -108,8 +112,11 @@ JS`}],
     ["view_image",{file:"/etc/passwd"}],
     ["view_image",{file:"/work/wide.png"}],
   ]);
-  assert.deepEqual(paths.run.toolCalls.map(c=>!!c.error),[false,true,true,true,true,true,true]);
-  assert.match(paths.run.toolCalls[6].error!,/1025 × 1.*1024 × 1024/);
+  assert.deepEqual(paths.run.toolCalls.map(c=>!!c.error),[false,true,true,true,true,true,false]);
+  const fitted=JSON.parse(paths.run.toolCalls[6].resultText!);
+  assert.deepEqual(fitted.original,[1025,1]);
+  assert.deepEqual(fitted.shown,[1024,1]);
+  assert.equal(fitted.resized,true);
   assert.match(paths.run.toolCalls[4].error!,/RGB or RGBA PNG/);
   assert.equal(store.loadCurrentWorld().objects.blue.stats.voxels,8);
 });
@@ -262,4 +269,51 @@ JS`}],
   assert.equal(html.split("</script>").length,2);
   rmSync(join(dir,run.toolCalls[1].previewPath!));
   assert.equal((await collectReplay(dir,[run.id])).pictures.length,0);
+});
+
+test("fitted renders reopen by either Studio path only in their original run",
+  {skip:!existsSync("/usr/bin/bwrap")},async t=>{
+  const root=mkdtempSync(join(tmpdir(),"ash-fitted-"));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const store=ProjectStore.open(root,{createIfMissing:true});
+  store.addRevision(trials.tea.world(1),{reason:"Cups"});
+  const {run}=await turn(store,[
+    ["render_view",{view:"front",size:[800,600]}],
+    ["view_image",{file:"renders/run-preview/render-1.png"}],
+    ["view_image",{file:"/scene/renders/run-preview/render-1.png"}],
+    ["view_image",{file:"/scene/renders/run-fake/render-1.png"}],
+    ["render_view",{view:"front",size:[1000,64]}],
+  ],"hybrid",true,"run-preview");
+  assert.deepEqual(run.toolCalls.map(c=>!!c.error),[false,false,false,true,true]);
+  const view=JSON.parse(run.toolCalls[0].resultText!);
+  assert.deepEqual([view.width,view.height],[640,480]);
+  assert.deepEqual(view.requestedSize,[800,600]);
+  assert.match(run.toolCalls[4].error!,/aspect ratio/);
+  const bytes=randomBytes(800*800*4);
+  const source=encodePng({width:800,height:800,pixels:new Uint32Array(bytes.buffer,bytes.byteOffset,800*800)});
+  assert(source.length>2*1024*1024);
+  const path=join(root,"coding","noise.png");
+  writeFileSync(path,source);
+  const png=await workspacePreview(root,"noise.png");
+  assert(png.length<=2*1024*1024);
+  assert.equal(readPlanPixels(png).width,700);
+  assert.deepEqual(readFileSync(path),source);
+});
+
+test("isolated optional decoder handles palette PNG and JPEG, rejecting oversized sources",
+  {skip:!existsSync("/usr/bin/bwrap")},async t=>{
+  const root=mkdtempSync(join(tmpdir(),"ash-palette-"));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const store=ProjectStore.open(root,{createIfMissing:true});
+  const {run}=await turn(store,[["bash",{command:`python3 -I - <<'PY'
+from PIL import Image
+Image.new("P",(32,32)).save("palette.png")
+Image.new("RGB",(1300,650)).save("photo.jpg")
+Image.new("P",(9000,5)).save("large.png")
+PY`}]]);
+  if(run.toolCalls[0].error?.includes("No module named 'PIL'"))return t.skip("Pillow unavailable");
+  assert.equal(run.toolCalls[0].error,undefined);
+  assert.equal(readPlanPixels(await workspacePreview(root,"palette.png")).width,32);
+  assert.equal(readPlanPixels(await workspacePreview(root,"photo.jpg")).height,512);
+  await assert.rejects(workspacePreview(root,"large.png"),/8192/);
 });

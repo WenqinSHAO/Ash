@@ -5,7 +5,7 @@
 | Order | Player experience | First test |
 |---|---|---|
 | 1 | [See and steer a build](#watching-ash-work) | Test [Stop and guidance](#steering-and-parallel-work) during real builds. Carry the useful view into review. |
-| Alongside 1 | [Waste less work](#stabilize-the-current-build) | Separate provider cache misses, repeated computation and time waiting. Test the final reply and preview failures first. |
+| Alongside 1 | [Waste less work](#stabilize-the-current-build) | Separate provider cache misses, repeated computation and time waiting. Check summary quality and image retention on real builds. |
 | 2 | [Learn by shaping](#help-the-player-describe-a-shape) | Turn ordinary language into one editable visual choice. Use linked drawings when several views matter. |
 | Early art study | [Find a distinctive look](#what-can-voxels-do-for-the-picture) | Compare a few stills from the same world before committing to a renderer or a modelling pipeline. |
 | After these tests | [Reuse across tasks](#experiments-that-could-change-the-harness) and [try other ways to build](#deferred-comparison-of-modelling-approaches) | Test stale evidence, a separate survey worker, shape helpers and mesh import individually. |
@@ -28,8 +28,8 @@ Compare tools alone, event labels and occasional builder captions on the same re
 
 The [recent run audit](RETROSPECTIVE.md#where-did-the-model-time-and-cache-misses-go) found that 14 proposal runs spent 93% of elapsed time in model requests. The final replies consumed 31% of uncached input and only 0.5% of elapsed time. Keep the six [regressions](docs/REVIEW.md) passing.
 
-- **Cost.** Compare presenting the saved proposal summary with requesting a closing reply. Check whether a player can find the change, limitations and next decision. Separately log when image eviction or a tool menu change alters the request prefix. Compare bounded image policies on identical sequences. Track total cached, uncached and output tokens, cost and elapsed time per satisfactory result, including failures.
-- **Programming environment.** The [current SDK and tools](CORE_CONTRACT.md#hybrid-tools-and-sdk-functions) already cover local geometry, draft simulations and rendering. Log missing imports, repeated helpers and avoidable retries. Start with one documented way to produce a preview that fits each viewer, with automatic downsampling for display and access to the full file for measurement. Test a new library or helper only against a recurring failure. Keep programs offline and proposal submission under Ash’s control.
+- **Cost.** Direct Hybrid now uses the saved proposal summary and [trims images in batches](RETROSPECTIVE.md#how-often-should-ash-drop-images). Compare real builds with the previous branch. Check whether players can find limitations and the next decision, and whether Ash misses fine details or confuses views. Examine image rewrites and menu changes separately. Track total cached, uncached and output tokens, cost and elapsed time per satisfactory result, including failures.
+- **Programming environment.** The [current SDK and tools](CORE_CONTRACT.md#hybrid-tools-and-sdk-functions) already cover local geometry, draft simulations and rendering. Log missing imports, repeated helpers and avoidable retries. Fitted previews and a reusable camera renderer are available. Measure retries and time to the first successful verification on newly built scenes. Test a new library or helper only against a recurring failure. Keep programs offline and proposal submission under Ash’s control.
 - **Reuse.** Distinguish a cached prompt prefix, a reusable method and an earlier answer. Try showing a compact list of relevant files, what they compute and which inputs they used. Rerun a method when its inputs change. Test the [Louvre survey case](RETROSPECTIVE.md#where-did-the-model-time-and-cache-misses-go) against identical access without hints.
 
 ### Longer checks before changing defaults

@@ -598,7 +598,7 @@ function rendererForItems(items: RenderItem[], metres: number, worldView=false) 
   let activeLamps = 0;
   let rooms: ReturnType<typeof findRooms> | undefined;
   let indoors: ReturnType<typeof roomLighting> | undefined;
-  return (options: RenderOptions): RenderResult => {
+  return (options: RenderOptions = {}): RenderResult => {
     const [w,h] = validateSize(options.size);
     // Background-only edits (e.g. cloud cover) can reuse cached face lighting.
     const env = options.lighting?.environment;

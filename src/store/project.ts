@@ -115,6 +115,8 @@ export interface ChatRecord {
 }
 
 export interface RunRecord {
+  imagePolicy?:import("../agent/image-window.ts").ImagePolicy;
+  proposalReply?:"summary";
   interrupted?:boolean;
   guidance?:import("../agent/live-build.ts").Guidance[];
   priorGuidance?:string[];
@@ -183,7 +185,7 @@ export interface RunRecord {
     placements: number;
     groups: number;
   };
-  modelCalls?: Array<{ ms: number; images: number; truncated?: boolean; requestBytes?: number; usage?: Record<string, number> }>;
+  modelCalls?: Array<{ ms: number; images: number; imagesEvicted?:number; imagesDeduplicated?:number; imagesRewritten?:number; menuChanged?:boolean; truncated?: boolean; requestBytes?: number; usage?: Record<string, number> }>;
   toolCalls: Array<{
     index: number;
     name: string;

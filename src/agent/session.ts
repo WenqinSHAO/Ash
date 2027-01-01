@@ -370,11 +370,14 @@ export class TurnSession {
       if (
         !Array.isArray(args.size) ||
         args.size.length !== 2 ||
-        args.size.some((n) => !Number.isInteger(n) || (n as number) < 64 || (n as number) > 640)
+        args.size.some((n) => !Number.isSafeInteger(n) || (n as number) < 64)
       ) {
-        return err("size must be [width, height] integers between 64 and 640.");
+        return err("size must be [width, height] integers of at least 64 pixels.");
       }
-      size = [args.size[0] as number, args.size[1] as number];
+      const [width,height]=args.size as [number,number];
+      const ratio=Math.max(1,width/640,height/640);
+      size=[Math.round(width/ratio),Math.round(height/ratio)];
+      if(Math.max(width,height)>10*Math.min(width,height))return err("Use an aspect ratio between 1:10 and 10:1, or crop the view.");
     }
     const view = args.view === undefined ? undefined : String(args.view);
     const validViews: string[] = CAMERA_PRESET_NAMES;
@@ -605,6 +608,8 @@ export class TurnSession {
       ok: true,viewId,
       width: result.width,
       height: result.height,
+      ...(Array.isArray(args.size) && (args.size[0]!==result.width || args.size[1]!==result.height)
+        ? {requestedSize:args.size,note:"Fitted view. Use returned width and height for measurements."} : {}),
       ...metaText,
       appearance,
       ...(lighting ? {hour:lighting.environment?.hour,activeLamps:result.meta.activeLamps ?? 0,

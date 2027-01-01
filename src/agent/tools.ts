@@ -150,7 +150,7 @@ export function buildToolSchemas(webEnabled: boolean, planningOnly = false): Ope
       "render_view",
       "Render an image you can see: `of:\"draft\"` (default, the working world), `of:\"base\"` (accepted world) or `of:\"object\"` with `objectId` (one object alone, transparent background). " +
         "Presets: iso, front, back, left, right, top, bottom. Or use yaw and elevation in degrees (-90 from below, 0 level, 90 from above). For world renders, `target` is [x,y,z] in metres and `clip` is [z0,z1] metres (only show geometry below z1) — use clip to inspect rooms without ceilings. For object renders, target is local voxels and clip is [z0,z1] layer indices. " +
-        "Returns a PNG (default 480×360; max 640×640) plus metadata.",
+        "Returns a PNG with actual width and height. Larger requests fit inside 640×640. Default 480×360.",
       {
         type: "object",
         additionalProperties: false,
@@ -172,7 +172,7 @@ export function buildToolSchemas(webEnabled: boolean, planningOnly = false): Ope
           elevation: { type: "number", minimum: -90, maximum: 90 },
           target: { type: "array", items: { type: "number" }, minItems: 3, maxItems: 3 },
           clip: { type: "array", items: { type: "number" }, minItems: 2, maxItems: 2 },
-          size: { type: "array", items: { type: "integer" }, minItems: 2, maxItems: 2 },
+          size: { type: "array", items: { type: "integer", minimum:64 }, minItems: 2, maxItems: 2, description:"[width,height] px. Prefer 640×480 or smaller. Aspect up to 10:1." },
           selection: {
             type: "string",
             description: 'Optional selection id or label (e.g. "sel-1" or "area 1"). Frames the camera tightly on that selection for world renders.',

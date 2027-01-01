@@ -80,9 +80,9 @@ async function importFile(work:string, file:unknown, options?:"png"|{name:string
   if(!relative || relative.startsWith("/") || relative.includes("\0") || relative.split("/").includes("..") || relative.length>512)
     throw Error("Choose a file inside /work. Use a relative path or /work/… without parent directories.");
   const result=await sandbox(work,undefined,["node","/ash/sdk/import.mjs",relative,JSON.stringify(options??null)],
-    options==="png" ? 2*1024*1024 : options ? binaryLimit+LIMITS.maxScriptBytes+16 : 256*1024);
+    options==="png" ? 8+2*1024*1024 : options ? binaryLimit+LIMITS.maxScriptBytes+16 : 256*1024);
   if(result.code!==0 || result.truncated)throw Error(result.stderr || (options==="png"
-    ? "Crop or resize the preview and save an RGB(A) PNG up to 1024 × 1024 and 2 MiB."
+    ? "Preview import failed. Try a smaller crop as a non-interlaced RGB(A) PNG."
     : "Invalid or oversized workspace file."));
   return result.stdout;
 }
@@ -92,7 +92,7 @@ async function importFile(work:string, file:unknown, options?:"png"|{name:string
 export async function workspacePreview(project:string,file:string) {
   const work=resolve(project,"coding");
   if(!lstatSync(work).isDirectory())throw Error("Expected a real project coding directory.");
-  return importFile(work,file,"png");
+  return (await importFile(work,file,"png")).subarray(8);
 }
 
 export class CodingWorkspace {
@@ -271,8 +271,13 @@ export class CodingWorkspace {
 
   async preview(file:unknown):Promise<ToolResult> {
     if(typeof file==="string") {
-      if(this.frames.has(file)){
-        const frame=readFileSync(join(this.directory(),file.slice("/scene/".length)));
+      // Resolve Studio's saved path only for an allowlisted render from THIS
+      // run. Never read arbitrary project paths or another run's files.
+      const saved=file.replace(/^\/scene\//,"");
+      const prefix="renders/"+this.session.runId+"/";
+      const shellPath=saved.startsWith(prefix)?"/scene/renders/"+saved.slice(prefix.length):file;
+      if(this.frames.has(shellPath)){
+        const frame=readFileSync(join(this.directory(),shellPath.slice("/scene/".length)));
         return {text:"Earlier render from this turn.",imageDataUrl:"data:image/png;base64,"+frame.toString("base64")};
       }
       if(file.startsWith("/scene/refs/")) {
@@ -281,8 +286,13 @@ export class CodingWorkspace {
         return this.session.readReferenceTool({id:ref.id});
       }
     }
-    const png=await importFile(this.work,file,"png");
-    return {text:"Experimental workspace image. Use render_view to verify the staged scene.",
+    const packet=await importFile(this.work,file,"png");
+    const png=packet.subarray(8);
+    const original=[packet.readUInt32BE(0),packet.readUInt32BE(4)];
+    const shown=[png.readUInt32BE(16),png.readUInt32BE(20)];
+    const resized=original.some((v,i)=>v!==shown[i]);
+    return {text:JSON.stringify({original,shown,resized,note:
+      (resized?"Display only. Measure the original file or crop for detail. ":"")+"Workspace experiment. Use render_view to verify the draft."}),
       imageDataUrl:"data:image/png;base64,"+png.toString("base64")};
   }
 
@@ -322,7 +332,7 @@ export function codingTools(tools:OpenAITool[],sdk=false,online=false):OpenAIToo
   return [
     {type:"function",function:{name:"bash",description:"Run Bash in /work (Node, Python, Git, pipefail, 20 CPU seconds per process, 25s elapsed, output capped). Read "+(sdk?"/scene":"/ash/sdk")+"/README.md first.",
       parameters:{type:"object",additionalProperties:false,required:["command"],properties:{command:{type:"string"}}}}},
-    {type:"function",function:{name:"view_image",description:"Inspect an RGB(A) PNG inside /work (preview.png or /work/preview.png, up to 1024 × 1024, 2 MiB), a /scene/refs/ path or render_view shellPath.",
+    {type:"function",function:{name:"view_image",description:"Inspect a /work image (relative or absolute, max 8 MiB, 8 MP, 8192 per side). RGB(A) PNG or with Pillow static JPEG, WebP or indexed PNG. Auto-fits display to 1024 per side and 2 MiB. Measure the original. Also accepts /scene/refs/ paths and this run’s render_view shellPath or saved path.",
       parameters:{type:"object",additionalProperties:false,required:["file"],properties:{file:{type:"string"}}}}},
     {type:"function",function:{name:"build_object",description:"Stage a deterministic Ash DSL function body from file. Use name for a new model or objectId to replace all instances in the draft.",
       parameters:{...base,required:["file"],properties:{...fields,file}}}},

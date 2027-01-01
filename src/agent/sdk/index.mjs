@@ -4,7 +4,7 @@ export * from "../core/spatial.ts";
 export {placementContacts} from "../core/contacts.ts";
 export {validateScene} from "../core/validation.ts";
 export {runScript} from "../dsl/sandbox.ts";
-export {renderWorld,renderObject} from "../core/render.ts";
+export {renderWorld,renderObject,rendererForSnapshot} from "../core/render.ts";
 export {encodePng,readPlanPixels} from "../core/png.ts";
 
 export const world=JSON.parse(readFileSync("/scene/scene.json","utf8"));

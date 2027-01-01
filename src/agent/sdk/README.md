@@ -20,7 +20,11 @@ continue the next batch from the best candidates. Verify the output exists.
   RGBA uint32 voxels at x+w*(y+d*z). /scene/references.json and /scene/refs/
   hold marks and images. Use read_reference and render_view to see images.
   Read a render at shellPath under /scene/renders/. The saved field is a Studio
-  record, outside /work. Render files last one turn.
+  record, outside /work. view_image accepts either render path in this run.
+- For a reusable Node module use if (import.meta.main) for CLI-only code.
+  An inline Node program may have no process.argv[1]. Import writeFileSync
+  from node:fs. query_scene is a Studio tool where offered. In code use world.instances.
+  List available SDK exports with Object.keys(await import("/ash/sdk/index.mjs")).
 - /ash/core/*.ts is the actual engine. Inspect signatures there. For example
 
 ```sh
@@ -40,16 +44,22 @@ Frequently used Core SDK signatures
   voxel. Check hit, instanceId and localVoxel. For sightlines use target minus
   eye as direction. Specify the eye and what must be visible.
 - validateScene(world, world, {scope:"scene",support:true}) scans the current
-  scene. Check complete and existing issues. In Workspace and Hybrid call
-  validate_scene to compare the staged draft with the accepted scene.
+  scene. If !result.complete, read result.reason and narrow the scope before
+  using result.issues. For a complete check, follow nextOffset pages. Where offered,
+  call validate_scene to compare the staged draft with the accepted scene.
 - renderWorld(world,{camera:"front",size:[480,360]}) returns width, height,
-  pixels. Camera target and scale use world units and pixels per world unit.
+  pixels. For several views of one immutable scene use const draw =
+  rendererForSnapshot(world), then draw({camera:"front",size:[480,360]}).
+  Recreate draw after edits. Target and scale use world units and px per unit.
   readPlanPixels(pngBuffer) returns {width,height,data} with RGBA byte data.
 
 To inspect an experiment, use Node to write encodePng(renderWorld(world))
 to a local file and call view_image({file:"preview.png"}). File tools also
-accept absolute paths inside /work, e.g. /work/preview.png. Keep RGB(A) PNGs
-within 1024 × 1024 and 2 MiB. Use render_view for reviewable scene views.
+accept absolute paths inside /work, e.g. /work/preview.png. Supply an RGB(A)
+PNG or, with Pillow, a static JPEG, WebP or indexed PNG. Source limits are
+8 MiB, 8 MP and 8192 per side. The preview fits 1024 per side and 2 MiB.
+Measure the unchanged original. For staged views use render_view, which
+fits 640 per side. Use its actual width and height in calculations.
 
 Use /ash/DSL_REFERENCE.md to build a model. Copy a source to /work or write
 a generator emitting a self-contained DSL body. Test with runScript(source,

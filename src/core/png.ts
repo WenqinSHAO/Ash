@@ -96,6 +96,20 @@ export function encodePng(image: Image, backdrop?: PackedColor): Buffer {
   ]);
 }
 
+// Preserve pixel colours when fitting a voxel preview. Measurements use the
+// source, since a thin feature can disappear at a smaller resolution.
+export function fitPreview(image:Image,limit:number):Image {
+  const {width,height,pixels}=image;
+  const ratio=Math.max(width,height)/limit;
+  if(ratio<=1)return image;
+  const out=makeImage(Math.max(1,Math.round(width/ratio)),Math.max(1,Math.round(height/ratio)));
+  for(let y=0;y<out.height;y++)for(let x=0;x<out.width;x++) {
+    const sx=Math.floor((x+.5)*width/out.width),sy=Math.floor((y+.5)*height/out.height);
+    out.pixels[y*out.width+x]=pixels[sy*width+sx];
+  }
+  return out;
+}
+
 export interface SheetOptions {
   columns: number;
   gap?: number;
