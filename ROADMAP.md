@@ -1,19 +1,42 @@
 # What should Ash try next?
 
-**31 December 2026 · Proposed order.** Make it easy to turn an imperfect observation into a recognisable voxel world and to correct what feels wrong. Keep the work editable and the local geometry path practical on a CPU. A player should be able to start with a sketch or a sentence, choose how closely to follow a photo and change their mind.
+**1 January 2027 · Proposed order for discussion.** Ash should help someone who can recognise a shape but cannot yet describe it. Let them see an interpretation early, correct it while it is cheap and keep a world worth exploring. The next test is whether a player can change the direction of a build before Ash spends ten minutes on the wrong thing.
 
-| Priority | What exists | Next decision |
+| Order | Player experience | First test |
 |---|---|---|
-| **Now** | Hybrid is opt-in. Studio supports private drafts, proposal review, scoped instructions and context renewal. | [Measure the working limits](#stabilize-the-current-build) before changing defaults. |
-| **Next** | Ash inspects images and players can compare, sketch and review individual changes. | [Bring the deciding view to the proposal](#show-the-player-what-ash-checked), then try one visual choice before a difficult build. |
-| **Then** | Studio exposes chat and revision indexes. A request still runs to completion or a stop condition. | [Test evidence reuse](#experiments-that-could-change-the-harness) and [let the player interrupt](#steering-and-parallel-work) safely. |
-| **Later** | A builder can program in a persistent checkout and work through approved steps in sequence. | Compare focused surveys before parallel workers. Test shape helpers before external 3D generation. |
+| 1 | [See and steer a build](#watching-ash-work) | Show an occasional explanation and a useful view, keep the controls responsive, then add [Stop and follow-up messages](#steering-and-parallel-work). Carry the same view into review. |
+| Alongside 1 | [Waste less work](#stabilize-the-current-build) | Separate provider cache misses, repeated computation and time waiting. Test the final reply and preview failures first. |
+| 2 | [Learn by shaping](#help-the-player-describe-a-shape) | Turn ordinary language into one editable visual choice. Use linked drawings when several views matter. |
+| Early art study | [Find a distinctive look](#what-can-voxels-do-for-the-picture) | Compare a few stills from the same world before committing to a renderer or a modelling pipeline. |
+| After these tests | [Reuse across tasks](#experiments-that-could-change-the-harness) and [try other ways to build](#deferred-comparison-of-modelling-approaches) | Test stale evidence, a separate survey worker, shape helpers and mesh import individually. |
 
-This page is the active queue. The [Studio guide](README.md) describes available controls, the [review](docs/REVIEW.md) records the fixes and the [retrospective](RETROSPECTIVE.md) explains the experiments. Keep [Hybrid](CORE_CONTRACT.md#hybrid-tools-and-sdk-functions) with direct DeepSeek as the working comparison. Changing the model, the conversation loop and the tools together would make the results hard to interpret.
+This page is the active queue. The [Studio guide](README.md) describes available controls, the [review](docs/REVIEW.md) records the fixes and the [retrospective](RETROSPECTIVE.md) explains the experiments. Keep [Hybrid](CORE_CONTRACT.md#hybrid-tools-and-sdk-functions) with direct DeepSeek as the working comparison. The normal launch still uses Native.
+
+## Watching Ash work
+
+**Start live.** Offline replay is useful for diagnosing a run afterwards. During the build the player needs to know what Ash is attempting, what it has seen and whether to intervene. Keep one current line in chat, a small optional preview and a collapsed activity list containing the actual calls and errors. Leave the main camera alone. Preserve the last useful image with its draft version and label any superseded image.
+
+- On a change of approach, a surprising result or a decision that matters, let the builder include one public sentence alongside its next ordinary action. For example, “The towers match from the front. I’m checking whether they extend too far back.” Skip routine iterations. Trial a reminder after prolonged silence. Avoid extra polling calls to a second model.
+- Use application events for facts such as a tool starting, a saved proposal or a blocked step. Show a neutral waiting state while a long call is in flight. Separate an intended check from its result. Never stream private reasoning or raw shell output into the headline.
+- Let the player open an already generated view at full size. Carry an inspected view through to [proposal review](#show-the-player-what-ash-checked). A local PNG can illustrate progress. Recreating an interactive view also needs the camera, lens, framing and draft identity.
+
+Compare tools alone, event labels and occasional builder captions on the same recorded milestones. Ask when a player noticed a planted wrong turn and what they would change. In live trials count misleading updates, distractions, calls, added output, time until a useful view and work spent after a correction. Keep [offline replay](CORE_CONTRACT.md#replay-a-run) as a diagnostic.
+
+## Steering and parallel work
+
+1. **Stop and resume.** Acknowledge immediately. Cancel waiting work where possible, stop dispatching changes and preserve the last valid checkpoint. Distinguish stopping from stopped. Show what survives, including an earlier pending card if a correction stops. If submission already won the race, keep the card. Test during a model call, shell command, renewal and submission. Measure time to acknowledge, time to stop and work repeated on resume.
+2. **Add a message during work.** Show queued and delivered states. Deliver once between batches, preserve the message through renewal and check scope, locks and the snapshot again. If it arrives after submission, offer it as a comment on that review. A queued correction cannot prevent an action already in flight. Offer Stop for an immediate change of direction.
+3. **Later, try parallel read-only surveys.** Start with two independent views on the same snapshot. Compare with serial surveys. Give each worker separate files and propagate Stop. One builder reconciles evidence, stages edits and submits one proposal. Include coordination time, all workers’ usage, conflicting answers and final quality. Expand only if equivalent quality arrives sooner.
 
 ## Stabilize the current build
 
-The six [harness regressions](docs/REVIEW.md) now have fixes and repeatable tests. Keep them passing while testing the remaining questions.
+The [recent run audit](RETROSPECTIVE.md#where-did-the-model-time-and-cache-misses-go) found that 14 proposal runs spent 93% of elapsed time in model requests. The final replies consumed 31% of uncached input and only 0.5% of elapsed time. Keep the six [regressions](docs/REVIEW.md) passing.
+
+- **Cost.** Compare presenting the saved proposal summary with requesting a closing reply. Check whether a player can find the change, limitations and next decision. Separately log when image eviction or a tool menu change alters the request prefix. Compare bounded image policies on identical sequences. Track total cached, uncached and output tokens, cost and elapsed time per satisfactory result, including failures.
+- **Programming environment.** The [current SDK and tools](CORE_CONTRACT.md#hybrid-tools-and-sdk-functions) already cover local geometry, draft simulations and rendering. Log missing imports, repeated helpers and avoidable retries. Start with one documented way to produce a preview that fits each viewer, with automatic downsampling for display and access to the full file for measurement. Test a new library or helper only against a recurring failure. Keep programs offline and proposal submission under Ash’s control.
+- **Reuse.** Distinguish a cached prompt prefix, a reusable method and an earlier answer. Try showing a compact list of relevant files, what they compute and which inputs they used. Rerun a method when its inputs change. Test the [Louvre survey case](RETROSPECTIVE.md#where-did-the-model-time-and-cache-misses-go) against identical access without hints.
+
+### Longer checks before changing defaults
 
 1. **Check the new limits on hard work.** Compare the earlier fixed quotas and the timed policy on identical synthetic builds with the same model, interface, camera and accepted base. Include a short placement, a multi-object build and a late correction. Force a small window separately. Count all attempts, deadlines, repeated failures, resumptions, verification views and unsubmitted edits. Compare time, peak prompt, uncached input and output per completed goal. [Read the measurements](CORE_CONTRACT.md#measure-a-build).
 2. **Test survey reuse.** Replay a small [audit followed by a survey](RETROSPECTIVE.md#when-the-survey-repeated-an-audit) on identical inputs and again after moving one object. Compare report access alone against indexed measurements and deadline reminders separately. Score correct reuse, stale results caught, repeated probes, verified gaps closed, time and progress saved before timeout.
@@ -27,22 +50,41 @@ The six [harness regressions](docs/REVIEW.md) now have fixes and repeatable test
 
 Compare the default angle with the inspected angle on a street window, an occluded apartment object and a dome shoulder. Include a second angle that exposes a wrong depth. Ask the player to identify the change and a planted error. Record misses, review time and camera adjustments. Acceptance alone cannot measure quality.
 
-### Help the player describe a shape
+## Help the player describe a shape
 
-**Visual guidance experiment.** Use the same casual request in two conditions, ordinary chat and a visual interpretation shown in the existing review surface. Start with “make the dome taller but keep that bell shape.” Show the accepted outline and proposed profile at the same scale. Let the player point to a difference, draw a correction, or pick between stretching the accepted profile and returning to the photograph. Offer a single useful term such as *shoulder* next to the relevant feature. Skip this step when a choice has little visible consequence. Compare time to a satisfactory result, corrections, unintended changes and whether the player still wants revisions after seeing an independent angle.
+**Teach through the next edit.** A recreational builder should be able to say “this looks like a castle.” Ash can point to the heavy towers and square roofline and ask which feels wrong. Put a term such as *pediment* on the highlighted gable, with ordinary language beside it. Keep the player’s words visible. A suggested interpretation stays editable and becomes a lasting preference only by explicit choice.
+
+| What the player wants | What Ash can offer |
+|---|---|
+| A mood or an invention | Two quick silhouette or colour studies when useful. Allow free invention and skip calibration. |
+| A small correction | Highlight the part, offer one concrete edit and show what stays fixed. Let a stroke or a sentence override it. |
+| A close reconstruction | Offer an editable brief and linked orthographic views. Mark dimensions as measured, requested, estimated or unknown. |
+
+**First experiment.** Give both groups “make the dome taller but keep that bell shape.” Compare ordinary chat with a drawing over the existing review surface. Show two possibilities at one scale, stretching the whole silhouette or raising the crown while preserving the shoulder. Label the shoulder on the drawing. A player can pick, sketch, type, or proceed directly. Ash translates the choice into a short instruction with the intended change, protected joins and a check from another angle. Compare time to a satisfactory result, wrong-direction edits, follow-up corrections and whether the term helps the next request.
+
+**When to draw three views.** Start with a front elevation for a silhouette. Add a side elevation to expose depth and a plan from above to locate footprints. Align the axes and share a scale. One tower width drives both front and top views. Let a rough 3D draft generate the drawings or let an edited profile drive the draft. Keep a photo in perspective alongside an estimate of its camera. A missing side is an assumption even when projected precisely. Before refining, test the massing from a held-out angle. A player can skip drawings, return later or protect one finished detail while revising the rest.
 
 Treat acceptance as permission to keep building. Preserve explicit “keep this”, “close enough for now” and “revisit here” separately from scene history. Store any unresolved concern against a visible part, camera or stroke, with its source snapshot. Surface it on the next relevant task. Avoid inferring that acceptance endorses every design choice.
 
 [FreeHand](https://microsoft.github.io/FreeHand/) motivates varying the amount of procedural guidance by measured outcome. [Chateau](https://cs.brown.edu/people/jhughes/papers/Igarashi-ASI-2001/main.htm) demonstrates how thumbnail alternatives can express a spatial choice.
 
-A player says “It looks like a castle” or draws a bell-shaped curve. Ash should be able to show a cheap alternative before working on brickwork. Use the existing comparison and proposal surfaces.
+**Keep a correction local.** Use separated landmarks and check an unused landmark to distinguish camera mismatch from shape error. Preserve the player’s pin and corrected pairs. Revisit related guesses and show remaining disagreements. Keep the base and joins fixed, check contact and clearance and increase local density only if it resolves a visible feature.
 
-1. **Find the uncertainty.** Is the camera too low, is the lens different, or is the shoulder actually square? Reuse the confirmed eye when available. Keep the original pin and explain any proposed change. Fit using separated landmarks and check an unused landmark or second view.
-2. **Show one useful drawing.** Overlay a proposed outline and a few handles or ratios on the current view. Offer a section or elevation when depth is ambiguous. Label what is measured in the scene, inferred from a photo or requested by the player. A projected line alone cannot determine depth or real size.
-3. **Let the player steer cheaply.** Accept a stroke, an exact dimension, a linked part or a sentence. Preserve corrected pairs, re-evaluate related guesses and show remaining disagreements. Keep explicit differences intentional. Leave unrelated marks alone.
-4. **Build the smallest reversible change.** Change the profile, keep the base and joins, show the same camera and a second angle. Check contacts and clearance. Raise local density only when it resolves a visible feature. Keep approval explicit.
+## What can voxels do for the picture?
 
-For a loose mood reference, skip calibration. For a demanding reconstruction, offer a short editable brief with the desired result, protected parts, uncertainty and visible success check. Different assemblies can be at different stages. A player can always start with a detail. Keep teaching within the task.
+**Separate construction, storage and appearance.** The original sprite stack was a way to draw horizontal slices with code. Today the [builder](src/core/stack.ts) creates a dense grid of coloured cells. The [renderer](src/core/render.ts) casts rays through those cells for both perspective and orthographic views. A voxel can cover many screen pixels or disappear inside one. The grid gives us occupancy for cuts, contact, selection and local edits. It also lets a colour mark stay attached to a surface as the camera moves. Dense empty space costs memory, diagonals step and fine features can shimmer.
+
+**Art direction to test.** Aim for a small illustrated world with broad light and shadow shapes, a few deliberate marks and quiet distant detail. At the Louvre, try reading a long façade as a warm band with a rhythm of dark recesses. Keep the pyramid edge clear against it. At a window, preserve the sill and its cast shadow. Let individual masonry marks fade with distance. Indoors, try warm pools against cool shadow instead of outlining every block.
+
+Use identical cameras, geometry and lighting on a street, a room and a curved roof. Compare at the same final size.
+
+1. Current rendering as the control.
+2. A screen-only treatment with a restricted palette, stepped light and nearest-neighbour enlargement. This tests how much the picture can gain on any 3D engine.
+3. The same palette plus marks anchored to local voxel coordinates, contours selected by depth and part boundaries, and detail grouped by distance. Suppress edges between cells of the same wall. Compare a fixed shot and a slow camera move. Check that thin rails survive and marks stay put.
+
+Ask which image players would keep, whether they can read the subject and where the picture becomes noisy in motion. Record frame times and memory. Keep a neutral inspection mode for geometry and compare pixel differences there. Try stills first. Port the winning effects to live navigation only after timing them.
+
+**What would change the architecture?** If the screen treatment works just as well, keep it portable. A mesh can also carry surface marks. The important comparison is how easily an author can place, revise and keep a mark over several views. If shapes are expensive to author, compare [profiles and mesh conversion](#deferred-comparison-of-modelling-approaches) at equal voxel density. If rendering is slow, profile a cached surface mesh derived from the same cells before considering an engine change. These decisions are independent.
 
 ## Experiments that could change the harness
 
@@ -59,23 +101,12 @@ Keep one reviewable goal per condition. Match the camera, initial scene and prov
 - **Instructions and photographs.** Keep the [observer](RETROSPECTIVE.md#what-should-ash-remember-from-a-player-message) offline until it handles unseen corrections and similar sites. Test whether a later builder uses the right photo and respects a local exception. Preserve the player’s anchor, inferred camera and confirmed position separately. Check that people notice and can correct suggestions before they become active.
 - **Method reuse.** Track finding, reading, adapting and successfully running a program on a different problem. Count independent checks and repeated mistakes. For Native, compare the [calculation guide](tests/calculation-guide-bench.mjs) and [recurrence replay](tests/repetition-bench.mjs) with `npm run eval:history` metrics `calculator.reuse`, `calculator.refinement` and `procedures[].otherRuns`. For Hybrid inspect commands and files, since a Git commit alone cannot show whether a method helped.
 
-## Watching Ash work
-
-Start with [offline replay](CORE_CONTRACT.md#replay-a-run). Check whether a player can locate the first poor fit, identify repeated calculation and distinguish a draft from an accepted result. If useful, stream the same activity and already generated images into an optional live strip. Keep the player’s camera independent. Measure recording bytes and latency before adding new renders or requesting extra model commentary.
-
-## Steering and parallel work
-
-1. **Stop and resume.** Preserve the last valid checkpoint. Show what stopped and what remains pending. Test during a model call, a shell command, a handoff and submission. Measure time to acknowledge, time to stop and work repeated on resume.
-2. **Add a message during work.** Show queued and delivered states. Deliver once between batches, preserve the message through renewal and check scope, locks and the snapshot again. If it arrives after submission, attach it to the correct review.
-3. **Try parallel read-only surveys.** Start with two independent views on the same snapshot. Compare with serial surveys. Give each worker separate files and propagate Stop. One builder reconciles evidence, stages edits and submits one proposal. Include coordination time, all workers’ usage, conflicting answers and final quality. Expand only if equivalent quality arrives sooner.
-
 ## Other ideas and when to revisit them
 
 | Direction | Revisit when… |
 | --- | --- |
 | Scene groups and navigation | Groups now live in Scene with separate selection and camera controls. Check dense groups and undo. Improve member highlighting and distinguish empty constraints if selection remains hard to read. |
 | Learned organization | Both player intent and recurring agent edits indicate reuse. Compare candidate precision on actual edits with the 16/20 controlled exact matches. Keep promotion reviewable. |
-| Voxel art and motion | Current lighting includes sky, sun, atmosphere, fixtures and room bounce. Try one strong pixel style on a fixed interior, street and moving camera path. Judge palette, contour, depth, shimmer and frame times. Compare edge-aware motion effects and offline styles later. |
 | Local detail | Models already have individual densities. First compare a higher-density separate part with increasing the whole model’s density. Check joins, collision, editability and memory before considering variable resolution inside a model. |
 | Materials, states and exports | Lighting and PNG capture exist. Separate translucency, collision and switchable object state. Start with glass and water. Test repeatable camera paths and object turntables before GIF or video export and agent-directed walks. Atmospheric particles can wait. |
 | Neighbourhood scaffolding | Compare one ordinary block with and without imported footprints and heights. Check data rights, coverage, alignment, attribution and player override. Leads include [Overture](https://docs.overturemaps.org/guides/buildings/), [GlobalBuildingAtlas](https://github.com/zhu-xlab/GlobalBuildingAtlas) and [Open Buildings](https://sites.research.google/gr/open-buildings/). Viewer imagery alone gives no import rights. |

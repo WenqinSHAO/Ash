@@ -1,6 +1,6 @@
 # What should Ash’s agent harness do?
 
-**Evidence through 31 December 2026.** A harness is the software that decides what a model sees, runs its tools and carries work forward. For Ash the hardest part is keeping a player’s intention connected to a particular scene, reference and view while the agent experiments.
+**Evidence through 1 January 2027.** A harness is the software that decides what a model sees, runs its tools and carries work forward. For Ash the hardest part is keeping a player’s intention connected to a particular scene, reference and view while the agent experiments.
 
 **Current choice.** For development use [Hybrid with direct DeepSeek](CORE_CONTRACT.md#use-hybrid-in-studio). The model can write and test programs, Ash controls changes and the player reviews them. Keep the conversation while it fits. Ask for a continuation as pressure rises. The default launch still uses Native. The [harness review](docs/REVIEW.md) records six failures and the regression tests for their fixes.
 
@@ -10,7 +10,7 @@
 2. **Keep the evidence and its identity.** Ash recovered a missing street measurement twice. It also chose the wrong block from a long journal and produced a perfectly valid layout for the wrong site. Scene validation alone cannot tell which site a player meant.
 3. **Pay for preparation selectively.** An outgoing note helped a build that had to restart. In a separate survey study a solution note helped even with the whole journal still present. Most of the output savings came from long surveys. These experiments answer different questions.
 
-[Decisions](#decisions-for-ash) · [Study terms](#how-to-read-the-experiments) · [Studio limits](#which-limits-actually-interrupted-construction) · [Reports and commands](docs/EXPERIMENTS.md) · [Next tests](ROADMAP.md)
+[Decisions](#decisions-for-ash) · [Study terms](#how-to-read-the-experiments) · [Studio limits](#which-limits-actually-interrupted-construction) · [Recent build costs](#where-did-the-model-time-and-cache-misses-go) · [Reports and commands](docs/EXPERIMENTS.md) · [Next tests](ROADMAP.md)
 
 ## Decisions for Ash
 
@@ -426,10 +426,34 @@ Both resumed the same draft, left one proposal pending and kept the accepted sce
 
 In the saved direct DeepSeek runs before Hybrid, 51 of 71 apartment runs and 126 of 134 Saint-Louis runs reported prompt usage. The largest observed input was 162,317 and 236,723 tokens respectively. Fifteen Saint-Louis runs used all 64 ordinary tools. Two stopped with tool budget errors at 112,035 and 116,092 peak prompt tokens. Another three failed on a final split or artifact request. Those were argument errors and extra calls alone might not have fixed them. Six apartment runs and five Saint-Louis runs encountered a render cap. These counts describe the old harness.
 
-**31 December change.** [Direct Hybrid](CORE_CONTRACT.md#use-hybrid-in-studio) now uses a time ceiling with checkpoint recovery and context renewal. A scripted integration test reached 69 model replies, 68 tools, 17 object builds and 13 renders, then produced one reviewable proposal. Artificial readings tested the 80% warning and 85% handoff. No million-token request was purchased. These are operating choices. The controlled restart experiment used a smaller window, and a [large first batch after renewal](docs/REVIEW.md#3-a-large-first-batch-can-defeat-context-renewal) still needs attention.
+**31 December change.** [Direct Hybrid](CORE_CONTRACT.md#use-hybrid-in-studio) now uses a time ceiling with checkpoint recovery and context renewal. A scripted integration test reached 69 model replies, 68 tools, 17 object builds and 13 renders, then produced one reviewable proposal. Artificial readings tested the 80% warning and 85% handoff. No million-token request was purchased. These are operating choices. The controlled restart experiment used a smaller window, and a [large first batch after renewal](docs/REVIEW.md#3-a-large-first-batch-can-defeat-context-renewal) now has a regression test.
 
 **Live accounting check.** One fresh synthetic sign request with a two-minute safety ceiling finished in 16.8 seconds. Nine provider calls, ten tools, 12,480 peak prompt tokens, 78,592 cached input, 10,783 uncached input and 2,560 output. The [published rate range](https://api-docs.deepseek.com/quick_start/pricing/) gave an estimated $0.0034–$0.0068. The only proposed change was the sign move. No handoff was needed. This checks accounting and ordinary completion. To measure quality gains, repeat difficult builds against the fixed-budget control and include failed attempts, recovery cost and review outcomes.
 
+## Where did the model time and cache misses go?
+
+**1 January · Observational check.** The most expensive moment for uncached input per call came after a proposal was already safe. The longest wait came during construction. These need separate experiments.
+
+I read saved Saint-Louis and Louvre Square runs started from 31 December 00:00 through 1 January 08:00 UTC inclusive of that minute. Of 24 direct DeepSeek Flash Hybrid runs, 21 had cache counts on every call. Two timed out and one stopped for a missing key. Across the 21 complete records the input hit rate was **95.31%**. The following breakdown covers the **14 that saved proposals** (four Saint-Louis and ten Louvre). It excludes the other seven complete records and all three errors. It cannot estimate a success rate or establish a change over time.
+
+| Phase of a proposal run | Model calls | Input hit rate | Uncached tokens | Model seconds |
+|---|---:|---:|---:|---:|
+| Opening | 14 | 61.58% | 68,294 | 19 |
+| After a batch requesting an image | 338 | 87.52% | 6,102,531 | 3,510 |
+| After other batches | 1,044 | 99.18% | 1,453,138 | 7,348 |
+| Optional reply after submission | 14 | 0.30% | 3,415,491 | 60 |
+| **Total** | **1,410** | **95.18%** | **11,039,454** | **10,940** |
+
+**Did the hit rate drop?** In Saint-Louis alone, eight direct Flash proposal runs with complete usage on 29 December UTC had 92.99% hits and averaged 157,000 uncached tokens per proposal. The four recent Hybrid proposals had 94.40% hits and averaged 824,000 uncached tokens. Median model calls rose from 21.5 to 91. The workload and harness both changed. The clear difference here is more uncached work per proposal. A matched comparison would need identical tasks, images and provider settings.
+
+**Counting rule.** Divide summed `prompt_cache_hit_tokens` by summed hits plus misses. Group by run and one-based `modelCall`. Identify first calls and the final reply immediately following successful `submit_proposal` first. Classify remaining calls by whether the previous batch attempted `view_image`, `render_view` or `read_reference`, including failures and mixed batches. Times round independently. The provider reports token reuse. These records cannot identify the exact cache boundary, internal reasoning or the effect of image bytes alone.
+
+**Cost.** Every proposal had a summary. The extra reply used 31% of uncached input and about 0.5% of elapsed time. The [harness](src/agent/harness.ts) removes the tool menu for this call and rewrites older image messages as the visual working set changes. Both could disrupt prefix reuse. First test showing the saved summary with a short headline and an optional question. Then measure a stable image history within a bounded window. Keep the same inspection opportunities and check for missed details, stale views, prompt growth and renewal. A higher hit rate can coexist with more total work.
+
+**Waiting.** Median elapsed time was 13 min 13 s. Model requests took 10,940 of 11,733 seconds. Responses containing a Bash call accounted for 7,751 model seconds, including mixed batches. Executing Bash took 473 seconds. The logs show which calls generated commands but cannot separate planning, generation, provider queues and network latency. No context handoff occurred. Check repeated code generation and visual retries before raising limits. Of 17 failed native renders, 16 rejected dimensions. Of 25 failed image views, 18 asked for cropping or resizing and three for PNG conversion.
+
+**Reuse is already happening.** In Louvre Square, nine scripts import the step 2 survey module `site/geometry.mjs`. Successful shell calls ran generators that imported it in steps 3 and 5. Saint-Louis verification scripts for steps 3 and 4 identify separate targets from the same `survey/TARGETS.json`. The first is evidence of running shared code. The second names a common source. Neither establishes that the inputs were still valid or how much time was saved.
+
 ## Next experiments in order
 
-The [roadmap](ROADMAP.md#experiments-that-could-change-the-harness) holds the protocols and priorities. First establish whether Ash can choose the right evidence after an edit. Then isolate the value of measurements versus a separate survey call. Only then test whether the agent can choose a useful time to restart while building.
+See the [roadmap](ROADMAP.md) for product priorities. For the harness, isolate closing replies and image handling first. Then [test evidence reuse](ROADMAP.md#experiments-that-could-change-the-harness) after an edit, separate the value of measurements from a separate survey call and test whether the agent can choose a useful time to restart.
