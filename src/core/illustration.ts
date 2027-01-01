@@ -236,9 +236,14 @@ export function edgeLight(exposure:number) {
   return -1+2*clamp(exposure/105);
 }
 
-export function relief(image:RenderResult,g:Surfaces,world:World,style:"material"|"lit"|"shape"):Image {
+export function relief(image:RenderResult,g:Surfaces,world:World,style:"material"|"lit"|"shape",creases?:Float32Array):Image {
   const {width:w,height:h,pixels,meta}=image;
   if(!g.incident || g.incident.length!==pixels.length)throw Error("Capture incident light for the relief study");
+  // Optional crease strengths for the line study, before colour grading.
+  if(creases){
+    if(creases.length!==pixels.length)throw Error("Crease buffer must match image");
+    creases.fill(0);
+  }
   const out=makeImage(w,h),cam=meta.perspective;
   const focal=cam?h/(2*Math.tan(cam.fov*Math.PI/360)):0;
   const ortho=meta.scale/(world.metersPerUnit??1);
@@ -284,8 +289,10 @@ export function relief(image:RenderResult,g:Surfaces,world:World,style:"material
       } else if(bend && size>.6 && Math.abs(dz)<=Math.max(gap,unit*1.6)) {
         const strength=style==="lit"?1:foldStrength(obj,cell[i],local[face[i]+3],cell[j],local[face[j]+3]);
         // Pick one face per crease, preferring the better lit one.
-        if(incident[i]>incident[j] || (incident[i]===incident[j] && face[i]>face[j]))
+        if(incident[i]>incident[j] || (incident[i]===incident[j] && face[i]>face[j])) {
           edge=Math.max(edge,24*strength*detail);
+          if(creases)creases[i]=Math.max(creases[i],strength*detail);
+        }
         // Blend incident light and lit colour only across small turns in
         // the same material. Preserve the silhouette and painted details.
         if(strength<1 && obj.voxels[cell[i]]===obj.voxels[cell[j]]) {

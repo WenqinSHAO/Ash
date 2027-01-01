@@ -257,3 +257,25 @@ As before, an optional file after the output directory selects shots. The new `s
 **Where to look next.** Compare C and D on the dome and the figure's shoulders. The checkerboard on curved surfaces is quieter in D, though steps remain. The drying rack exposes a cost. Its mean visible boundary contrast was 65.9 / 68.9 / 56.1 / 56.6 in A–D. The apartment's matched-face brightness jumps were 0.09% / 0.00% / 0.00% / 0.07%, rounded. Smoothing between visible neighbours can move with the camera. Try keeping a dark outside silhouette on narrow objects while reserving light-catching strokes for internal creases. Compare a model-space estimate of curvature for stability at different camera distances.
 
 These are CPU timings for the same 65 warmed poses, excluding encoding and display. Median filter times were 14 / 33 / 33 / 46 ms. The two renderers used to check geometry agreement coexist in the study process. Each treatment's total includes just its own render and filter. Playback is precomputed and gives no live frame-rate guarantee.
+
+### Line and volume
+
+**Question.** Can we strengthen the outline without tracing every voxel inside it? Study 03 reuses the same five camera tracks. The 65 Form controls matched study 02's D PNGs byte for byte. The [terrace](../tests/terrace.ts) adds two controls anyone can generate without saved projects. First the camera moves sideways under fixed light. Then only the sun azimuth changes. Play both and check the thin rail, the stripe painted on the cube, the column trim and the ball where it meets the ground.
+
+```bash
+npm run study:render -- --lines --stage
+npm run study:render -- --lines "$HOME/ash/projects" "$HOME/ash/out/lines"
+```
+
+Open `out/lines/index.html` under the selected checkout. Use separate output paths to keep both runs. The full run includes the terrace. An optional final argument accepts a pinned shot list as above. **Ink only** exposes the strokes D2 adds to Form. For legibility even highlight strokes appear dark on paper. Use Compare and Save PNG with this view as well.
+
+| Key | Treatment | Distinguishing choice | Median total | Rack edge contrast | Terrace brightness jumps |
+|---|---|---|---:|---:|---:|
+| D | Form | Study 02 control | 277 ms | 56.6 | 0.29% |
+| D1 | Silhouette | Strong one or two pixel strokes on outer and overlapping boundaries | 291 ms | 79.7 | 5.05% |
+| D2 | Hierarchy | Separate skyline, depth breaks, ground contact and strong folds. Taper on lit faces. | 293 ms | 78.4 | 1.19% |
+| D3 | Print | D2 plus grouped daylight tones, colour gathering over small turns and contact shade | 343 ms | 76.3 | 3.12% |
+
+**Reading the numbers.** The timings cover the 65 project frames and charge each treatment for the base render. The rack has 21,082 visible boundary comparisons. Terrace jumps use 2,434 face matches on the moving camera track. Do not mix in the rotating sun, which changes brightness intentionally. All four treatments preserved zero large steps in the lamp patch. D2 reduced jumps compared with D1 on the terrace and the apartment, but increased them slightly on the dome (0.53% to 0.58%). The plate and saved PNGs are excluded from timing.
+
+**What to take forward.** D2 recovers most of the thin-line contrast while staying close to D1 in cost. D3 gives the ball a softer interior, with higher cost and more motion sensitivity. Its contact shade estimates how much nearby visible geometry rises above the receiving plane, up to 38 cm away. Hidden neighbours cannot contribute. The added linework uses placement and geometry. Semantic groups remain untested. D2 is the provisional baseline for distance.

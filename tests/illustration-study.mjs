@@ -8,17 +8,25 @@ import {surfaceBuffer,validateLighting} from "../src/core/lighting.ts";
 import {adjustEnvironment} from "../src/core/environment.ts";
 import {daylight} from "../src/core/fixtures.ts";
 import {poster,illustrate,materialPigment,relief} from "../src/core/illustration.ts";
-import {encodePng,composeSheet} from "../src/core/png.ts";
+import {linework} from "../src/core/linework.ts";
+import {terrace} from "./terrace.ts";
+import {encodePng,composeSheet,makeImage} from "../src/core/png.ts";
 import {red,green,blue} from "../src/core/color.ts";
 
 const args=process.argv.slice(2);
 const second=args[0]==="--relief";
-if(second)args.shift();
-const [root="projects",dest=second?"out/relief":"out/illustration",file=new URL("illustration-shots.json",import.meta.url)]=args;
-const shots=JSON.parse(fs.readFileSync(file,"utf8"));
+const lines=args[0]==="--lines";
+if(second || lines)args.shift();
+const stage=args[0]==="--stage";
+if(stage && !lines)throw Error("Use --lines --stage for the standalone terrace");
+if(stage)args.shift();
+const [root="projects",dest=lines?"out/lines":second?"out/relief":"out/illustration",file=new URL("illustration-shots.json",import.meta.url)]=args;
+const shots=stage?[]:JSON.parse(fs.readFileSync(file,"utf8"));
+if(lines && !shots.some(s=>s.fixture==="terrace"))
+  shots.unshift(...JSON.parse(fs.readFileSync(new URL("line-shots.json",import.meta.url),"utf8")));
 const size=[448,280], frames=13;
 const template=fs.readFileSync(new URL("illustration-study.html",import.meta.url),"utf8");
-const names=second?["Depth","Pigment","Lit edges","Form"]:["Original","Palette","Depth","Voxel"];
+const names=lines?["Form","Silhouette","Hierarchy","Print"]:second?["Depth","Pigment","Lit edges","Form"]:["Original","Palette","Depth","Voxel"];
 const round=x=>Math.round(x*100)/100;
 const median=values=>round([...values].sort((a,b)=>a-b)[values.length>>1]);
 const luma=c=>red(c)*.27+green(c)*.59+blue(c)*.14;
@@ -90,54 +98,88 @@ function gradient(g,images,[x,y,w,h],stats,world) {
 }
 
 function study(shot,world,lighting) {
-  const render=rendererForSnapshot(world),unit=world.metersPerUnit??1;
+  const render=rendererForSnapshot(world,lines?materialPigment:undefined),unit=world.metersPerUnit??1;
   const g=surfaceBuffer(...size);
+  if(lines)g.incident=new Uint8Array(size[0]*size[1]);
   const lit=second?rendererForSnapshot(world,materialPigment):null;
   const surfaces=second?{...surfaceBuffer(...size),incident:new Uint8Array(size[0]*size[1])}:g;
   const stats={pairs:0,visible:0,local:0,edges:0,contrast:[0,0,0,0],jumps:[0,0,0,0]};
-  const patch=second && shot.patch?{samples:0,levels:[],steps:[0,0,0,0]}:null;
+  const patch=(second || lines) && shot.patch?{samples:0,levels:[],steps:[0,0,0,0]}:null;
   const probe=shot.probe?world.instances.findIndex(i=>i.id===shot.probe)+1:0;
   if(shot.probe && !probe)throw Error("Probe not found: "+shot.probe);
   const timings=[],images=[],postcard=[];
   const opts={size,lighting,perspective:camera(shot,0,unit)};
+  const orderLines=["silhouette","hierarchy","print"];
+  const creases=lines?new Float32Array(size[0]*size[1]):null;
+  const plate=lines?makeImage(...size):null;
   const cold=now();
   const first=render({...opts,surfaces:g});
   const firstMs=round(now()-cold);
   const styles=["control","material","lit","shape"];
-  illustrate(first,g,world,"contours");
-  if(second) {
+  if(lines) {
+    const base=relief(first,g,world,"shape",creases);
+    for(const style of orderLines)linework(base,first.meta,g,world,creases,style,lighting.sun>0);
+  } else if(second) {
+    illustrate(first,g,world,"contours");
     const sample=lit({...opts,surfaces});
     for(const style of styles.slice(1))relief(sample,surfaces,world,style);
-  } else {poster(first);illustrate(first,g,world)}
+  } else {poster(first);illustrate(first,g,world,"contours");illustrate(first,g,world)}
   let previous;
   for(let i=0;i<frames;i++) {
     opts.perspective=camera(shot,i,unit);
-    let plain,captured,baseMs,captureMs;
-    // Alternate pass order on the shared, warmed immutable scene.
-    for(const capture of [!!(i%2),!(i%2)]) {
-      const t=now();
-      if(capture){captured=(lit??render)({...opts,surfaces});captureMs=now()-t}
-      else {plain=second?render({...opts,surfaces:g}):render(opts);baseMs=now()-t}
+    let variants;
+    if(lines) {
+      // The control is shared. Charge each treatment for the base as
+      // well as its own pass. The diagnostic ink plate is untimed.
+      if(shot.sunArc) {
+        const [from,to]=shot.sunArc;
+        opts.lighting={...lighting,azimuth:(360+from+(to-from)*i/(frames-1))%360};
+      }
+      let t=now();
+      const frame=render({...opts,surfaces:g});
+      const baseMs=now()-t;
+      t=now();
+      variants=[relief(frame,g,world,"shape",creases)];
+      const filterMs=[now()-t];
+      const order=[1,2,3];
+      for(const k of i%2?order.reverse():order) {
+        t=now();
+        variants[k]=linework(variants[0],frame.meta,g,world,creases,orderLines[k-1],lighting.sun>0);
+        filterMs[k]=filterMs[0]+now()-t;
+      }
+      timings.push({baseMs,captureMs:baseMs,filterMs,totalMs:filterMs.map(ms=>ms+baseMs)});
+      const debug=linework(variants[0],frame.meta,g,world,creases,"hierarchy",lighting.sun>0,plate);
+      assert.deepEqual(debug.pixels,variants[2].pixels,"ink plate changed the picture");
+    } else {
+      let plain,captured,baseMs,captureMs;
+      // Alternate pass order on the shared, warmed immutable scene.
+      for(const capture of [!!(i%2),!(i%2)]) {
+        const t=now();
+        if(capture){captured=(lit??render)({...opts,surfaces});captureMs=now()-t}
+        else {plain=second?render({...opts,surfaces:g}):render(opts);baseMs=now()-t}
+      }
+      if(second)for(const key of Object.keys(g))assert.deepEqual(g[key],surfaces[key],"material changed "+key);
+      else assert.deepEqual(plain.pixels,captured.pixels,"surface capture changed control pixels");
+      variants=[plain];
+      const cost=[baseMs];
+      const order=second?[0,1,2,3]:[1,2,3];
+      for(const k of i%2?order.reverse():order) {
+        const t=now();
+        variants[k]=second?(k?relief(captured,surfaces,world,styles[k]):illustrate(plain,g,world,"contours")):
+          k===1?poster(plain):illustrate(captured,g,world,k===2?"contours":"voxel");
+        cost[k]=now()-t;
+      }
+      const totalMs=second?cost.map((t,k)=>t+(k?captureMs:baseMs)):[baseMs,baseMs+cost[1],captureMs+cost[2],captureMs+cost[3]];
+      timings.push({baseMs,captureMs,filterMs:second?cost:cost.slice(1),totalMs});
     }
-    if(second)for(const key of Object.keys(g))assert.deepEqual(g[key],surfaces[key],"material changed "+key);
-    else assert.deepEqual(plain.pixels,captured.pixels,"surface capture changed control pixels");
-    const variants=[plain],cost=[baseMs];
-    const order=second?[0,1,2,3]:[1,2,3];
-    for(const k of i%2?order.reverse():order) {
-      const t=now();
-      variants[k]=second?(k?relief(captured,surfaces,world,styles[k]):illustrate(plain,g,world,"contours")):
-        k===1?poster(plain):illustrate(captured,g,world,k===2?"contours":"voxel");
-      cost[k]=now()-t;
-    }
-    const totalMs=second?cost.map((t,k)=>t+(k?captureMs:baseMs)):[baseMs,baseMs+cost[1],captureMs+cost[2],captureMs+cost[3]];
-    timings.push({baseMs,captureMs,filterMs:second?cost:cost.slice(1),totalMs});
     if(patch)gradient(g,variants,shot.patch,patch,world);
     previous=measure(g,variants,probe,previous,stats);
     if(i===(frames>>1))postcard.push(...variants);
+    if(lines)variants.push(plate);
     images.push(variants.map(img=>encodePng(img).toString("base64")));
   }
   const metrics={firstMs,renderMs:median(timings.map(t=>t.baseMs)),captureMs:median(timings.map(t=>t.captureMs)),
-    filterMs:second?names.map((_,k)=>median(timings.map(t=>t.filterMs[k]))):[0,...[0,1,2].map(k=>median(timings.map(t=>t.filterMs[k])))],
+    filterMs:second || lines?names.map((_,k)=>median(timings.map(t=>t.filterMs[k]))):[0,...[0,1,2].map(k=>median(timings.map(t=>t.filterMs[k])))],
     totalMs:names.map((_,k)=>median(timings.map(t=>t.totalMs[k]))),
     ...(patch?{samples:patch.samples,steps:patch.steps,levels:names.map((_,k)=>median(patch.levels.map(a=>a[k])))}:{}),
     pairs:stats.pairs,jumps:stats.jumps.map(n=>stats.pairs?round(n/stats.pairs*100):null),
@@ -151,19 +193,25 @@ function study(shot,world,lighting) {
 const gallery=[],records=[],sheet=[];
 let last;
 for(const shot of shots) {
-  const store=ProjectStore.readOnly(path.join(root,shot.project));
-  const revision=shot.revision??store.info().currentRevision;
-  const snapshot=store.getRevision(revision).snapshotId;
-  if(shot.snapshot && snapshot!==shot.snapshot)throw Error("Snapshot has changed for "+shot.title);
-  if(!last || last.project!==shot.project || last.revision!==revision || last.snapshot!==snapshot)
-    last={project:shot.project,revision,snapshot,world:store.loadWorldAtRevision(revision)};
-  const world=last.world;
-  const lighting=validateLighting(shot.lighting??(shot.hour!==undefined ?
-    adjustEnvironment(daylight,{hour:shot.hour}) : store.loadSceneLight().lighting??daylight));
+  let world,revision,snapshot,lighting;
+  if(shot.fixture==="terrace") {
+    world=terrace();
+    lighting=validateLighting(shot.lighting??adjustEnvironment(daylight,{hour:shot.hour,horizon:"#99cbe4",clouds:0}));
+  } else {
+    const store=ProjectStore.readOnly(path.join(root,shot.project));
+    revision=shot.revision??store.info().currentRevision;
+    snapshot=store.getRevision(revision).snapshotId;
+    if(shot.snapshot && snapshot!==shot.snapshot)throw Error("Snapshot has changed for "+shot.title);
+    if(!last || last.project!==shot.project || last.revision!==revision || last.snapshot!==snapshot)
+      last={project:shot.project,revision,snapshot,world:store.loadWorldAtRevision(revision)};
+    world=last.world;
+    lighting=validateLighting(shot.lighting??(shot.hour!==undefined ?
+      adjustEnvironment(daylight,{hour:shot.hour}) : store.loadSceneLight().lighting??daylight));
+  }
   const {images,metrics,postcard,timings}=study(shot,world,lighting);
   const config={...shot,revision,snapshot,lighting};
   records.push({config,metrics,timings});
-  gallery.push({...shot,question:second?(shot.reliefQuestion??shot.question):shot.question,revision,metrics,images});
+  gallery.push({...shot,question:lines?(shot.lineQuestion??shot.question):second?(shot.reliefQuestion??shot.question):shot.question,revision,metrics,images});
   sheet.push(...postcard);
   console.log(shot.title,metrics);
 }
@@ -171,6 +219,6 @@ fs.mkdirSync(dest,{recursive:true});
 fs.writeFileSync(path.join(dest,"metrics.json"),JSON.stringify({names,size,frames,records},null,2));
 fs.writeFileSync(path.join(dest,"shots.json"),JSON.stringify(records.map(r=>r.config),null,2));
 fs.writeFileSync(path.join(dest,"contact.png"),encodePng(composeSheet(sheet,{columns:4,gap:5,padding:5})));
-const data=JSON.stringify({names,size,frames,gallery,second}).replaceAll("<","\\u003c");
+const data=JSON.stringify({names,size,frames,gallery,second,lines}).replaceAll("<","\\u003c");
 fs.writeFileSync(path.join(dest,"index.html"),template.replace("/*DATA*/",()=>data));
 console.log("Open",path.resolve(dest,"index.html"));

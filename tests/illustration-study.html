@@ -81,7 +81,7 @@ details p{max-width:88ch;color:var(--muted);font-size:14px}
 <input id="wipe" aria-label="Comparison divider" type="range" min="0" max="100" value="50">
 </div>
 <div class="play"><button id="play">▶ Play</button><input id="frame" aria-label="Camera position" type="range" min="0"><output id="time"></output></div>
-<div class="tools"><button id="compare" aria-pressed="false">Compare</button><label for="base">Left</label><select id="base"></select><button id="swap">Swap</button><button id="highlight" aria-pressed="false">Difference</button><a id="save" download>↓ Save PNG</a></div>
+<div class="tools"><button id="compare" aria-pressed="false">Compare</button><label for="base">Left</label><select id="base"></select><button id="swap">Swap</button><button id="highlight" aria-pressed="false">Difference</button><button hidden id="ink" aria-pressed="false">Ink only</button><a id="save" download>↓ Save PNG</a></div>
 <div id="difference" hidden></div>
 </div>
 <aside>
@@ -95,13 +95,19 @@ details p{max-width:88ch;color:var(--muted);font-size:14px}
 <details>
 <summary>Measurements &amp; method</summary>
 <div id="numbers"></div><p id="extra"></p>
-<p>The same camera follows a short sideways track through a frozen scene. Each frame uses one ray per pixel, the same lighting and nearest-neighbour display. Play shows saved frames at eight frames per second. The controls select a treatment on the right and a comparison on the left. Drag the divider to compare details.</p>
+<p id="trackInfo">The same camera follows a short sideways track through a frozen scene. Each frame uses one ray per pixel, the same lighting and nearest-neighbour display. Play shows saved frames at eight frames per second. The controls select a treatment on the right and a comparison on the left. Drag the divider to compare details.</p>
 <p id="timing">Times are medians across the track after warm-up. Total includes the shared renderer and the selected treatment, excluding PNG encoding, browser display and measurement. C and D include the cost of collecting surface data. A and B use the normal renderer.</p>
 <p>Brightness jumps count the percentage of matched voxel faces whose mean brightness changed by at least 15 on a 0–255 scale between adjacent frames. Matches require at least four pixels in each frame. Shifting coverage and outlines affect this measure. It misses disappearing details. Where shown, edge contrast is the mean absolute brightness difference across the selected object's visible boundary. Neither measure can rank visual appeal.</p>
 </details>
 <script>
-const {gallery,names,frames,size,second}=/*DATA*/;
-const methods=second?[
+const {gallery,names,frames,size,second,lines}=/*DATA*/;
+const titles=lines?[...names,"Ink only"]:names;
+const methods=lines?[
+ ["Form from study 02","The previous D. Light follows the voxel faces, with softer turns on rounded shapes."],
+ ["A bolder silhouette","Draw a dark coloured stroke on the foreground side of external edges. Move the camera to see where a second pixel makes the line too heavy."],
+ ["A hierarchy of lines","Give the skyline a strong line. Vary overlapping edges by depth, keep soft curves quiet and pick out hard creases in light or shade."],
+ ["An illustrated print","Keep the line hierarchy. Gather colour on rounded surfaces, group daylight into broader tones and add contact shade between nearby objects."],
+ ["The ink plate","A diagram of the strokes added by D2, including light-catching creases shown in dark ink. Compare with Form to see what the linework leaves out."]]:second?[
  ["Depth from study 01","The earlier Depth treatment. Light and shade are already in the picture when the palette reduces them to twelve brightness levels."],
  ["Colour before light","Choose pigment for the voxel, then let the sun, lamps and room fill vary continuously. Keep the earlier contour rules and use a smooth colour grade for shadows and distance."],
  ["Light on the edges","Only geometry can earn a line. Each visible crease gets full emphasis. Direct light makes a bright stroke, shadow a dark one. Look for unwanted stripes on curves."],
@@ -116,10 +122,16 @@ if(second){
   document.querySelector(".count").textContent="02  ·  Light and form  /  448 × 280";
   $("timing").textContent="Times are medians across the track after warm-up, excluding PNG encoding, browser display and measurement. Each total includes one render and its display filter. All treatments capture geometry. B through D also record the direct light on each visible face. A is the Depth treatment from study 01.";
 }
+if(lines){
+  document.title="Ash · Line and volume";
+  document.querySelector(".count").textContent="03  ·  Line and volume  /  448 × 280";
+  $("ink").hidden=false;
+  $("timing").textContent="The four treatments share one render per frame. Each total counts the render, Form and any additional passes. Medians exclude PNG encoding, the ink plate, measurement and display. Ink only shows the added strokes in Hierarchy, drawn dark on paper for inspection.";
+}
 let diff=false,request=0;
-let scene=0,mode=3,other=2,frame=Math.floor(frames/2),split=false,timer,step=1;
+let scene=0,mode=3,other=lines?0:2,frame=Math.floor(frames/2),split=false,timer,step=1;
 const shot=()=>gallery[scene];
-const letter=i=>"ABCD"[i];
+const letter=i=>lines?["D","D1","D2","D3","✎"][i]:"ABCD"[i];
 const file=(i,f=frame)=>"data:image/png;base64,"+shot().images[f][i];
 const toggled=(b,v)=>b.setAttribute("aria-pressed",String(v));
 const options=names.map((name,i)=>{
@@ -130,6 +142,7 @@ const options=names.map((name,i)=>{
   $("base").add(new Option(letter(i)+" · "+name,i));
   return b;
 });
+if(lines)$("base").add(new Option("✎ · Ink only",4));
 const nav=gallery.map((s,i)=>{
   const b=document.createElement("button");
   const n=document.createElement("b");n.textContent=String(i+1).padStart(2,"0");
@@ -142,16 +155,24 @@ function show(){
   nav.forEach((b,i)=>toggled(b,i===scene));
   document.querySelector("h1").textContent=s.title;
   $("meta").textContent="Revision "+s.revision+"  /  "+s.fov+"° vertical FOV  /  "+s.travel+" m track";
+  if(lines) {
+    if(s.fixture)$("meta").textContent="Studio model  /  "+s.fov+"° FOV  /  "+(s.sunArc?"Fixed camera":s.travel+" m track");
+    $("frame").setAttribute("aria-label",s.sunArc?"Sun direction":"Camera position");
+    $("trackInfo").textContent=(s.sunArc?"The camera stays still. The sun sweeps across the model at fixed elevation, so brightness changes are intentional.":"The camera moves sideways under fixed lighting.")+" Play shows thirteen saved frames at eight frames per second. Compare reveals a movable divider. Save PNG exports the right treatment.";
+  }
   $("question").textContent=s.question;
   $("numbers").innerHTML="<table><tr><th>Treatment</th><th>Filter</th><th>Total</th><th>Brightness jumps</th>"+(m.edges?"<th>Edge contrast</th>":"")+"</tr>"+
     names.map((name,i)=>"<tr><td>"+letter(i)+" · "+name+"</td><td>"+m.filterMs[i]+" ms</td><td>"+m.totalMs[i]+" ms</td><td>"+(m.jumps[i]===null?"—":m.jumps[i]+"%")+"</td>"+(m.edges?"<td>"+m.contrast[i]+"</td>":"")+"</tr>").join("")+"</table>";
   $("extra").textContent="Across "+frames+" frames, "+names[3]+" changed "+m.localPercent+"% of visible geometry pixels relative to "+names[2]+". "+m.pairs.toLocaleString()+" face matches. "+(m.edges?m.edges.toLocaleString()+" boundary comparisons on "+s.probe+". ":"")+"Surface buffers use "+(m.bufferBytes/1048576).toFixed(2)+" MiB. Process peak through this shot was "+m.peakMiB+" MiB including the scene and earlier results.";
   if(m.samples){
-    $("extra").textContent+=" On a "+s.patch[2]+" × "+s.patch[3]+" patch of the wall, the median number of brightness levels per frame was "+m.levels.join(" / ")+" in A–D. Across "+m.samples.toLocaleString()+" adjacent pixel pairs, "+m.steps.join(" / ")+" jumps reached 8 brightness levels. This measures banding on one smooth material.";
+    $("extra").textContent+=" On a "+s.patch[2]+" × "+s.patch[3]+" patch of the wall, the median number of brightness levels per frame was "+m.levels.join(" / ")+" in "+letter(0)+"–"+letter(3)+". Across "+m.samples.toLocaleString()+" adjacent pixel pairs, "+m.steps.join(" / ")+" jumps reached 8 brightness levels. This measures banding on one smooth material.";
   }
   update();
 }
+let lastColour=3;
+$("ink").onclick=()=>choose(mode===4?lastColour:4);
 function choose(i){
+  if(mode!==4)lastColour=mode;
   if(i===other)other=mode;
   mode=i;update();
 }
@@ -161,7 +182,8 @@ function update(){
   $("diff").hidden=$("difference").hidden=!diff;
   toggled($("highlight"),diff);
   toggled($("compare"),split);
-  $("left").textContent=names[other];$("right").textContent=names[mode];
+  toggled($("ink"),mode===4);
+  $("left").textContent=titles[other];$("right").textContent=titles[mode];
   $("method").textContent=methods[mode][0];
   $("explain").textContent=methods[mode][1];
   options.forEach((b,i)=>toggled(b,i===mode));
@@ -170,8 +192,12 @@ function update(){
 function draw(){
   $("frame").value=frame;
   $("time").textContent=String(frame+1).padStart(2,"0")+" / "+frames;
+  if(shot().sunArc){
+    const [start,end]=shot().sunArc;
+    $("time").textContent="Sun "+Math.round(start+(end-start)*frame/(frames-1))+"°";
+  }
   $("primary").src=$("save").href=file(mode);
-  $("save").download="ash-"+(scene+1)+"-"+names[mode]+"-"+(frame+1)+".png";
+  $("save").download="ash-"+(scene+1)+"-"+titles[mode]+"-"+(frame+1)+".png";
   $("other").src=file(other);
   options.forEach((b,i)=>b.firstChild.src=file(i));
   const serial=++request;
@@ -199,7 +225,7 @@ async function showDifference(serial){
     b.data[i+3]=255;
   }
   ctx.putImageData(b,0,0);
-  $("difference").textContent=names[other]+" ↔ "+names[mode]+" · Orange marks every changed pixel ("+(count*400/a.data.length).toFixed(1)+"% of the full frame). Save PNG keeps "+names[mode]+".";
+  $("difference").textContent=titles[other]+" ↔ "+titles[mode]+" · Orange marks every changed pixel ("+(count*400/a.data.length).toFixed(1)+"% of the full frame). Save PNG keeps "+titles[mode]+".";
 }
 $("compare").onclick=()=>{split=!split;diff=false;update()};
 $("highlight").onclick=()=>{diff=!diff;split=false;update()};
