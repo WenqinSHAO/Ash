@@ -177,3 +177,56 @@ Check whether Ash names the mismatch before editing, identifies an inference abo
 The first half-outline build disclosed its symmetry assumption only in the final answer. The next two mentioned it during the build, once before staging the object and once at staging. Both had already spent eleven model calls. One complete-outline build reported that its first pass was too narrow. These are model reports. The experiment did not independently verify them or establish a causal effect of the wording.
 
 Several angles in one batch sometimes produced three comments between browser polls. We subsequently asked for one shared check on the last preview. That wording still needs a live comparison. The card keeps the latest hint until replaced, with earlier comments in Activity. Check how early the player can actually intervene on longer builds.
+
+## Pixel illustration study
+
+**Question.** How much of a distinctive picture can come from the finished image, how much needs scene depth, and what extra value does direct access to cells provide? This is an offline CPU study. It leaves Studio, proposal previews, agent renders and the saved scene unchanged.
+
+From the experiment checkout, pass the directory containing your projects and a separate output directory. With the rendering worktree in `/tmp`, for example, use the following command.
+
+```bash
+npm run study:render -- "$HOME/ash/projects" "$HOME/ash/out/illustration"
+```
+
+Open `index.html` in the output directory. The page embeds every image and works offline. Choose a shot and use keys **1–4**. **Compare** reveals a draggable divider. **Difference** shows where pixels differ between the left choice and the selected treatment. Even a small colour change counts. **Play** moves both views together at eight saved frames per second. Open **Measurements & method** for the selected shot. **Save PNG** exports the selected frame at its native resolution.
+
+The [shot list](../tests/illustration-shots.json) is a local recipe for five views across three existing projects. For other scenes, pass your own JSON file as a third argument. This example uses a camera five metres south of a subject at the origin.
+
+```json
+[{"project":"myworld","title":"Window","eye":[0,5,1.6],"target":[0,0,1.2],"fov":48,"travel":0.5,"hour":16,"question":"Does the sill stay clear?"}]
+```
+
+Use a metric scene. Eye and target are in metres, FOV is vertical in degrees, and travel is the total lateral distance in metres. The heading stays fixed as the camera slides sideways. Set an optional revision, or use the latest. An explicit lighting object takes precedence over hour, then saved scene lighting and finally daylight. An optional probe names a placement whose boundary contrast matters. Keep the output directory separate from the project. Its four generated files are replaced on each run.
+
+The [runner](../tests/illustration-study.mjs) records the chosen snapshots and lighting in `shots.json`. Use that file as the third argument to repeat the run against the same projects. A changed snapshot ID stops the repeat. Save the original `metrics.json` before rerunning. Part annotations are separate from geometry revisions and may have changed. The middle frames form `contact.png`. These local files can contain private scenes and placement IDs.
+
+| Column | Available inputs | What to compare |
+|---|---|---|
+| A · Original | Existing lighting and single-sample raycast at 448 × 280 | Starting image and warm render time |
+| B · Palette | Finished pixels alone | Stepped colour ramps and broad shadow shapes |
+| C · Depth | B plus distance, face direction, placement boundaries and projected cell scale | Selective contours, quieter distant detail and aerial perspective |
+| D · Voxel | C plus local cell positions, nearby occupancy and named parts | Anchored marks, shade in recesses and accents along selected part boundaries |
+
+Each of the 13 poses per shot uses the same scene, lighting, lens, resolution and nearest-neighbour display. The runner asserts byte equality of the control and the render collecting [surface data](../src/core/lighting.ts) before any [treatment](../src/core/illustration.ts). It warms the renderer and alternates the order of the two renders and filter passes. Times exclude encoding, the gallery and measurement. C and D share the same capture including the cell index. C ignores that index. The extra planes take 13 bytes per pixel. Peak resident memory is cumulative for the process, including scene data, earlier shots and generated images.
+
+**Interpretation.** Look at B against A for colour, C against B for legibility and D against C for the incremental effect of the local information. Several effects change together. C could be implemented on a surface mesh with scale metadata. D tests the convenience of data already available in Ash. A mesh could also carry attributes. This experiment cannot choose a modelling representation or prove that a player prefers an image.
+
+### First rendering results
+
+On 1 January 2027 the five shots were rendered twice on the local CPU. The second pass reused the world between consecutive shots of the same snapshot. The contact sheets matched byte for byte. Across all 65 warmed poses the median total times for A/B/C/D were 182/184/197/206 ms and 194/196/208/222 ms. Other work on the machine can shift timings. These figures describe a single-process experiment. Studio uses different scheduling and resolutions.
+
+| Shot | A ms | B ms | C ms | D ms | Visible geometry pixels changed by D vs C |
+|---|---:|---:|---:|---:|---:|
+| Louvre courtyard | 202 | 204 | 221 | 228 | 17.97% |
+| Living room | 203 | 205 | 222 | 233 | 8.65% |
+| Saint-Louis dome | 156 | 158 | 180 | 180 | 10.74% |
+| North entrance | 197 | 199 | 208 | 229 | 8.13% |
+| North façade at a distance | 152 | 154 | 164 | 171 | 1.52% |
+
+The table shows the second run. D spent 18–35 ms in the filter alone, B 2–3 ms. Captured surfaces used 1.56 MiB per frame. Peak process memory was 968 MiB in the second run. The gallery difference overlay counts the whole frame, including sky. The table counts only geometry hits across the track.
+
+**What appears useful.** The palette establishes most of the colour character. C separates the dome from the town and the drying rack from the floor. Across 21,082 visible boundary comparisons on the rack, mean absolute brightness contrast rose from 37.2 in A and 39.1 in B to 65.9 in C. D measured 65.7. This measures the contrast of visible edges. It cannot count rails lost between rays. D picks out recessed stone near the entrance, but also brings back texture on the figure and wall indoors. More changed pixels can mean more clutter.
+
+**Motion check.** Compare mean brightness for each local voxel face of the same placement visible in consecutive frames with at least four pixels in both. At the entrance, 0.01% of 60,592 matches jumped by at least 15 levels in C and 0.20% in D. Across the square the corresponding shares were 0.17% and 0.16%. Changes in projected coverage alone can affect this diagnostic. The small samples omit thin features and disappearing faces. Inspect playback as well.
+
+**Next decision.** Try C first as the candidate for finished images. Ask which of B, C or D a player would keep in each shot, before revealing timings. Test recess shading and marks independently on selected materials. Keep geometry inspection neutral. Before attempting live rendering, profile the underlying raycast and check subpixel coverage of rails and cornices.

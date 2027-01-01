@@ -1,0 +1,28 @@
+[
+  {
+    "title":"Cour Napoléon", "project":"louvre-square", "revision":10,
+    "eye":[885,606,5], "target":[948,566,8], "fov":46, "travel":5, "hour":16,
+    "question":"Does the pyramid still read against the windows? Watch the near edge of the basin."
+  },
+  {
+    "title":"Lamp by the window", "project":"appartment", "revision":59,
+    "eye":[6.5,4,1.35], "target":[7.3,1,0.95], "fov":58, "travel":0.14,
+    "probe":"drying-rack#1",
+    "question":"Do the thin green rails hold together? Check the wall behind the lamp for broken bands."
+  },
+  {
+    "title":"Above the roofs", "project":"saint-louis", "revision":144,
+    "eye":[78,240,45], "target":[115,271,49], "fov":58, "travel":4, "hour":15.75,
+    "question":"Can you follow the curve of the dome without the roof tiles behind it drawing your eye?"
+  },
+  {
+    "title":"North entrance", "project":"saint-louis", "revision":144,
+    "eye":[98,203,2], "target":[111,222,11], "fov":56, "travel":1.2, "hour":9,
+    "question":"Compare the column capitals and arch. Does the extra shadow give the stone depth or speckle it?"
+  },
+  {
+    "title":"Across the square", "project":"saint-louis", "revision":144,
+    "eye":[105,180,4], "target":[114,221,17], "fov":54, "travel":2.4, "hour":9.5,
+    "question":"Which view holds the rhythm of the columns from across the square? Watch the steps during the move."
+  }
+]

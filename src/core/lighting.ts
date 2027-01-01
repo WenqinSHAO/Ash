@@ -216,7 +216,15 @@ function nearbySources(sources: Source[], metres: number) {
 export function geometryBuffer(length: number) {
   return { depth:new Float32Array(length), face:new Int8Array(length), instance:new Uint32Array(length) };
 }
-export type Geometry = ReturnType<typeof geometryBuffer>;
+export type Geometry = ReturnType<typeof geometryBuffer> & { cell?:Uint32Array };
+
+/** Visible surfaces for a single centre sample. Instance zero means background.
+ * cell is the local row-major voxel offset, independent of placement and camera. */
+export function surfaceBuffer(width:number,height:number) {
+  const size=width*height;
+  return {...geometryBuffer(size),cell:new Uint32Array(size)};
+}
+export type Surfaces = ReturnType<typeof surfaceBuffer>;
 
 function entry(c: number, origin: number, dir: number, half: number) {
   return Math.abs(dir) < 1e-12 ? -Infinity : (c - Math.sign(dir)*half - origin)/dir;
@@ -292,6 +300,7 @@ export function makeShader(items: RenderItem[], metres: number, light: Lighting 
       geometry.depth[i] = depth;
       geometry.face[i] = sign*(axis+1);
       geometry.instance[i] = item.order+1;
+      if (geometry.cell) geometry.cell[i]=(hit.cz*item.object.d+hit.cy)*item.object.w+hit.cx;
     }
     if (!light) return hit.color;
     const c = shade(item,hit,p,axis,sign);
