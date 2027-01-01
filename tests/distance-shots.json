@@ -1,0 +1,22 @@
+[
+  {
+    "title":"Over the square", "project":"saint-louis", "revision":144,
+    "eye":[46,102,105], "target":[110,240,20], "fov":56, "travel":5, "hour":16,
+    "question":"Compare A with B at the far end of the square. Does the cathedral stand out in C without turning the town behind it into a solid wall?"
+  },
+  {
+    "title":"Dome & skyline", "project":"saint-louis", "revision":144,
+    "eye":[78,240,45], "target":[115,271,49], "fov":58, "travel":4, "hour":15.75,
+    "question":"Watch the little roofs behind the dome as the camera slides. Where does a skyline become too soft?"
+  },
+  {
+    "title":"Long avenue", "project":"saint-louis", "revision":144,
+    "eye":[217,-45,60], "target":[101,220,35], "fov":39, "travel":6, "hour":16,
+    "question":"The cathedral sits right by the short draw limit. Follow its silhouette and the roofs at the bottom of the picture."
+  },
+  {
+    "title":"Louvre wings", "project":"louvre-square", "revision":10,
+    "eye":[765,655,70], "target":[945,564,14], "fov":53, "travel":4, "hour":16,
+    "question":"Compare the windows of the near wing and the ones across the courtyard. Which image keeps a sense of the palace as a whole?"
+  }
+]

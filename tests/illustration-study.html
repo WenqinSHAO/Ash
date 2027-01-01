@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ash · Colour studies</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#212334;--muted:#625e60;--paper:#f6f1e5;--rule:#c9c3b9;--orange:#f69959;--mono:ui-monospace,"DejaVu Sans Mono",monospace}
+body{margin:0 auto;padding:0 clamp(14px,4vw,70px) 40px;max-width:1510px;background:var(--paper);color:var(--ink);font:15px/1.45 system-ui,sans-serif}
+header,nav,.tools,.play,.heading,.bar{display:flex;align-items:center;gap:12px}
+header{padding:18px 0;border-bottom:2px solid;letter-spacing:1.5px}
+header,small,.count,label,th,.cap,summary,a,output{font:600 12px/1.5 var(--mono);text-transform:uppercase}
+header strong{letter-spacing:3px;font-size:23px}
+.count{margin-left:auto;color:var(--muted)}
+.heading{justify-content:space-between;margin:20px 0 16px}
+h1{font:normal clamp(30px,3.8vw,56px)/1.07 Georgia,serif;letter-spacing:-.04em;margin:0}
+button,select,a{border:1px solid var(--rule);border-radius:3px;cursor:pointer;background:transparent;color:inherit;padding:8px 11px;font:inherit}
+button:hover,a:hover,select:hover{border-color:var(--ink)}
+button:focus-visible,select:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid #347ba4;outline-offset:3px}
+button[aria-pressed=true]{color:var(--paper);background:var(--ink);border-color:var(--ink)}
+nav{gap:5px;flex-wrap:wrap;margin-top:16px}
+nav button{font:13px var(--mono)}
+b{color:#b24c22;margin-right:8px}
+[aria-pressed=true] b{color:var(--orange)}
+main{display:grid;grid-template-columns:minmax(0,2.38fr) minmax(305px,1fr);gap:clamp(16px,2.4vw,38px)}
+#picture{aspect-ratio:8/5;width:100%;position:relative;background:var(--ink);border:3px solid var(--ink);overflow:hidden}
+img{image-rendering:pixelated;display:block;width:100%}
+#picture img,#wipe{position:absolute;inset:0;width:100%;height:100%}
+#diff{position:absolute;inset:0;width:100%;height:100%;image-rendering:pixelated}
+#difference{color:var(--muted);font:12px var(--mono);margin-top:8px}
+#leftImage{position:absolute;inset:0;clip-path:inset(0 calc(100% - var(--cut)) 0 0)}
+#picture.zoomed :is(img,#diff){transform-origin:var(--zx) var(--zy);transform:scale(3)}
+#picture.inspect:not(.split){cursor:zoom-in}
+#picture.inspect.zoomed:not(.split){cursor:zoom-out}
+#line{position:absolute;top:0;bottom:0;left:var(--cut);border-left:2px solid white;box-shadow:1px 0 0 #20213a88}
+#line:after{content:"◀ ▶";white-space:nowrap;position:absolute;top:50%;transform:translate(-50%,-50%);background:var(--ink);padding:4px 7px;color:var(--paper);font-size:11px}
+#wipe{opacity:0;cursor:ew-resize;margin:0;touch-action:none}
+#picture:focus-within{outline:3px solid #347ba4}
+#picture:not(.split) :is(#leftImage,#line,#wipe,.cap){display:none}
+.cap{position:absolute;top:10px;left:10px;background:var(--ink);color:var(--paper);padding:3px 8px}
+#right{left:auto;right:10px}
+.play{background:var(--ink);color:var(--paper);padding:9px 13px;font:13px var(--mono)}
+.play button{padding:4px 8px;border-color:#747789;min-width:80px}
+.play button:hover{border-color:white}
+input{cursor:pointer;accent-color:var(--orange);flex:1;min-width:45px}
+.tools{flex-wrap:wrap;gap:7px;margin:12px 0 2px;font-size:14px}
+.tools a{margin-left:auto;text-decoration:none}
+#grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:10px}
+#grid button{padding:5px;text-align:left;font:bold 13px var(--mono)}
+#grid span{display:block;padding:7px 4px 2px}
+aside p{color:var(--muted);margin:7px 0 16px}
+h2{font:normal 27px/1.15 Georgia,serif;margin:20px 0 6px}
+aside section{border-top:1px solid var(--rule);padding-top:12px}
+details{margin-top:24px;padding-top:15px;border-top:1px solid var(--ink)}
+summary{cursor:pointer;letter-spacing:1px}
+#numbers{overflow:auto}
+table{width:100%;border-collapse:collapse;font:13px var(--mono);margin:15px 0}
+th,td{text-align:right;border-bottom:1px solid var(--rule);padding:9px;white-space:nowrap}
+th:first-child,td:first-child{text-align:left}
+details p{max-width:88ch;color:var(--muted);font-size:14px}
+@media(min-width:851px) and (max-height:850px){
+  header{padding:9px 0}nav{margin-top:10px}.heading{margin:10px 0}h1{font-size:36px}
+  main{grid-template-columns:minmax(0,2fr) minmax(305px,1fr)}
+  main>div{max-width:clamp(530px,calc(160vh - 420px),100%);width:100%;justify-self:center}
+  #grid img{height:clamp(64px,12vh,104px);object-fit:cover}
+  h2{margin-top:14px;font-size:23px}aside p{font-size:14px}
+}
+@media(max-width:850px){main{grid-template-columns:1fr}#grid{grid-template-columns:repeat(4,minmax(0,1fr))}header{letter-spacing:0}.count{font-size:10px}}
+@media(max-width:540px){#grid{grid-template-columns:1fr 1fr}.count{display:none}.heading{flex-wrap:wrap}.tools a{margin-left:0}nav button{font-size:11px;padding:6px}header{padding:10px 0}}
+</style>
+<header>
+<svg width="35" height="35" viewBox="0 0 10 10" shape-rendering="crispEdges" aria-hidden="true">
+<path fill="#212334" d="M0 10V6H2V4H4V2H6V4H8V6H10V10H6V7H4V10Z"/>
+<path fill="#e47736" d="M0 6H2V4H4V2H6V0H8V2H6V4H4V6H2V8H0Z"/></svg>
+<strong>ASH</strong> / Colour studies <span class="count">01 &nbsp;·&nbsp; Pixel illustration &nbsp; / &nbsp; 448 × 280</span></header>
+<nav aria-label="Scenes"></nav>
+<div class="heading"><h1></h1><small id="meta"></small></div>
+<main>
+<div>
+<div id="picture">
+<img id="primary" alt="Selected treatment"><div id="leftImage"><img id="other" alt="Left treatment"></div>
+<canvas id="diff" hidden></canvas>
+<div id="line"></div><span class="cap" id="left"></span><span class="cap" id="right"></span>
+<input id="wipe" aria-label="Comparison divider" type="range" min="0" max="100" value="50">
+</div>
+<div class="play"><button id="play">▶ Play</button><input id="frame" aria-label="Camera position" type="range" min="0"><output id="time"></output></div>
+<div class="tools"><button id="compare" aria-pressed="false">Compare</button><label for="base">Left</label><select id="base"></select><button id="swap">Swap</button><button id="highlight" aria-pressed="false">Difference</button><button hidden id="ink" aria-pressed="false">Ink only</button><button hidden id="zoom" aria-pressed="false">3× detail</button><a id="save" download>↓ Save PNG</a></div>
+<div id="difference" hidden></div>
+</div>
+<aside>
+<small>Choose a treatment &nbsp; / &nbsp; Keys 1–4</small>
+<div id="grid"></div>
+<h2 id="method"></h2>
+<p id="explain"></p>
+<section><small>What to look for</small><p id="question"></p></section>
+</aside>
+</main>
+<details>
+<summary>Measurements &amp; method</summary>
+<div id="numbers"></div><p id="extra"></p>
+<p id="trackInfo">The same camera follows a short sideways track through a frozen scene. Each frame uses one ray per pixel, the same lighting and nearest-neighbour display. Play shows saved frames at eight frames per second. The controls select a treatment on the right and a comparison on the left. Drag the divider to compare details.</p>
+<p id="timing">Times are medians across the track after warm-up. Total includes the shared renderer and the selected treatment, excluding PNG encoding, browser display and measurement. C and D include the cost of collecting surface data. A and B use the normal renderer.</p>
+<p id="jumpsInfo">Brightness jumps count the percentage of matched voxel faces whose mean brightness changed by at least 15 on a 0–255 scale between adjacent frames. Matches require at least four pixels in each frame. Shifting coverage and outlines affect this measure. It misses disappearing details. Where shown, edge contrast is the mean absolute brightness difference across the selected object's visible boundary. Neither measure can rank visual appeal.</p>
+</details>
+<script>
+const {gallery,names,frames,size,second,lines,distance,contours}=/*DATA*/;
+const titles=lines?[...names,"Ink only"]:names;
+const methods=contours?[
+ ["Print with Layers","The D3 print with the distance treatment from study 04. Dark outlines still separate most surfaces."],
+ ["Ink from the material","Keep stroke opacity. On rounded forms, draw in a shade of the object’s own pigment. Direct light lifts the edge colour."],
+ ["Vary the weight","Keep the original ink. Reduce its opacity on softer shapes, especially towards the light."],
+ ["Colour and weight","Use both effects. Keep a stronger line at crisp corners, on thin rods and where similarly shaded forms overlap."]]:distance?[
+ ["The short horizon","D2 linework with Studio’s 300 m walk limit. Watch the circle where the rays stop."],
+ ["Extend the view","Keep D2 and extend the rays to 1,600 m. The existing colour wash still reaches full strength by 255 m."],
+ ["Aerial perspective","Warm light on nearby stone. Cooler blue-violet layers behind it. The furthest geometry dissolves into the sky on the same ray."],
+ ["Quieter planes","Group tiny distant details by depth and surface direction. Compare with Air during movement. Can you still read the windows?"]]:lines?[
+ ["Form from study 02","The previous D. Light follows the voxel faces, with softer turns on rounded shapes."],
+ ["A bolder silhouette","Draw a dark coloured stroke on the foreground side of external edges. Move the camera to see where a second pixel makes the line too heavy."],
+ ["A hierarchy of lines","Give the skyline a strong line. Vary overlapping edges by depth, keep soft curves quiet and pick out hard creases in light or shade."],
+ ["An illustrated print","Keep the line hierarchy. Gather colour on rounded surfaces, group daylight into broader tones and add contact shade between nearby objects."],
+ ["The ink plate","A diagram of the strokes added by D2, including light-catching creases shown in dark ink. Compare with Form to see what the linework leaves out."]]:second?[
+ ["Depth from study 01","The earlier Depth treatment. Light and shade are already in the picture when the palette reduces them to twelve brightness levels."],
+ ["Colour before light","Choose pigment for the voxel, then let the sun, lamps and room fill vary continuously. Keep the earlier contour rules and use a smooth colour grade for shadows and distance."],
+ ["Light on the edges","Only geometry can earn a line. Each visible crease gets full emphasis. Direct light makes a bright stroke, shadow a dark one. Look for unwanted stripes on curves."],
+ ["Follow the form","Look along the two planes at a corner. Long flat runs keep a crisp line. Small steps get lighter strokes and share light with neighbours of the same material."]]:[
+ ["Original light","The current Ash renderer. Authored colours, existing shadows and sky."],
+ ["Printed colour","Step the finished image into a small set of colour ramps. Cool shadows and honey highlights come from colour alone."],
+ ["Depth & line","Separate near edges from distant ones. Quiet small details with distance and catch light on upward faces. Uses depth, surface direction, placement and scale."],
+ ["Marks on the model","Add shade inside recesses, accents at part boundaries and sparse marks tied to local cells. Compare with Depth to isolate their contribution."]];
+const $=id=>document.getElementById(id);
+if(second){
+  document.title="Ash · Light and form";
+  document.querySelector(".count").textContent="02  ·  Light and form  /  448 × 280";
+  $("timing").textContent="Times are medians across the track after warm-up, excluding PNG encoding, browser display and measurement. Each total includes one render and its display filter. All treatments capture geometry. B through D also record the direct light on each visible face. A is the Depth treatment from study 01.";
+}
+if(lines){
+  document.title="Ash · Line and volume";
+  document.querySelector(".count").textContent="03  ·  Line and volume  /  448 × 280";
+  $("ink").hidden=false;
+  $("timing").textContent="The four treatments share one render per frame. Each total counts the render, Form and any additional passes. Medians exclude PNG encoding, the ink plate, measurement and display. Ink only shows the added strokes in Hierarchy, drawn dark on paper for inspection.";
+}
+if(distance){
+  $("jumpsInfo").hidden=true;
+  document.title="Ash · Distance and colour";
+  document.querySelector(".count").textContent="04  ·  Distance and colour  /  448 × 280";
+  $("timing").textContent="Each total includes one raycast and the chosen filters. A uses short rays. B, C and D share the same long rays. All four include D2 linework. Times exclude encoding and display. The distant motion check compares one frame with the previous frame at the projected position of the same point. Changes in coverage and lighting can affect these scores.";
+}
+if(contours){
+  document.title="Ash · Contour colour";
+  document.querySelector(".count").textContent="05  ·  Contour colour  /  448 × 280";
+  $("zoom").hidden=false;
+  $("picture").classList.add("inspect");
+  $("timing").textContent="All four treatments share the same camera, lighting, geometry and original D3 strokes. Each time includes the common render and the selected filters. Outdoor shots apply Layers at distance. Compare A to B for pigment, A to C for opacity and A to D for both. Click a detail in the full image to enlarge it, then use Compare.";
+}
+let diff=false,request=0;
+let scene=0,mode=3,other=lines || contours?0:2,frame=Math.floor(frames/2),split=false,timer,step=1;
+const shot=()=>gallery[scene];
+const letter=i=>lines?["D","D1","D2","D3","✎"][i]:"ABCD"[i];
+const file=(i,f=frame)=>"data:image/png;base64,"+shot().images[f][i];
+const toggled=(b,v)=>b.setAttribute("aria-pressed",String(v));
+const options=names.map((name,i)=>{
+  const b=document.createElement("button");
+  b.innerHTML="<img alt=''><span><b>"+letter(i)+"</b>"+name+"</span>";
+  b.onclick=()=>choose(i);
+  $("grid").append(b);
+  $("base").add(new Option(letter(i)+" · "+name,i));
+  return b;
+});
+if(lines)$("base").add(new Option("✎ · Ink only",4));
+function zoom(on,x,y){
+  const [u,v]=shot().focus??[.5,.5];
+  const origin=t=>Math.max(0,Math.min(1,(3*t-0.5)/2))*100+"%";
+  $("picture").style.setProperty("--zx",origin(x??u));
+  $("picture").style.setProperty("--zy",origin(y??v));
+  $("picture").classList.toggle("zoomed",on);
+  toggled($("zoom"),on);
+  $("zoom").textContent=on?"Full view":"3× detail";
+}
+const zoomed=()=>$("picture").classList.contains("zoomed");
+$("zoom").onclick=()=>zoom(!zoomed());
+$("picture").onclick=e=>{
+  if(!contours || split)return;
+  const r=$("picture").getBoundingClientRect();
+  zoom(!zoomed(),(e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height);
+};
+const nav=gallery.map((s,i)=>{
+  const b=document.createElement("button");
+  const n=document.createElement("b");n.textContent=String(i+1).padStart(2,"0");
+  b.append(n,s.title);
+  b.onclick=()=>{scene=i;frame=frames>>1;show()};
+  document.querySelector("nav").append(b);return b;
+});
+function show(){
+  const s=shot(),m=s.metrics;
+  nav.forEach((b,i)=>toggled(b,i===scene));
+  document.querySelector("h1").textContent=s.title;
+  $("meta").textContent="Revision "+s.revision+"  /  "+s.fov+"° vertical FOV  /  "+s.travel+" m track";
+  if(contours)zoom(zoomed());
+  if(lines || contours) {
+    if(s.fixture)$("meta").textContent="Studio model  /  "+s.fov+"° FOV  /  "+(s.sunArc?"Fixed camera":s.travel+" m track");
+    $("frame").setAttribute("aria-label",s.sunArc?"Sun direction":"Camera position");
+    $("trackInfo").textContent=(s.sunArc?"The camera stays still. The sun sweeps across the model at fixed elevation, so brightness changes are intentional.":"The camera moves sideways under fixed lighting.")+" Play shows thirteen saved frames at eight frames per second. Compare reveals a movable divider. Save PNG exports the right treatment.";
+  }
+  $("question").textContent=s.question;
+  $("numbers").innerHTML="<table><tr><th>Treatment</th><th>Filter</th><th>Total</th><th>Brightness jumps</th>"+(m.edges?"<th>Edge contrast</th>":"")+"</tr>"+
+    names.map((name,i)=>"<tr><td>"+letter(i)+" · "+name+"</td><td>"+m.filterMs[i]+" ms</td><td>"+m.totalMs[i]+" ms</td><td>"+(m.jumps[i]===null?"—":m.jumps[i]+"%")+"</td>"+(m.edges?"<td>"+m.contrast[i]+"</td>":"")+"</tr>").join("")+"</table>";
+  $("extra").textContent="Across "+frames+" frames, "+names[3]+" changed "+m.localPercent+"% of visible geometry pixels relative to "+names[2]+". "+m.pairs.toLocaleString()+" face matches. "+(m.edges?m.edges.toLocaleString()+" boundary comparisons on "+s.probe+". ":"")+"Surface buffers use "+(m.bufferBytes/1048576).toFixed(2)+" MiB. Process peak through this shot was "+m.peakMiB+" MiB including the scene and earlier results.";
+  if(distance){
+    $("numbers").innerHTML="<table><tr><th>Treatment</th><th>Filters</th><th>Total</th><th>Mean change</th></tr>"+
+      names.map((name,i)=>"<tr><td>"+letter(i)+" · "+name+"</td><td>"+m.filterMs[i]+" ms</td><td>"+m.totalMs[i]+" ms</td><td>"+(m.delta[i-2]??"—")+"</td></tr>").join("")+"</table>";
+    $("extra").textContent="The longer rays restore "+m.restored+"% of the frame on average. "+m.beyond+"% lies beyond even 500 m. The motion check compared "+m.matches.toLocaleString()+" distant samples beyond 140 m on the same placement and within 1.8% of its depth. Mean brightness changes for C / D were "+m.delta.join(" / ")+". Changes of 12 or more levels occurred in "+m.changes.join("% / ")+"% of samples.";
+  }
+  if(contours)$("extra").textContent+=" Of "+m.inkPixels.toLocaleString()+" stroke pixels, "+m.changedInk.toLocaleString()+" differ between A and D after colour grading. Zoom and Compare affect the preview only. PNG exports the full frame.";
+  if(m.samples){
+    $("extra").textContent+=" On a "+s.patch[2]+" × "+s.patch[3]+" patch of the wall, the median number of brightness levels per frame was "+m.levels.join(" / ")+" in "+letter(0)+"–"+letter(3)+". Across "+m.samples.toLocaleString()+" adjacent pixel pairs, "+m.steps.join(" / ")+" jumps reached 8 brightness levels. This measures banding on one smooth material.";
+  }
+  update();
+}
+let lastColour=3;
+$("ink").onclick=()=>choose(mode===4?lastColour:4);
+function choose(i){
+  if(mode!==4)lastColour=mode;
+  if(i===other)other=mode;
+  mode=i;update();
+}
+function update(){
+  $("base").value=other;
+  $("picture").classList.toggle("split",split && !diff);
+  $("diff").hidden=$("difference").hidden=!diff;
+  toggled($("highlight"),diff);
+  toggled($("compare"),split);
+  toggled($("ink"),mode===4);
+  $("left").textContent=titles[other];$("right").textContent=titles[mode];
+  $("method").textContent=methods[mode][0];
+  $("explain").textContent=methods[mode][1];
+  options.forEach((b,i)=>toggled(b,i===mode));
+  draw();
+}
+function draw(){
+  $("frame").value=frame;
+  $("time").textContent=String(frame+1).padStart(2,"0")+" / "+frames;
+  if(shot().sunArc){
+    const [start,end]=shot().sunArc;
+    $("time").textContent="Sun "+Math.round(start+(end-start)*frame/(frames-1))+"°";
+  }
+  $("primary").src=$("save").href=file(mode);
+  $("save").download="ash-"+(scene+1)+"-"+titles[mode]+"-"+(frame+1)+".png";
+  $("other").src=file(other);
+  options.forEach((b,i)=>b.firstChild.src=file(i));
+  const serial=++request;
+  if(diff)showDifference(serial);
+}
+const canvas=$("diff"),ctx=canvas.getContext("2d",{willReadFrequently:true});
+[canvas.width,canvas.height]=size;
+async function showDifference(serial){
+  const pair=[$("other"),$("primary")];
+  try {await Promise.all(pair.map(img=>img.decode()))}
+  catch {if(serial===request)$("difference").textContent="Could not compare these frames.";return}
+  if(serial!==request)return;
+  const [a,b]=pair.map(img=>{
+    ctx.drawImage(img,0,0);
+    return ctx.getImageData(0,0,...size);
+  });
+  let count=0;
+  for(let i=0;i<a.data.length;i+=4){
+    const changed=a.data[i]!==b.data[i] || a.data[i+1]!==b.data[i+1] || a.data[i+2]!==b.data[i+2] || a.data[i+3]!==b.data[i+3];
+    count+=Number(changed);
+    const v=b.data[i+1]*.19;
+    b.data[i]=changed?255:24+v;
+    b.data[i+1]=changed?166:26+v;
+    b.data[i+2]=changed?83:45+v;
+    b.data[i+3]=255;
+  }
+  ctx.putImageData(b,0,0);
+  $("difference").textContent=titles[other]+" ↔ "+titles[mode]+" · Orange marks every changed pixel ("+(count*400/a.data.length).toFixed(1)+"% of the full frame). Save PNG keeps "+titles[mode]+".";
+}
+$("compare").onclick=()=>{split=!split;diff=false;update()};
+$("highlight").onclick=()=>{diff=!diff;split=false;update()};
+$("base").onchange=()=>{
+  const next=Number($("base").value);
+  if(next===mode)mode=other;
+  other=next;split=!diff;update();
+};
+$("swap").onclick=()=>{split=!diff;choose(other)};
+$("wipe").oninput=()=>$("picture").style.setProperty("--cut",$("wipe").value+"%");
+$("wipe").oninput();
+$("frame").max=frames-1;
+$("frame").oninput=()=>{frame=Number($("frame").value);draw()};
+$("play").onclick=()=>{
+  if(timer){clearInterval(timer);timer=null;$("play").textContent="▶ Play";return}
+  $("play").textContent="Ⅱ Pause";
+  timer=setInterval(()=>{if(frame===0)step=1;if(frame===frames-1)step=-1;frame+=step;draw()},125);
+};
+document.onkeydown=e=>{if(!e.altKey&&!e.ctrlKey&&!e.metaKey&&/^[1-4]$/.test(e.key))choose(Number(e.key)-1)};
+show();
+</script>
+</html>

@@ -361,7 +361,7 @@ export class ProjectStore {
   }
 
   /** Existing project only. Unlike open(), never initialize missing folders. */
-  static readOnly(root: string): Pick<ProjectStore, "info" | "loadWorldAtRevision" | "loadObjectVersion" | "getRun" | "loadChat" | "listPlans" | "getProposal" | "listProposals" | "getRevision" | "listRevisions"> {
+  static readOnly(root: string): Pick<ProjectStore, "info" | "loadSceneLight" | "loadWorldAtRevision" | "loadObjectVersion" | "getRun" | "loadChat" | "listPlans" | "getProposal" | "listProposals" | "getRevision" | "listRevisions"> {
     const resolved = path.resolve(root);
     if (!fs.existsSync(path.join(resolved, "project.json"))) throw new Error("No Ash project at " + resolved);
     return new ProjectStore(resolved);

@@ -6,6 +6,7 @@
   "description": "Local voxel studio for building and reviewing worlds with an agent",
   "scripts": {
     "m0": "node src/cli/m0.ts",
+    "study:render": "node tests/illustration-study.mjs",
     "render": "node src/cli/render.ts",
     "viewer": "node src/cli/viewer.ts",
     "test": "node --test tests/*.test.ts",

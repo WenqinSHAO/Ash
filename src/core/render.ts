@@ -2,7 +2,7 @@
 //
 // Each opaque pixel of layer z is the unit cube [x,x+1] × [y,y+1] × [z,z+1].
 // The default is one unlit ray per pixel. Presentation passes are opt-in.
-import { LAMP_RADIUS_M, makeShader, resolveLamps, type Source, type Lighting, type RenderItem, type Emitter, type Blocked } from "./lighting.ts";
+import { type Surfaces, LAMP_RADIUS_M, makeShader, resolveLamps, type Source, type Lighting, type RenderItem, type Emitter, type Blocked } from "./lighting.ts";
 import { findRooms, roomLighting } from "./rooms.ts";
 import { compositeSky } from "./sky.ts";
 import { multisample, type Sample } from "./sampling.ts";
@@ -57,6 +57,8 @@ export interface RenderOptions {
   exactFit?: boolean;
   lighting?: Lighting;
   quality?: "edges" | "full";
+  /** Optional output for single-sample illustration studies. */
+  surfaces?: Surfaces;
 }
 
 export interface RenderMeta {
@@ -590,7 +592,7 @@ function renderPerspectiveItems(items: RenderItem[], bounds: AABB, options: Rend
 
 // A worker owns an immutable snapshot. Hold only its most recent lighting
 // setup. Camera, resolution and sampling changes can reuse the same faces.
-function rendererForItems(items: RenderItem[], metres: number, worldView=false) {
+function rendererForItems(items: RenderItem[], metres: number, worldView=false, albedo?: (color:number)=>number) {
   const bounds = unionAABB(items.map(it => it.aabb));
   if (!bounds) throw new Error("nothing to render");
   let previous: string | undefined;
@@ -600,11 +602,21 @@ function rendererForItems(items: RenderItem[], metres: number, worldView=false) 
   let indoors: ReturnType<typeof roomLighting> | undefined;
   return (options: RenderOptions = {}): RenderResult => {
     const [w,h] = validateSize(options.size);
+    const geometry=options.surfaces;
+    if (geometry) {
+      if (options.quality) throw Error("Surface capture requires single-sample rendering.");
+      if (geometry.incident && !options.lighting) throw Error("Incident light requires lighting.");
+      for (const plane of [geometry.instance,geometry.cell,geometry.face,geometry.depth,geometry.incident]) {
+        if (!plane) continue;
+        if (plane.length!==w*h) throw Error("Surface buffer size must match render size.");
+        plane.fill(0);
+      }
+    }
     // Background-only edits (e.g. cloud cover) can reuse cached face lighting.
     const env = options.lighting?.environment;
     const surface = env ? {...options.lighting,environment:{hour:env.hour,horizon:env.horizon}} : options.lighting;
-    const key = surface ? JSON.stringify([surface,options.clip]) :
-      options.quality === "edges" ? "geometry" : undefined;
+    const key = surface ? JSON.stringify([surface,options.clip,!!geometry?.incident]) :
+      options.quality === "edges" || geometry ? "geometry" : undefined;
     if (key !== previous) {
       const lamps = resolveLamps(items,options.lighting,options.clip);
       const blocked = options.lighting?.shadows ? shadowTest(items,bounds,options,metres) : undefined;
@@ -619,7 +631,7 @@ function rendererForItems(items: RenderItem[], metres: number, worldView=false) 
           return Math.min(1,1.25*(lower+upper));
         });
       }
-      shade = key ? makeShader(items,metres,light,lamps.sources,blocked,indoors?.bounce) : undefined;
+      shade = key ? makeShader(items,metres,light,lamps.sources,blocked,indoors?.bounce,albedo,!!geometry?.incident) : undefined;
       activeLamps = lamps.count;
       previous = key;
     }
@@ -628,7 +640,7 @@ function rendererForItems(items: RenderItem[], metres: number, worldView=false) 
       return options.perspective ? renderPerspectiveItems(items,bounds,options,sample,shader)
         : renderOrthoItems(items,bounds,options,sample,shader);
     };
-    const result = options.quality ? multisample(w,h,options.quality,render) : render({x:.5,y:.5});
+    const result = options.quality ? multisample(w,h,options.quality,render) : render({x:.5,y:.5,geometry});
     if (options.lighting?.lamp || options.lighting?.lamps) {
       result.meta.lampActive = activeLamps>0;
       result.meta.activeLamps = activeLamps;
@@ -844,9 +856,9 @@ export function renderWorld(world: World, options: RenderOptions = {}): RenderRe
 }
 
 /** For repeated views of one immutable scene. Discard on any world edit. */
-export function rendererForSnapshot(world: World) {
+export function rendererForSnapshot(world: World, albedo?: (color:number)=>number) {
   if (world.instances.length === 0) throw new Error("world has no placed instances");
-  return rendererForItems(renderItems(world), world.metersPerUnit ?? 1,true);
+  return rendererForItems(renderItems(world), world.metersPerUnit ?? 1,true,albedo);
 }
 
 function renderItems(world:World): RenderItem[] {

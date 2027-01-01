@@ -203,3 +203,160 @@ The [generator](../tests/visual-review-study.mjs) reconstructs the original prop
 **Before** shows the accepted revision. **This edit** applies just the linked operations in the selected review group to that revision. **All edits** shows the complete submission. The brackets bound the pixels that changed for the isolated edit. **Close-up** aims a narrower lens from the same eye. It is a new render. The original framing is always available. Draw on either side or type alone. Expand **What would Ash receive?** to see how the text and strokes retain their original views.
 
 In the Saint-Louis step 7 study, the tower crown and belfry share an inspected view but need distinct corrections. The north pediment needs a close-up and a distance check. The east entrance tests whether the player can flag the wall behind a triangular roof without silently authorising changes to neighbouring objects. Compare the long report and the illustrated version by asking which part needs correction, what should remain fixed, and whether a second person can identify the intended edit from the feedback alone.
+
+## Pixel illustration study
+
+**Question.** How much of a distinctive picture can come from the finished image, how much needs scene depth, and what extra value does direct access to cells provide? This is an offline CPU study. It leaves Studio, proposal previews, agent renders and the saved scene unchanged.
+
+From the experiment checkout, pass the directory containing your projects and a separate output directory. With the rendering worktree in `/tmp`, for example, use the following command.
+
+```bash
+npm run study:render -- "$HOME/ash/projects" "$HOME/ash/out/illustration"
+```
+
+Open `index.html` in the output directory. The page embeds every image and works offline. Choose a shot and use keys **1–4**. **Compare** reveals a draggable divider. **Difference** shows where pixels differ between the left choice and the selected treatment. Even a small colour change counts. **Play** moves both views together at eight saved frames per second. Open **Measurements & method** for the selected shot. **Save PNG** exports the selected frame at its native resolution.
+
+The [shot list](../tests/illustration-shots.json) is a local recipe for five views across three existing projects. For other scenes, pass your own JSON file as a third argument. This example uses a camera five metres south of a subject at the origin.
+
+```json
+[{"project":"myworld","title":"Window","eye":[0,5,1.6],"target":[0,0,1.2],"fov":48,"travel":0.5,"hour":16,"question":"Does the sill stay clear?"}]
+```
+
+Use a metric scene. Eye and target are in metres, FOV is vertical in degrees, and travel is the total lateral distance in metres. The heading stays fixed as the camera slides sideways. Set an optional revision, or use the latest. An explicit lighting object takes precedence over hour, then saved scene lighting and finally daylight. An optional probe names a placement whose boundary contrast matters. Keep the output directory separate from the project. Its four generated files are replaced on each run.
+
+The [runner](../tests/illustration-study.mjs) records the chosen snapshots and lighting in `shots.json`. Use that file as the third argument to repeat the run against the same projects. A changed snapshot ID stops the repeat. Save the original `metrics.json` before rerunning. Part annotations are separate from geometry revisions and may have changed. The middle frames form `contact.png`. These local files can contain private scenes and placement IDs.
+
+| Column | Available inputs | What to compare |
+|---|---|---|
+| A · Original | Existing lighting and single-sample raycast at 448 × 280 | Starting image and warm render time |
+| B · Palette | Finished pixels alone | Stepped colour ramps and broad shadow shapes |
+| C · Depth | B plus distance, face direction, placement boundaries and projected cell scale | Selective contours, quieter distant detail and aerial perspective |
+| D · Voxel | C plus local cell positions, nearby occupancy and named parts | Anchored marks, shade in recesses and accents along selected part boundaries |
+
+Each of the 13 poses per shot uses the same scene, lighting, lens, resolution and nearest-neighbour display. The runner asserts byte equality of the control and the render collecting [surface data](../src/core/lighting.ts) before any [treatment](../src/core/illustration.ts). It warms the renderer and alternates the order of the two renders and filter passes. Times exclude encoding, the gallery and measurement. C and D share the same capture including the cell index. C ignores that index. The extra planes take 13 bytes per pixel. Peak resident memory is cumulative for the process, including scene data, earlier shots and generated images.
+
+**Interpretation.** Look at B against A for colour, C against B for legibility and D against C for the incremental effect of the local information. Several effects change together. C could be implemented on a surface mesh with scale metadata. D tests the convenience of data already available in Ash. A mesh could also carry attributes. This experiment cannot choose a modelling representation or prove that a player prefers an image.
+
+### First rendering results
+
+On 1 January 2027 the five shots were rendered twice on the local CPU. The second pass reused the world between consecutive shots of the same snapshot. The contact sheets matched byte for byte. Across all 65 warmed poses the median total times for A/B/C/D were 182/184/197/206 ms and 194/196/208/222 ms. Other work on the machine can shift timings. These figures describe a single-process experiment. Studio uses different scheduling and resolutions.
+
+| Shot | A ms | B ms | C ms | D ms | Visible geometry pixels changed by D vs C |
+|---|---:|---:|---:|---:|---:|
+| Louvre courtyard | 202 | 204 | 221 | 228 | 17.97% |
+| Living room | 203 | 205 | 222 | 233 | 8.65% |
+| Saint-Louis dome | 156 | 158 | 180 | 180 | 10.74% |
+| North entrance | 197 | 199 | 208 | 229 | 8.13% |
+| North façade at a distance | 152 | 154 | 164 | 171 | 1.52% |
+
+The table shows the second run. D spent 18–35 ms in the filter alone, B 2–3 ms. Captured surfaces used 1.56 MiB per frame. Peak process memory was 968 MiB in the second run. The gallery difference overlay counts the whole frame, including sky. The table counts only geometry hits across the track.
+
+**What appears useful.** The palette establishes most of the colour character. C separates the dome from the town and the drying rack from the floor. Across 21,082 visible boundary comparisons on the rack, mean absolute brightness contrast rose from 37.2 in A and 39.1 in B to 65.9 in C. D measured 65.7. This measures the contrast of visible edges. It cannot count rails lost between rays. D picks out recessed stone near the entrance, but also brings back texture on the figure and wall indoors. More changed pixels can mean more clutter.
+
+**Motion check.** Compare mean brightness for each local voxel face of the same placement visible in consecutive frames with at least four pixels in both. At the entrance, 0.01% of 60,592 matches jumped by at least 15 levels in C and 0.20% in D. Across the square the corresponding shares were 0.17% and 0.16%. Changes in projected coverage alone can affect this diagnostic. The small samples omit thin features and disappearing faces. Inspect playback as well.
+
+**Next decision.** Try C first as the candidate for finished images. Ask which of B, C or D a player would keep in each shot, before revealing timings. Test recess shading and marks independently on selected materials. Keep geometry inspection neutral. Before attempting live rendering, profile the underlying raycast and check subpixel coverage of rails and cornices.
+
+### Light and form
+
+**Player feedback.** Depth helped the city. Inside, the light broke into noisy bands. A change of paint on a wall should not earn a line. The sunlit lip of a desk, a shaded corner and the steps around a dome call for different strokes.
+
+Run from the experiment checkout. Open the new output's `index.html`. Use a separate directory to keep the first gallery available.
+
+```bash
+npm run study:render -- --relief "$HOME/ash/projects" "$HOME/ash/out/relief"
+```
+
+As before, an optional file after the output directory selects shots. The new `shots.json` records lighting, revisions and any measurement patches for repeat runs. For this comparison we reused the first study's saved light and snapshots with the new questions and wall patch. All 65 control PNGs matched the first study's Depth images byte for byte. The runner checks that changing the pigment preserves hit instance, local cell, face and depth for every pixel.
+
+| Key | Treatment | What changes | Median total at 448 × 280 |
+|---|---|---|---:|
+| A | Depth | Previous study C. Reduce the lit image to stepped ramps. | 236 ms |
+| B | Pigment | Blend 58% palette pigment with 42% authored colour before shading. Preserve continuous light, shadow tint and distance grading. Keep depth outlines. | 252 ms |
+| C | Lit edges | Replace the previous outline rules with bright or dark strokes on depth breaks and face turns. Emphasize every qualifying crease equally at a given scale. | 255 ms |
+| D | Form | Weaken strokes where the adjoining planes are short. Blend light and colour across small turns in one material. | 268 ms |
+
+**Reading the comparison.** A to B tests a colour pipeline as a whole. It changes palette strength and grading as well as order. The palette applies to the receiving surface's base colour (albedo). Ash still estimates indoor bounce from room reflectance and lamp energy. The experiment leaves that estimate and shadow tests alone. Background pixels still use the earlier palette. C adds a byte per pixel for the strength of visible direct sun, lamp light and emission, also collected for B and D. Bright paint alone cannot turn a shadow into a highlight. D looks up to four local cells along each adjoining face. Long exposed runs favour crisp corners, including a special check for thin straight lips. This is a scale-dependent guess. A little carved step can look like part of a curve.
+
+**The lamp.** A 120 × 75 patch of the wall starting at pixel (290, 55) showed a median of 8 distinct rounded brightness levels per frame in A and 92 in B through D. Among 231,465 horizontal and vertical neighbour pairs over 13 frames, 3,966 differed by at least 8 levels in A and none did in B through D. The runner checks placement, face direction and authored colour throughout the patch. This is a banding check on a smooth wall. It says little about textured surfaces.
+
+**Where to look next.** Compare C and D on the dome and the figure's shoulders. The checkerboard on curved surfaces is quieter in D, though steps remain. The drying rack exposes a cost. Its mean visible boundary contrast was 65.9 / 68.9 / 56.1 / 56.6 in A–D. The apartment's matched-face brightness jumps were 0.09% / 0.00% / 0.00% / 0.07%, rounded. Smoothing between visible neighbours can move with the camera. Try keeping a dark outside silhouette on narrow objects while reserving light-catching strokes for internal creases. Compare a model-space estimate of curvature for stability at different camera distances.
+
+These are CPU timings for the same 65 warmed poses, excluding encoding and display. Median filter times were 14 / 33 / 33 / 46 ms. The two renderers used to check geometry agreement coexist in the study process. Each treatment's total includes just its own render and filter. Playback is precomputed and gives no live frame-rate guarantee.
+
+### Line and volume
+
+**Question.** Can we strengthen the outline without tracing every voxel inside it? Study 03 reuses the same five camera tracks. The 65 Form controls matched study 02's D PNGs byte for byte. The [terrace](../tests/terrace.ts) adds two controls anyone can generate without saved projects. First the camera moves sideways under fixed light. Then only the sun azimuth changes. Play both and check the thin rail, the stripe painted on the cube, the column trim and the ball where it meets the ground.
+
+```bash
+npm run study:render -- --lines --stage
+npm run study:render -- --lines "$HOME/ash/projects" "$HOME/ash/out/lines"
+```
+
+Open `out/lines/index.html` under the selected checkout. Use separate output paths to keep both runs. The full run includes the terrace. An optional final argument accepts a pinned shot list as above. **Ink only** exposes the strokes D2 adds to Form. For legibility even highlight strokes appear dark on paper. Use Compare and Save PNG with this view as well.
+
+| Key | Treatment | Distinguishing choice | Median total | Rack edge contrast | Terrace brightness jumps |
+|---|---|---|---:|---:|---:|
+| D | Form | Study 02 control | 277 ms | 56.6 | 0.29% |
+| D1 | Silhouette | Strong one or two pixel strokes on outer and overlapping boundaries | 291 ms | 79.7 | 5.05% |
+| D2 | Hierarchy | Separate skyline, depth breaks, ground contact and strong folds. Taper on lit faces. | 293 ms | 78.4 | 1.19% |
+| D3 | Print | D2 plus grouped daylight tones, colour gathering over small turns and contact shade | 343 ms | 76.3 | 3.12% |
+
+**Reading the numbers.** The timings cover the 65 project frames and charge each treatment for the base render. The rack has 21,082 visible boundary comparisons. Terrace jumps use 2,434 face matches on the moving camera track. Do not mix in the rotating sun, which changes brightness intentionally. All four treatments preserved zero large steps in the lamp patch. D2 reduced jumps compared with D1 on the terrace and the apartment, but increased them slightly on the dome (0.53% to 0.58%). The plate and saved PNGs are excluded from timing.
+
+**What to take forward.** D2 recovers most of the thin-line contrast while staying close to D1 in cost. D3 gives the ball a softer interior, with higher cost and more motion sensitivity. Its contact shade estimates how much nearby visible geometry rises above the receiving plane, up to 38 cm away. Hidden neighbours cannot contribute. The added linework uses placement and geometry. Semantic groups remain untested. D2 is the provisional baseline for distance.
+
+### Distance, colour and motion
+
+**Question.** How much of the city disappears at the walk camera's draw limit? Can the rendering suggest depth without erasing the skyline, and can it quiet distant movement without losing the character of the roofs?
+
+```bash
+npm run study:render -- --distance "$HOME/ash/projects" "$HOME/ash/out/distance"
+```
+
+Open `index.html` in the output directory. Start with **Long avenue**, A against B. Scrub through the gap where the cathedral should be. Then compare B and C above the square. For C against D, play the Louvre and look at the far windows. The [four tracks](../tests/distance-shots.json) use a fixed heading and lens per track. Each frame has one sample per pixel at 448 × 280. The 52 poses use the same D2 line style. Only A shares Studio's 300 m limit. Studio itself still uses its existing renderer.
+
+| Key | Treatment | What changes | Median CPU total |
+|---|---|---|---:|
+| A | 300 m | D2, short rays | 268 ms |
+| B | 1,600 m | D2, longer rays with the same atmospheric wash | 341 ms |
+| C | Air | Replace the extra 45–255 m wash with warm nearby highlights, cooler layers and a fade into the rendered sky | 381 ms |
+| D | Layers | Same colour as C. Reduce small variations within nearby depth ranges beyond 72 m. | 417 ms |
+
+**Distance.** On each pose the runner verifies that every short-ray hit retains the same placement and cell at long range. The table counts the percentage of all pixels that hit geometry beyond each distance, averaged over 13 frames. A hit can fade into the sky. This counts geometry available to draw, independent of how visible it becomes. The prior gallery used a 500 m limit.
+
+| Track | Beyond 300 m | Beyond 500 m | Large brightness changes C → D |
+|---|---:|---:|---:|
+| Over the square | 32.06% | 16.77% | 8.68% → 5.77% |
+| Dome & skyline | 7.97% | 4.80% | 12.89% → 10.53% |
+| Long avenue | 20.62% | 10.98% | 3.79% → 3.01% |
+| Louvre wings | 9.46% | 3.95% | 7.69% → 5.87% |
+
+**Motion.** Individual distant cells often project to less than one pixel. For each visible point beyond 140 m, project it onto the preceding frame using the known lateral camera travel. Keep the nearest pixel if its placement matches and its depth differs by at most 1.8%. Count brightness changes of at least 12 on a 0–255 scale for C and D on the same samples. The runner also checks that D preserves C within 72 m. [Measurement code](../tests/distance-study.mjs).
+
+**Interpretation.** Grouping helps on all four short tracks, with softer windows as the tradeoff. This measure still includes changes in coverage and missed matches. It can reward excessive blur. The daylight palette is tuned for these outdoor shots. The last part of the fade reaches the sky at 1,100 m. Empty space beyond the modeled terrain stays empty. Both C and D still trace the long rays at full resolution. The study answers an art direction question. It provides no live speedup.
+
+**Next engineering test.** Compare full rays with a lower-resolution distant pass or a cached, simplified representation of far blocks. Keep near geometry, editing and picking exact. Check the same tracks for missing landmarks, moving seams and abrupt transitions, along with median and slow-frame costs.
+
+### Contour colour
+
+**Player choice.** D3 Print felt more cohesive than D2 Hierarchy. D Layers was the preferred distance treatment. The next question came from tree crowns. Could their outline resemble the shaded side of the leaves, with more definition where two dark crowns meet?
+
+```bash
+npm run study:render -- --contours "$HOME/ash/projects" "$HOME/ash/out/contours"
+```
+
+Open `index.html`. Use **3× detail** on Plane trees, then **Compare** to slide between A and D. Click a detail in the unsplit image to centre the zoom there. Try In the shade next. Play Moving sun to see the response to changing light with the camera fixed. Save PNG always exports the full right image.
+
+**Design.** The [five shots](../tests/contour-shots.json) use the same D3 stroke locations and 1,600 m draw distance in each treatment. Daylight views use D Layers with its colour grade phased in from 42 to 128 m, avoiding a second warm tint on foreground objects. The apartment retains its existing indoor lighting. The 26 control images for the terrace and apartment matched D3 in study 03 byte for byte. Timings include the shared work and selected passes, measured across 65 poses at 448 × 280.
+
+| Key | Stroke colour | Stroke opacity | Median CPU total | Lit tree contrast | Shaded tree contrast | Rack contrast |
+|---|---|---|---:|---:|---:|---:|
+| A · Print | Original | Original | 368 ms | 114.1 | 86.6 | 76.3 |
+| B · Pigment | Adapted | Original | 378 ms | 94.1 | 72.7 | 76.0 |
+| C · Weight | Original | Adapted | 377 ms | 102.0 | 84.6 | 76.2 |
+| D · Both | Adapted | Adapted | 378 ms | 88.8 | 73.4 | 76.0 |
+
+**How it works.** The [contour pass](../src/core/contours.ts) estimates a shaded swatch from the voxel’s pigment, sky fill and local lit colour. Direct light can lift the line and reduce its opacity. The swatch is an artistic estimate. It needs no additional shadow rays. At a silhouette only one face may be visible, so the pass checks for extended planes meeting in the underlying voxel grid. It preserves crease accents and favours stronger ink at corners, on sparse rods and across similarly coloured overlapping forms. No tree or building labels are needed.
+
+**Reading the numbers.** The contrast probes cover each entire placement, including the trunk and overlapping silhouettes. Reduced contrast is desirable for some edges only. D retained the wall gradient and most of the rack contrast. On Plane trees the share of matched faces with large brightness jumps fell from 0.76% to 0.45%. On the dome it fell from 0.86% to 0.58%. These are motion diagnostics, not preference scores. The estimates depend on local cell counts and projected scale. Compare more densities and lighting conditions before adopting them for live use.
