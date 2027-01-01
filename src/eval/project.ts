@@ -76,6 +76,8 @@ function history(root: string, store: ReturnType<typeof ProjectStore.readOnly>) 
   return [...buckets.values()].map(runs => {
     const first = runs[0];
     const calls = runs.flatMap(r => r.modelCalls ?? []);
+    const liveRuns=runs.filter(r=>r.progressEnabled);
+    const structured=liveRuns.flatMap(r=>r.updates?.filter(u=>u.toolIndex!==undefined)??[]);
     const tools = runs.flatMap(r => r.toolCalls);
     const resources=runs.flatMap(r=>r.resources?[r.resources]:[]);
     const complete=resources.filter(r=>r.calls===r.reported && r.calls>0);
@@ -112,6 +114,8 @@ function history(root: string, store: ReturnType<typeof ProjectStore.readOnly>) 
         uncachedWithoutRewrite:first.imagePolicy?metric(calls.filter(c=>!c.imagesRewritten).map(c=>c.usage?.prompt_cache_miss_tokens)):undefined,
         uncachedAfterRewrite:metric(calls.filter(c=>c.imagesRewritten).map(c=>c.usage?.prompt_cache_miss_tokens))},
       publicUpdates:runs.reduce((n,r)=>n+(r.updates?.length??0),0),
+      progress:{enabledRuns:liveRuns.length,withStructuredUpdates:liveRuns.filter(r=>r.updates?.some(u=>u.toolIndex!==undefined)).length,
+        structuredUpdates:structured.length,firstUpdateCall:metric(liveRuns.map(r=>r.updates?.[0]?.call))},
       playerStops:runs.filter(r=>r.interrupted).length,
       guidance:runs.reduce((n,r)=>n+(r.guidance?.length??0),0),
       guidanceDelivered:runs.reduce((n,r)=>n+(r.guidance?.filter(g=>g.state==="delivered").length??0),0),

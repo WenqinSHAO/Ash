@@ -291,7 +291,7 @@ test("Stop during the report cannot undo a saved proposal",async t=>{
 
 test("guidance between tools preserves completed work and pairs skipped calls before asking again",async t=>{
   const store=project(t),live=new LiveBuild(true,()=>{});
-  const agent=script([build,place,submit],[place,submit],"Ready");
+  const agent=script([build,tool(place.name,{...place.args,progress:"This edit was skipped."}),submit],[place,submit],"Ready");
   const chat=agent.client.chat;
   agent.client.chat=async(messages,tools)=>{
     const reply=await chat(messages,tools);
@@ -336,4 +336,91 @@ test("direct Hybrid can repair a failed submission before closing",linux,async t
   assert.ok(result.proposalId);
   assert.equal(result.answer,"Cube ready");
   assert.equal(agent.seen.length,2);
+});
+
+test("live progress stays with the correct preview and never changes the dispatched args",async t=>{
+  const store=project(t),live=new LiveBuild(true,()=>{});
+  const first="The sketch bends here. I’ll compare the front.";
+  const next="I can’t tell how far back the curve goes.";
+  const view={view:"front",of:"draft"};
+  const agent=script([build,place],[tool("render_view",{...view,progress:first})],
+    [tool("query_scene",{progress:next}),tool("query_scene",{progress:next})],[submit],"Ready");
+  const chat=agent.client.chat;
+  let menu:OpenAITool[]=[];
+  agent.client.chat=async(messages,tools)=>{
+    if(!menu.length)menu=tools as OpenAITool[];
+    const reply=await chat(messages,tools);
+    if(agent.seen.length===2)reply.content="UPDATE: This legacy update must not win.";
+    return reply;
+  };
+  const result=await runAgentTurn({store,live,userText:"Build a cube",client:agent.client});
+  assert.ok(result.proposalId);
+  const schema=(name:string)=>menu.find(t=>t.function.name===name)!.function.parameters;
+  assert.ok(Object.hasOwn(schema("render_view").properties as object,"progress"));
+  assert(!(schema("render_view").required as string[]|undefined)?.includes("progress"));
+  assert(!("progress" in (schema("submit_proposal").properties as object)));
+  assert.match(String(agent.seen[0][0].content),/sketch or reference/);
+  assert.deepEqual(result.run.toolCalls[2].arguments,view);
+  assert.equal(result.run.toolCalls[2].error,undefined);
+  assert.equal(live.preview?.caption,first);
+  assert.equal(live.caption,next);
+  assert.deepEqual(result.run.updates,[{call:2,toolIndex:3,text:first},{call:3,toolIndex:4,text:next}]);
+  const report=evaluateProject(store.root,true).history![0];
+  assert.equal(report.progress.enabledRuns,1);
+  assert.equal(report.progress.structuredUpdates,2);
+  assert.equal(report.progress.firstUpdateCall.median,2);
+});
+
+test("ignored progress is silent and varying captions cannot bypass the retry stop",linux,async t=>{
+  const live=new LiveBuild(true,()=>{});
+  const fail=(progress:unknown)=>[tool("bash",{command:"exit 2",progress})];
+  const agent=script(fail("Line one\nLine two"),fail({text:"Hidden"}),fail("x".repeat(221)));
+  const result=await runAgentTurn({store:project(t),...hybrid,live,userText:"Test a cube",client:agent.client});
+  assert.equal(result.run.resources?.stop,"repeated-failure");
+  assert.equal(result.run.updates,undefined);
+  for(const action of result.run.toolCalls)assert.deepEqual(action.arguments,{command:"exit 2"});
+});
+
+test("live progress only comes from dispatched calls and does not leak into non-live schemas",async t=>{
+  const live=new LiveBuild(true,()=>{});
+  const agent=script([build,place,submit,tool("render_view",{progress:"Skipped."})],"Ready");
+  const result=await runAgentTurn({store:project(t),live,userText:"Build a cube",client:agent.client});
+  assert.ok(result.proposalId);
+  assert.equal(result.run.updates,undefined);
+  const offline=script("Ready");
+  let schema="";
+  const chat=offline.client.chat;
+  offline.client.chat=async(messages,tools)=>{schema=JSON.stringify(tools);return chat(messages,tools)};
+  await runAgentTurn({store:project(t),userText:"Describe the scene",client:offline.client});
+  assert.doesNotMatch(schema,/"progress":/);
+});
+
+test("the latest hint survives silent views, ordinary actions and guidance until replaced",async t=>{
+  const store=project(t),live=new LiveBuild(true,()=>{});
+  const assumption="I’ve mirrored the left outline because the right side is missing.";
+  const check="Checking the depth from above.";
+  const sketch=prepareSketch({frame:encodePng(makeImage(256,256,0xffeeeeee)).toString("base64"),
+    strokes:[[[100,500],[500,100]]]}, {width:256,height:256},store.snapshotId(),"accepted");
+  const agent=script([build,place],[tool("render_view",{view:"front",progress:assumption})],
+    [tool("render_view",{view:"top"}),tool("query_scene",{})],
+    [tool("render_view",{view:"top",progress:check})],[submit],"Ready");
+  const chat=agent.client.chat;
+  const hints:string[]=[];
+  agent.client.chat=async(messages,tools)=>{
+    hints.push(live.caption);
+    if(hints.length===4)assert.equal(live.preview?.caption,undefined);
+    return chat(messages,tools);
+  };
+  const result=await runAgentTurn({store,live,userText:"Build a cube",sketch,client:agent.client,
+    onActivity(entry){
+      if(entry.kind==="tool" && entry.label==="query_scene")live.enqueue("side","Keep the back flat.");
+    }});
+  assert.ok(result.proposalId);
+  assert.equal(live.guidance[0].state,"delivered");
+  assert.match(JSON.stringify(agent.seen[0]),/first inspection call/);
+  assert.deepEqual(hints,["","",assumption,assumption,check,check]);
+  assert.equal(live.caption,check);
+  assert.equal(live.preview?.index,6);
+  assert.equal(live.preview?.caption,check);
+  assert.deepEqual(result.run.updates?.map(u=>u.toolIndex),[3,6]);
 });

@@ -529,7 +529,9 @@
   .live-build summary { font-size:12px; color:var(--muted); cursor:pointer; }
   .build-image { display:flex; text-align:left; align-items:center; gap:9px; padding:4px; font-size:11px; }
   .build-image img { width:42%; height:76px; object-fit:contain; image-rendering:pixelated; background:#1b1b19; }
+  .build-image .frame-caption:not(:empty) { display:block; font-size:12px; line-height:1.4; margin-top:5px; overflow-wrap:anywhere; font-weight:normal; }
   #buildZoom { padding:10px; border:1px solid var(--line); background:#1b1b19; }
+  #buildZoomCaption { margin:8px auto 0; color:#efe9dc; max-width:min(64ch,80vw); line-height:1.45; overflow-wrap:anywhere; }
   #buildZoom::backdrop { background:#0009; }
   #buildZoom canvas { display:block; max-width:85vw; max-height:77vh; image-rendering:pixelated; margin:8px auto 0; }
   #buildDock header,#guideRow { display:flex; align-items:center; gap:6px; justify-content:space-between; }
@@ -984,6 +986,7 @@
 <dialog id="buildZoom" aria-label="Build preview">
   <form method="dialog"><button>Close preview</button></form>
   <canvas></canvas>
+  <div id="buildZoomCaption"></div>
 </dialog>
 <dialog id="stepEditor" aria-labelledby="stepHeading">
   <form id="stepForm">

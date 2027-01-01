@@ -14,7 +14,7 @@ This page is the active queue. The [Studio guide](README.md) describes available
 
 ## Watching Ash work
 
-**First version available.** [Scene chat](README.md#while-ash-is-working) has an expandable preview and activity list. Direct DeepSeek can add a public sentence alongside a tool request. Test how often this happens in ordinary builds before introducing reminders. The app supplies factual labels in the meantime. [Use the inspected camera at review](#show-the-player-what-ash-checked) next. A local PNG can illustrate progress. Recreating an interactive view also needs the camera, lens, framing and draft identity.
+**Available in [Scene chat](README.md#while-ash-is-working).** Direct DeepSeek can attach an optional public comment to a tool call. A preview keeps its own comment while work moves on. The app supplies factual labels between updates. Follow the [sketch check](docs/EXPERIMENTS.md#live-sketch-commentary) with ordinary builds. Does Ash surface a consequential assumption early enough for the player to steer? [Use the inspected camera at review](#show-the-player-what-ash-checked) next. A local PNG can illustrate progress. Recreating an interactive view also needs the camera, lens, framing and draft identity.
 
 Compare tools alone, event labels and occasional builder captions on the same recorded milestones. Ask when a player noticed a planted wrong turn and what they would change. In live trials count misleading updates, distractions, calls, added output, time until a useful view and work spent after a correction. Keep [offline replay](CORE_CONTRACT.md#replay-a-run) as a diagnostic.
 

@@ -16,7 +16,8 @@ const models = ["red", "blue"];
 let releaseBuild;
 const building=new Promise(resolve=>{releaseBuild=resolve});
 const turns = [
-  [["render_view",{of:"base",view:"top"}],["wait",{}]],
+  [["render_view",{of:"base",view:"top",progress:"Checking the floor."}],
+   ["query_scene",{progress:"The sketch leaves the doorway width unclear."}],["wait",{}]],
   [["revise_mark",{label:"Stone floor",shape:"box",points:[[220,200],[600,620]]}]],
   [
     ["render_view",{of:"base",view:"top",focus:{kind:"instances",instanceIds:["floor"]}}],
@@ -156,10 +157,12 @@ try {
   // Save a link during an in-flight build, then review an Ash suggestion.
   await run("chatInput.value='Check the scene';chatInput.dispatchEvent(new Event('input'));sendBtn.click()");
   await until("agentBackend.disabled && !briefBtn.disabled && !attachBtn.disabled");
-  await until("!buildDock.hidden && messages.innerText.includes('Checking the floor.') && messages.querySelector('.build-image img')?.naturalWidth>0");
+  await until("!buildDock.hidden && messages.querySelector('.frame-caption')?.innerText==='Checking the floor.' && messages.querySelector('.build-image img')?.naturalWidth>0");
+  assert.match(await run("messages.querySelector('.build-caption').innerText"),/doorway width unclear/);
   assert(await run("!messages.querySelector('.live-build details').open"));
   await click(".build-image");
   await until("buildZoom.open && buildZoom.querySelector('canvas').width>0");
+  assert.equal(await run("buildZoomCaption.innerText"),"Accepted scene — Checking the floor.");
   await click("#buildZoom button");
   await run("buildNote.value='Protect the floor';buildNote.dispatchEvent(new Event('input'));guideBuild.click()");
   await until("messages.innerText.includes('Queued') && !buildNote.value");

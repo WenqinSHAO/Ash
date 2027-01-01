@@ -1,4 +1,5 @@
 import {compactImages,savedRenderPath,type ImagePolicy} from "./image-window.ts";
+import {progressPrompt,withProgress} from "./live-build.ts";
 import {CodingWorkspace, codingTools} from "./coding-workspace.ts";
 import {capturePhotos,namePhotoPlaces,photoEstimates,photoContext,type PhotoNote} from "./photos.ts";
 import {mapRuntime} from "./maps.ts";
@@ -950,6 +951,7 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
         proposalId:sketch.proposalId,reviewChangeIds:sketch.reviewChangeIds})+
       ". Current accepted snapshot: "+baseSnapshot+". This saved frame can differ from the current scene and viewport. "+
       "Compare silhouettes from the original angle. Never transfer pixel positions to a different view.";
+    if(live && !client.nativeTools)sketchText+="\nGive the player a chance to correct your interpretation. On your first inspection call, use progress for a plain-language reading of the orange stroke and the most important assumption it leaves open.";
     prompt+="\n"+sketchText;
     sizes.contextBytes=Buffer.byteLength(prompt);
   }
@@ -974,7 +976,8 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
   if(!inspecting && !opts.studyWindow)systemPrompt+="\nDistinguish future preferences from the requested edit. Use remember_instruction for explicit ongoing rules when available. They constrain future work and do not authorize retroactive changes. For a placement-only request, preserve existing appearance and shared models. Report any conflict instead of expanding the scope.";
   if (stepPlan) systemPrompt = coding ? systemPrompt+" Only execute this approved step. Use read_artifact for relevant past findings. If necessary, call refine_step alone before edits to split this step. Keep later steps for user approval." : buildStepSystemPrompt(systemPrompt);
   if(stepPlan && !splitMode && !coding?.sdk)systemPrompt+="\nCheck prerequisites before editing. If required evidence is missing, even if an old completion check says to stop, call finish_step alone with status blocked and request the missing input. Do not substitute guesses for required evidence. For a completed read-only step call finish_step alone with status done and evidence. For edits use submit_proposal.";
-  if(live && !client.nativeTools)systemPrompt+="\nAt a meaningful milestone or change of approach, you may include ONE public line alongside your tool calls: UPDATE: <short sentence for the player about a visible finding or intended check, in their language>. Skip routine calls. No private reasoning, code or paths. Follow later player guidance within the current scope.";
+  const narrator=live && !client.nativeTools ? live : undefined;
+  if(narrator)systemPrompt+="\n"+progressPrompt;
   const priorId=resumeRunId ?? opts.resumeScene?.runId;
   const prior=priorId ? store.getRun(priorId) : undefined;
   const priorGuidance=[...(prior?.priorGuidance??[]),...(prior?.guidance??[]).filter(g=>g.state==="delivered").map(g=>g.text)];
@@ -1018,6 +1021,7 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
     properties.summary={type:"string",maxLength:4000,description:"Final player-facing reply. Be concise and explicit about remaining gaps."};
   }
 
+  if(narrator)tools=withProgress(tools);
   const trace={previous:new WeakSet<ModelMessage>(),delivered:session.deliveredRenders};
   if(opts.studyWindow && (!coding || coding.mode!=="hybrid" || client.nativeTools || !skipPlan))
     throw Error("Session study requires a direct Hybrid task with no plan.");
@@ -1038,8 +1042,9 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
   }
   if (splitMode) switchToSplit();
 
-  const planningTools = buildToolSchemas(false, true);
+  let planningTools = buildToolSchemas(false, true);
   if(maps)planningTools.push(...geographicTools(false).filter(t=>t.function.name==="query_map"));
+  if(narrator)planningTools=withProgress(planningTools);
   const userMessageText =
     stepPlan && stepSub ? `${splitMode ? "Split" : "Run"} plan step ${stepSub.label ?? stepIndex + 1}/${milestoneCount(stepPlan)} · ${stepSub.title}` : opts.userText;
   const userMessage: ChatMessage = {
@@ -1157,8 +1162,9 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
   // Optional flight recording of already verified workspace previews. Never
   // copy reference uploads, or make recording a condition for a successful tool.
   let previewBytes=0;
-  const executeToolCall = async (tc: ToolCall, targetMessages: ModelMessage[], batchSize:number): Promise<ToolResult> => {
+  const executeToolCall = async (tc: ToolCall, targetMessages: ModelMessage[], batchSize:number,legacyUpdate:string): Promise<ToolResult> => {
     const name = tc.function.name;
+    let caption:string|undefined;
     const rawArgs = tc.function.arguments;
     const t0 = Date.now();
     const blocked = budgetError(name);
@@ -1192,6 +1198,12 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
     } else {
       try {
         argsObj = parseArgs(rawArgs);
+        // Only publish after guidance, cancellation and dispatch checks. The
+        // original model exchange stays intact, but execution and retry
+        // accounting see only operational arguments.
+        const progress=narrator?.progress(name,argsObj,legacyUpdate,modelCalls.length,recordedCalls.length+1);
+        caption=progress?.line;
+        if(progress?.changed)emit("info","Ash",progress.line);
         recordArgs = argsObj;
         if (window && name==="handoff" && !session.submitted) {
           result=window.handoff(argsObj.note,batchSize);
@@ -1285,7 +1297,7 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
       if(live && !result.error && (name==="render_view" || name==="view_image")){
         const label=name==="view_image" ? "Workspace preview" :
           argsObj?.of==="base" ? "Accepted scene" : (argsObj?.of==="object" || argsObj?.objectId) ? "Model" : "Draft";
-        live.image(record.index,label,result.imageDataUrl);
+        live.image(record.index,label,result.imageDataUrl,caption);
       }
       if (process.env.ASH_RECORD_PREVIEWS==="1" && name==="view_image" &&
           typeof argsObj?.file==="string" && !argsObj.file.startsWith("/scene/") &&
@@ -1513,10 +1525,6 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
       emit("info","Rechecking with new guidance");
       continue;
     }
-    if(calls.length && live){
-      const update=live.update(reply.content ?? "",modelCalls.length);
-      if(update)emit("info","Ash",update);
-    }
     if (calls.length === 0) {
       if (splitMode || (stepPlan && recordedCalls.at(-1)?.name==="refine_step")) {
         error = "No valid split returned. The original step remains available.";
@@ -1594,7 +1602,7 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
       if (!inspecting && !stepPlan && !skipPlan && tc.function.name === "plan_tasks") {
         await handlePlanToolCall(tc, normalized.length);
       } else {
-        await executeToolCall(tc, messages,normalized.length);
+        await executeToolCall(tc, messages,normalized.length,tc===normalized[0] ? reply.content ?? "" : "");
       }
       if(live && (session.submitted || planCreatedId || stepOutcome || refinement))live.canGuide=false;
       if(live?.stopping)break work;
@@ -1754,6 +1762,7 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
     ...liveRecord,
     ...(priorGuidance.length?{priorGuidance}:{}),
     ...(live?.updates.length?{updates:live.updates}:{}),
+    ...(narrator?{progressEnabled:true}:{}),
     baseSnapshot,
     ...(coding ? {codingWorkspace:coding.mode,gitBefore,gitAfter:await coding.head()} : {}),
     ...(window?.events.length ? {contextRenewals:window.events.map(({afterCall,reason,draft})=>({afterCall,reason,draft}))} : {}),

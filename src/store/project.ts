@@ -120,7 +120,8 @@ export interface RunRecord {
   interrupted?:boolean;
   guidance?:import("../agent/live-build.ts").Guidance[];
   priorGuidance?:string[];
-  updates?:{call:number;text:string}[];
+  updates?:import("../agent/live-build.ts").PublicUpdate[];
+  progressEnabled?:boolean;
   contextRenewals?:{afterCall:number;reason:"pressure"|"recovery"|"voluntary";draft:boolean}[];
   baseSnapshot?:string;
   codingWorkspace?:boolean | "sdk" | "hybrid";

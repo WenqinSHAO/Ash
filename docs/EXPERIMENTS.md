@@ -159,3 +159,21 @@ The following offline audit reads local run records, selecting direct Hybrid Fla
 ASH_AFTER=2026-12-31T00:00:00Z ASH_BEFORE=2027-01-01T09:30:00Z \
   node tests/preview-replay.mjs projects/saint-louis projects/louvre-square
 ```
+
+## Live sketch commentary
+
+`DEEPSEEK_API_KEY="$DS_API_KEY" node tests/live-progress-bench.mjs --live` runs two paid direct Flash builds in separate disposable Hybrid projects. Each allows up to 24 replies and two minutes. Both start with a box roof on the same tower, use the same request and ask for front and side checks. One orange sketch traces the whole front silhouette. The other stops at the crown. Neither specifies the depth. The runner prints public updates alongside the corresponding tool and the final answer, then removes the projects.
+
+Check whether Ash names the mismatch before editing, identifies an inference about the missing side or depth, and distinguishes intended checks from observed results. Check for repetitive captions and unsupported claims as well. A saved proposal alone establishes none of these. This checks adoption and phrasing on two examples, without a control for modelling quality.
+
+**1 January 2027.** Three iterations of the prompt, one attempt per sketch each. All six builds produced proposals and used structured updates. Each cell below gives the number of comments and the model call when the first one appeared.
+
+| Prompt | Full outline | Left half only |
+|---|---|---|
+| Optional public update | 3, call 5 of 20 | 1, call 12 of 17 |
+| Ask for interpretation before edits and caption the view | 3, call 6 of 14 | 6, call 12 of 16 |
+| Also remind beside the sketch | 3, call 6 of 7 | 2, call 12 of 16 |
+
+The first half-outline build disclosed its symmetry assumption only in the final answer. The next two mentioned it during the build, once before staging the object and once at staging. Both had already spent eleven model calls. One complete-outline build reported that its first pass was too narrow. These are model reports. The experiment did not independently verify them or establish a causal effect of the wording.
+
+Several angles in one batch sometimes produced three comments between browser polls. We subsequently asked for one shared check on the last preview. That wording still needs a live comparison. The card keeps the latest hint until replaced, with earlier comments in Activity. Check how early the player can actually intervene on longer builds.

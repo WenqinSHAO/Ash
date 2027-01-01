@@ -81,7 +81,7 @@ export function liveStudio({state,fetchJson,toast,refreshState}) {
     const el=document.createElement("div");
     el.className="activity live-build";
     el.innerHTML='<div class="activity-title"><span class="spinner"></span><strong></strong><time></time></div>'+
-      '<div class="build-caption" aria-live="polite"></div><button class="build-image" type="button" hidden><img alt=""><span></span></button>'+
+      '<div class="build-caption" aria-live="polite"></div><button class="build-image" type="button" hidden><img alt=""><span><span class="frame-label"></span><span class="frame-caption"></span></span></button>'+
       '<div class="build-notes"></div><details><summary></summary><ul></ul></details>';
     const details=el.querySelector("details");
     details.open=expandedRun===run.id;
@@ -93,6 +93,7 @@ export function liveStudio({state,fetchJson,toast,refreshState}) {
       const canvas=$("buildZoom").querySelector("canvas");
       canvas.width=image.naturalWidth;canvas.height=image.naturalHeight;
       canvas.getContext("2d").drawImage(image,0,0);
+      $("buildZoomCaption").textContent=image.alt;
       $("buildZoom").showModal();
     };
     paint(el,run);
@@ -105,12 +106,16 @@ export function liveStudio({state,fetchJson,toast,refreshState}) {
     el.querySelector("time").textContent=Math.floor(age/60)+"m "+age%60+"s";
     el.querySelector("strong").textContent=live.stopping?"Stopping…":live.phase;
     const caption=el.querySelector(".build-caption");
-    const line=live.caption || live.lastAction;
+    const line=live.caption ? "Ash · "+live.caption : live.lastAction;
     if(caption.textContent!==line)caption.textContent=line;
     const preview=live.preview, button=el.querySelector(".build-image");
     if(preview){
       const image=button.querySelector("img");
-      button.querySelector("span").textContent=preview.label+" · "+(preview.stale?"Before latest edits":"Enlarge");
+      const label=preview.label+(preview.stale?" · Before latest edits":"");
+      button.querySelector(".frame-label").textContent=label+" · Enlarge";
+      // When work moves on, keep the old frame's own explanation beside it.
+      button.querySelector(".frame-caption").textContent=preview.caption && preview.caption!==live.caption ? preview.caption : "";
+      image.alt=preview.caption?label+" — "+preview.caption:label;
       if(image.dataset.index!==String(preview.index)){
         button.hidden=true;
         image.dataset.index=preview.index;
