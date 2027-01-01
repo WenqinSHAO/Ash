@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ASH / 窗边那盏灯 · 分镜 01</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--bg:#141520;--paper:#fff1d6;--ink:#bbbccc;--line:#393946;--gold:#ffb373;--slate:#222431}
+body{margin:0 auto;width:min(1440px,94%);padding:21px 0 32px;background:var(--bg);color:var(--paper);font:15px/1.6 sans-serif}
+header,footer,.row{display:flex;justify-content:space-between;align-items:center;gap:12px}
+header{margin-bottom:18px;border-bottom:1px solid var(--line);padding-bottom:14px}
+h1,h2,p{margin:0}h1{font-size:21px}h2{font-size:clamp(24px,2.4vw,36px);line-height:1.35}
+small,.mono,button{font:13px/1.4 monospace;letter-spacing:.03em}
+small,.mono,footer{color:var(--ink)}b,em{font-style:normal;color:var(--gold)}
+button{cursor:pointer;color:var(--paper);background:var(--slate);border:1px solid var(--line);padding:7px 12px}
+button:hover,button[aria-current=true],button:focus-visible{border-color:var(--gold);color:var(--gold)}
+main{display:grid;grid-template-columns: minmax(0,1.98fr) minmax(300px,1fr);gap:clamp(18px,2.5vw,36px)}
+#screen{position:relative;aspect-ratio:16/9;background:#171728;overflow:hidden}
+img{image-rendering:pixelated;display:block;width:100%;aspect-ratio:16/9}
+#screen canvas{position:absolute;inset:0;width:100%;height:100%;image-rendering:pixelated}
+#screen #brand{width:9%;position:absolute;top:31%;left:33%}
+#brand svg{display:block;width:100%}
+[hidden]{display:none!important}
+#info{margin-top:8px}#panel{display:grid;align-content:center;gap:14px}
+#panel p{color:#d6d6df}#move{font-weight:bold;font-size:16px;color:var(--gold)}
+#pose{line-height:1.9;border-top:1px solid var(--line);padding-top:10px;font-size:13px}
+#strip,#keys{display:flex;gap:5px;margin:12px 0 18px}
+#keys button,#strip button{padding:3px;flex:1;min-width:0}
+#keys button{max-width:170px}#keys img{margin-bottom:5px}
+#strip{margin-bottom:8px;display:grid;grid-template-columns:repeat(13,1fr)}
+#strip span{display:block;padding:4px 1px}#strip img{opacity:.72}#strip button:hover img,#strip [aria-current=true] img{opacity:1}
+#bar{display:flex;gap:2px;height:7px;margin:12px 0 16px}
+#bar i{display:block;background:var(--slate)}#bar i.active{background:var(--gold)}
+#score{border-left:2px solid var(--gold);padding-left:12px}
+footer{font-size:13px}
+@media(max-width:850px){main{grid-template-columns:100%}#strip{grid-template-columns:repeat(7,1fr)}header,footer{flex-wrap:wrap}#keys{overflow-x:auto}#keys button{min-width:80px}#panel{gap:9px}#info{font-size:12px;flex-wrap:wrap}#keys{margin-bottom:0}}
+</style>
+<header><div class="row"><b class="mono">ASH / 01</b><h1>窗边那盏灯</h1></div><small>分镜讨论稿　 30 s　 24 fps　 96 BPM　 16∶9</small></header>
+<main>
+<section>
+<div id="screen"><img id="still" alt=""><div id="brand" hidden><!--LOGO--></div><canvas id="type" width="384" height="216"></canvas></div>
+<div class="row mono" id="info"><span id="time"></span><span id="where"></span></div>
+<div id="keys"></div>
+</section>
+<section id="panel">
+<div class="row"><b id="num" class="mono"></b><div><button id="prev" aria-label="上一镜">←</button> <button id="next" aria-label="下一镜">→</button></div></div>
+<h2 id="title"></h2>
+<div id="move"></div>
+<p id="action"></p>
+<div id="pose" class="mono"></div>
+<div id="score"><small>配乐构想</small><p id="sound"></p></div>
+</section>
+</main>
+<div id="bar"></div><div id="strip"></div>
+<footer><span>← → 切镜　 ↑ ↓ 看镜内关键帧　 ·　示意文案与音乐均待定</span><span>坐标单位为米，焦距为 35 mm 等效。画面为 Ash 实景试拍。</span></footer>
+<script>
+const shots=/*SHOTS*/;
+const $=id=>document.getElementById(id),pad=n=>String(n).padStart(2,'0'),ctx=$('type').getContext('2d');
+const font={
+ A:'0e11111f111111',B:'1e11111e11111e',C:'0f10101010100f',D:'1e11111111111e',
+ E:'1f10101e10101f',F:'1f10101e101010',G:'0f10101711110e',H:'1111111f111111',
+ I:'0e04040404040e',J:'0702020212120c',K:'11121418141211',L:'1010101010101f',
+ M:'111b1515111111',N:'11191513111111',O:'0e11111111110e',P:'1e11111e101010',
+ Q:'0e11111115120d',R:'1e11111e141211',S:'0f10100e01011e',T:'1f040404040404',
+ U:'1111111111110e',V:'11111111110a04',W:'11111115151b11',X:'11110a040a1111',
+ Y:'11110a04040404',Z:'1f01020408101f','0':'0e11131519110e','1':'040c040404040e',
+ '2':'0e11010204081f','3':'1e01010e01011e','4':'02060a121f0202','5':'1f10101e01011e',
+ '6':'0e10101e11110e','7':'1f010204080808','8':'0e11110e11110e','9':'0e11110f01010e',
+ '.':'00000000000606',',':'00000000000604','>':'00100804081000'
+};
+function ink(text,x,y,z=1,color='#fff1ce'){
+ ctx.fillStyle=color;
+ for(const c of text){
+  const glyph=font[c];
+  if(glyph)for(let j=0;j<7;j++)for(let k=0;k<5;k++)if(parseInt(glyph.slice(2*j,2*j+2),16)&(16>>k))ctx.fillRect(x+k*z,y+j*z,z,z);
+  x+=6*z;
+ }
+}
+const url=f=>'data:image/png;base64,'+f.img;
+const places={S:'Saint-Louis',L:'Louvre',A:'Appartment',X:'ASH'};
+const end=shots.at(-1);
+end.frames=[{frame:660},{frame:675}];
+let i=0,k=0;
+function choose(n,j=0){
+ i=(n+shots.length)%shots.length;
+ const s=shots[i],fs=s.frames;
+ k=(j+fs.length)%fs.length;
+ const f=fs[k],logo=s.scene==='X';
+ $('still').hidden=!f.img;
+ if(f.img)$('still').src=url(f);
+ $('brand').hidden=!logo;
+ ctx.clearRect(0,0,384,216);
+ if(logo){
+  ink('ASH',173,71,4);
+  if(k)ink('BUILD WHAT YOU REMEMBER.',120,129,1,'#ffb373');
+ }else if(i===0&&f.frame<45){
+  ctx.fillStyle='#141520e8';ctx.fillRect(14,183,228,20);
+  ink('>',21,189,1,'#ffb373');ink('CURTAINS AND A LAMP BY THE WINDOW.',29,189);
+ }else if(i===9){
+  ctx.fillStyle='#141520e8';ctx.fillRect(14,14,41,17);
+  ink('R'+String(f.rev).padStart(3,'0'),22,19);
+ }
+ $('time').textContent=(f.frame/24).toFixed(3)+' s   /   F'+String(f.frame).padStart(3,'0');
+ const m=Math.round(f.hour*60);
+ $('where').textContent=places[s.scene]+(logo?'':'  ·  R'+f.rev+'  ·  '+pad(Math.floor(m/60))+':'+pad(m%60)+'  ·  '+f.mm.toFixed(1)+' mm');
+ $('num').textContent=pad(i+1)+'   /   '+s.start/24+' – '+s.end/24+' s';
+ for(const key of ['title','move','action','sound'])$(key).textContent=s[key];
+ const xyz=v=>v.map(x=>+x.toFixed(2)).join(', ');
+ $('pose').innerHTML=logo?'ASH　·　把记得的地方搭出来。':'机位　['+xyz(f.eye)+']<br>看向　['+xyz(f.target)+']<br>朝向　'+f.yaw.toFixed(1)+'°　俯仰 '+f.pitch.toFixed(1)+'°<br>镜头　<b>'+s.poses[0][3]+' → '+s.poses.at(-1)[3]+' mm</b>　垂直视角 '+f.fov.toFixed(1)+'°';
+ $('keys').replaceChildren(...fs.map((a,l)=>{
+  const b=document.createElement('button');
+  b.innerHTML=(a.img?'<img alt="" src="'+url(a)+'">':'')+(a.frame/24).toFixed(2)+' s';
+  b.onclick=()=>choose(i,l);b.setAttribute('aria-current',l===k);return b;
+ }));
+ [...$('strip').children].forEach((b,j)=>b.setAttribute('aria-current',i===j));
+ [...$('bar').children].forEach((b,j)=>b.classList.toggle('active',i===j));
+}
+shots.forEach((s,j)=>{
+ const b=document.createElement('button'),f=s.frames[Math.floor(s.frames.length/2)];
+ b.innerHTML=(f.img?'<img alt="" src="'+url(f)+'">':'ASH')+'<span>'+pad(j+1)+'</span>';
+ b.title=s.title;b.onclick=()=>choose(j);$('strip').append(b);
+ const a=document.createElement('i');a.style.flex=s.end-s.start;$('bar').append(a);
+});
+$('prev').onclick=()=>choose(i-1);$('next').onclick=()=>choose(i+1);
+document.onkeydown=e=>{
+ if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key))return;
+ e.preventDefault();
+ if(e.key==='ArrowLeft'||e.key==='ArrowRight')choose(i+(e.key==='ArrowLeft'?-1:1));
+ else choose(i,k+(e.key==='ArrowUp'?-1:1));
+};
+choose(0);
+</script>
+</html>
