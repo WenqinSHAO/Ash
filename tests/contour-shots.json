@@ -1,0 +1,28 @@
+[
+  {
+    "title":"Plane trees", "project":"saint-louis", "revision":144,
+    "eye":[70,260,5], "target":[68,244,6], "fov":42, "travel":1, "hour":11, "probe":"tree-sqe-1",
+    "focus":[0.55,0.22], "question":"Follow the sunlit crown against the blue sky. Does the contour look like a shaded edge of the leaves?"
+  },
+  {
+    "title":"In the shade", "project":"saint-louis", "revision":144,
+    "eye":[86,205,5], "target":[85,220,6], "fov":40, "travel":1, "hour":9, "probe":"tree-ss-e2",
+    "focus":[0.4,0.36], "question":"Can you separate overlapping tree crowns in the shade? Compare their edges with the corners of the building."
+  },
+  {
+    "title":"Dome & skyline", "project":"saint-louis", "revision":144,
+    "eye":[78,240,45], "target":[115,271,49], "fov":58, "travel":4, "hour":15.75,
+    "focus":[0.36,0.64], "question":"Look for a soft blue rim on the dome, sharp edges on its base and quiet layers of roofs beyond."
+  },
+  {
+    "title":"Moving sun", "fixture":"terrace",
+    "eye":[3.6,7.6,3.45], "target":[0,0,1.16], "fov":33, "travel":0, "hour":15, "sunArc":[-100,100],
+    "focus":[0.44,0.65], "question":"Follow the ball as sunlight moves around it. Compare the cube, the rail and the column with the round forms."
+  },
+  {
+    "title":"Lamp by the window", "project":"appartment", "revision":59,
+    "eye":[6.5,4,1.35], "target":[7.3,1,0.95], "fov":58, "travel":0.14,
+    "probe":"drying-rack#1", "patch":[290,55,120,75],
+    "focus":[0.43,0.55], "question":"Check the figure against the bright window, then the thin rails. Does softening the silhouette lose any important detail?"
+  }
+]

@@ -76,10 +76,11 @@ Treat acceptance as permission to keep building. Preserve explicit “keep this�
 
 1. [Pixel illustration](docs/EXPERIMENTS.md#first-rendering-results). Air and contours help city scenes. Heavy marks on every cell can be distracting.
 2. [Light and form](docs/EXPERIMENTS.md#light-and-form). Applying pigment before illumination preserves the pool of light on a wall. Short adjoining planes suggest soft turns on a curve.
-3. [Line and volume](docs/EXPERIMENTS.md#line-and-volume). Varying stroke weight restored contrast on thin rails with less motion sensitivity than uniformly heavy outlines on the terrace. D2 is the provisional baseline.
+3. [Line and volume](docs/EXPERIMENTS.md#line-and-volume). Varying stroke weight restored contrast on thin rails with less motion sensitivity than uniformly heavy outlines on the terrace. D2 was the timing baseline. The player preferred D3 Print for its more cohesive surfaces.
 4. [Distance and motion](docs/EXPERIMENTS.md#distance-colour-and-motion). The 300 m walk limit cuts through Saint-Louis. Longer rays with layered colour preserve its skyline. Grouping distant details reduced large brightness jumps on four tracks at additional CPU cost.
+5. [Contour colour](docs/EXPERIMENTS.md#contour-colour). The preferred combination is D3 Print with D Layers at distance. The follow-up varies stroke colour and opacity independently. It softened tree crowns while keeping most of the contrast on narrow rails.
 
-**Next decision.** Compare the player’s preferred line and atmosphere treatments on stills and in motion. Profile a cheaper distant pass against full rays before attempting live navigation. Check skyline continuity, narrow rails and switching between levels of detail. Preserve neutral geometry inspection.
+**Next decision.** Compare softened contours in sun and shade, especially overlapping crowns. Profile a cheaper distant pass against full rays before attempting live navigation. Check skyline continuity, narrow rails and switching between levels of detail. Preserve neutral geometry inspection.
 
 **What would change the architecture?** If the screen treatment works just as well, keep it portable. A mesh can also carry surface marks. The important comparison is how easily an author can place, revise and keep a mark over several views. If shapes are expensive to author, compare [profiles and mesh conversion](#deferred-comparison-of-modelling-approaches) at equal voxel density. If rendering is slow, profile a cached surface mesh derived from the same cells before considering an engine change. These decisions are independent.
 

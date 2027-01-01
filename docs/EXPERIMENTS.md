@@ -311,3 +311,26 @@ Open `index.html` in the output directory. Start with **Long avenue**, A against
 **Interpretation.** Grouping helps on all four short tracks, with softer windows as the tradeoff. This measure still includes changes in coverage and missed matches. It can reward excessive blur. The daylight palette is tuned for these outdoor shots. The last part of the fade reaches the sky at 1,100 m. Empty space beyond the modeled terrain stays empty. Both C and D still trace the long rays at full resolution. The study answers an art direction question. It provides no live speedup.
 
 **Next engineering test.** Compare full rays with a lower-resolution distant pass or a cached, simplified representation of far blocks. Keep near geometry, editing and picking exact. Check the same tracks for missing landmarks, moving seams and abrupt transitions, along with median and slow-frame costs.
+
+### Contour colour
+
+**Player choice.** D3 Print felt more cohesive than D2 Hierarchy. D Layers was the preferred distance treatment. The next question came from tree crowns. Could their outline resemble the shaded side of the leaves, with more definition where two dark crowns meet?
+
+```bash
+npm run study:render -- --contours "$HOME/ash/projects" "$HOME/ash/out/contours"
+```
+
+Open `index.html`. Use **3× detail** on Plane trees, then **Compare** to slide between A and D. Click a detail in the unsplit image to centre the zoom there. Try In the shade next. Play Moving sun to see the response to changing light with the camera fixed. Save PNG always exports the full right image.
+
+**Design.** The [five shots](../tests/contour-shots.json) use the same D3 stroke locations and 1,600 m draw distance in each treatment. Daylight views use D Layers with its colour grade phased in from 42 to 128 m, avoiding a second warm tint on foreground objects. The apartment retains its existing indoor lighting. The 26 control images for the terrace and apartment matched D3 in study 03 byte for byte. Timings include the shared work and selected passes, measured across 65 poses at 448 × 280.
+
+| Key | Stroke colour | Stroke opacity | Median CPU total | Lit tree contrast | Shaded tree contrast | Rack contrast |
+|---|---|---|---:|---:|---:|---:|
+| A · Print | Original | Original | 368 ms | 114.1 | 86.6 | 76.3 |
+| B · Pigment | Adapted | Original | 378 ms | 94.1 | 72.7 | 76.0 |
+| C · Weight | Original | Adapted | 377 ms | 102.0 | 84.6 | 76.2 |
+| D · Both | Adapted | Adapted | 378 ms | 88.8 | 73.4 | 76.0 |
+
+**How it works.** The [contour pass](../src/core/contours.ts) estimates a shaded swatch from the voxel’s pigment, sky fill and local lit colour. Direct light can lift the line and reduce its opacity. The swatch is an artistic estimate. It needs no additional shadow rays. At a silhouette only one face may be visible, so the pass checks for extended planes meeting in the underlying voxel grid. It preserves crease accents and favours stronger ink at corners, on sparse rods and across similarly coloured overlapping forms. No tree or building labels are needed.
+
+**Reading the numbers.** The contrast probes cover each entire placement, including the trunk and overlapping silhouettes. Reduced contrast is desirable for some edges only. D retained the wall gradient and most of the rack contrast. On Plane trees the share of matched faces with large brightness jumps fell from 0.76% to 0.45%. On the dome it fell from 0.86% to 0.58%. These are motion diagnostics, not preference scores. The estimates depend on local cell counts and projected scale. Compare more densities and lighting conditions before adopting them for live use.

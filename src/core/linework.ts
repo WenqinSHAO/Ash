@@ -75,9 +75,12 @@ function print(c:number,exposure:number,contact:number,day:boolean) {
   return blend(color,rgba(35,21,59),contact*.68);
 }
 
+// Optional separation of the print and its strokes for recolouring studies.
+// Each index is recorded once, after the competing lines have been resolved.
+export type StrokeRecorder=(i:number,fill:number,ink:number,weight:number,crease:boolean)=>void;
 export type LineStyle="silhouette"|"hierarchy"|"print";
 export function linework(base:Image,meta:RenderMeta,g:Surfaces,world:World,creases:Float32Array,
-    style:LineStyle,day:boolean,plate?:Image):Image {
+    style:LineStyle,day:boolean,plate?:Image,record?:StrokeRecorder):Image {
   const {width:w,height:h,pixels}=base;
   const cam=meta.perspective;
   if(!cam || !g.incident || g.incident.length!==pixels.length || creases.length!==pixels.length ||
@@ -160,15 +163,17 @@ export function linework(base:Image,meta:RenderMeta,g:Surfaces,world:World,creas
       }
       weight=inner*(bold ? .68 : .36-.30*glint)*clamp((60-depth[i])/40);
     }
-    let colour=ink(c);
+    let colour=ink(c),fold=false;
     if(!bold) {
       weight*=.98-.19*glint;
       const crease=creases[i]*clamp((95-depth[i])/65)*.59;
       if(crease>weight) {
+        fold=true;
         weight=crease;
         colour=blend(colour,rgba(255,222,152),glint);
       }
     }
+    if(weight && record)record(i,c,colour,weight,fold);
     out.pixels[i]=blend(c,colour,weight);
     if(plate)plate.pixels[i]=blend(paper,ink(pixels[i]),weight);
   }

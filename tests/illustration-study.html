@@ -28,12 +28,15 @@ img{image-rendering:pixelated;display:block;width:100%}
 #picture img,#wipe{position:absolute;inset:0;width:100%;height:100%}
 #diff{position:absolute;inset:0;width:100%;height:100%;image-rendering:pixelated}
 #difference{color:var(--muted);font:12px var(--mono);margin-top:8px}
-#other{clip-path:inset(0 calc(100% - var(--cut)) 0 0)}
+#leftImage{position:absolute;inset:0;clip-path:inset(0 calc(100% - var(--cut)) 0 0)}
+#picture.zoomed :is(img,#diff){transform-origin:var(--zx) var(--zy);transform:scale(3)}
+#picture.inspect:not(.split){cursor:zoom-in}
+#picture.inspect.zoomed:not(.split){cursor:zoom-out}
 #line{position:absolute;top:0;bottom:0;left:var(--cut);border-left:2px solid white;box-shadow:1px 0 0 #20213a88}
 #line:after{content:"◀ ▶";white-space:nowrap;position:absolute;top:50%;transform:translate(-50%,-50%);background:var(--ink);padding:4px 7px;color:var(--paper);font-size:11px}
 #wipe{opacity:0;cursor:ew-resize;margin:0;touch-action:none}
 #picture:focus-within{outline:3px solid #347ba4}
-#picture:not(.split) :is(#other,#line,#wipe,.cap){display:none}
+#picture:not(.split) :is(#leftImage,#line,#wipe,.cap){display:none}
 .cap{position:absolute;top:10px;left:10px;background:var(--ink);color:var(--paper);padding:3px 8px}
 #right{left:auto;right:10px}
 .play{background:var(--ink);color:var(--paper);padding:9px 13px;font:13px var(--mono)}
@@ -75,13 +78,13 @@ details p{max-width:88ch;color:var(--muted);font-size:14px}
 <main>
 <div>
 <div id="picture">
-<img id="primary" alt="Selected treatment"><img id="other" alt="Left treatment">
+<img id="primary" alt="Selected treatment"><div id="leftImage"><img id="other" alt="Left treatment"></div>
 <canvas id="diff" hidden></canvas>
 <div id="line"></div><span class="cap" id="left"></span><span class="cap" id="right"></span>
 <input id="wipe" aria-label="Comparison divider" type="range" min="0" max="100" value="50">
 </div>
 <div class="play"><button id="play">▶ Play</button><input id="frame" aria-label="Camera position" type="range" min="0"><output id="time"></output></div>
-<div class="tools"><button id="compare" aria-pressed="false">Compare</button><label for="base">Left</label><select id="base"></select><button id="swap">Swap</button><button id="highlight" aria-pressed="false">Difference</button><button hidden id="ink" aria-pressed="false">Ink only</button><a id="save" download>↓ Save PNG</a></div>
+<div class="tools"><button id="compare" aria-pressed="false">Compare</button><label for="base">Left</label><select id="base"></select><button id="swap">Swap</button><button id="highlight" aria-pressed="false">Difference</button><button hidden id="ink" aria-pressed="false">Ink only</button><button hidden id="zoom" aria-pressed="false">3× detail</button><a id="save" download>↓ Save PNG</a></div>
 <div id="difference" hidden></div>
 </div>
 <aside>
@@ -100,9 +103,13 @@ details p{max-width:88ch;color:var(--muted);font-size:14px}
 <p id="jumpsInfo">Brightness jumps count the percentage of matched voxel faces whose mean brightness changed by at least 15 on a 0–255 scale between adjacent frames. Matches require at least four pixels in each frame. Shifting coverage and outlines affect this measure. It misses disappearing details. Where shown, edge contrast is the mean absolute brightness difference across the selected object's visible boundary. Neither measure can rank visual appeal.</p>
 </details>
 <script>
-const {gallery,names,frames,size,second,lines,distance}=/*DATA*/;
+const {gallery,names,frames,size,second,lines,distance,contours}=/*DATA*/;
 const titles=lines?[...names,"Ink only"]:names;
-const methods=distance?[
+const methods=contours?[
+ ["Print with Layers","The D3 print with the distance treatment from study 04. Dark outlines still separate most surfaces."],
+ ["Ink from the material","Keep stroke opacity. On rounded forms, draw in a shade of the object’s own pigment. Direct light lifts the edge colour."],
+ ["Vary the weight","Keep the original ink. Reduce its opacity on softer shapes, especially towards the light."],
+ ["Colour and weight","Use both effects. Keep a stronger line at crisp corners, on thin rods and where similarly shaded forms overlap."]]:distance?[
  ["The short horizon","D2 linework with Studio’s 300 m walk limit. Watch the circle where the rays stop."],
  ["Extend the view","Keep D2 and extend the rays to 1,600 m. The existing colour wash still reaches full strength by 255 m."],
  ["Aerial perspective","Warm light on nearby stone. Cooler blue-violet layers behind it. The furthest geometry dissolves into the sky on the same ray."],
@@ -138,8 +145,15 @@ if(distance){
   document.querySelector(".count").textContent="04  ·  Distance and colour  /  448 × 280";
   $("timing").textContent="Each total includes one raycast and the chosen filters. A uses short rays. B, C and D share the same long rays. All four include D2 linework. Times exclude encoding and display. The distant motion check compares one frame with the previous frame at the projected position of the same point. Changes in coverage and lighting can affect these scores.";
 }
+if(contours){
+  document.title="Ash · Contour colour";
+  document.querySelector(".count").textContent="05  ·  Contour colour  /  448 × 280";
+  $("zoom").hidden=false;
+  $("picture").classList.add("inspect");
+  $("timing").textContent="All four treatments share the same camera, lighting, geometry and original D3 strokes. Each time includes the common render and the selected filters. Outdoor shots apply Layers at distance. Compare A to B for pigment, A to C for opacity and A to D for both. Click a detail in the full image to enlarge it, then use Compare.";
+}
 let diff=false,request=0;
-let scene=0,mode=3,other=lines?0:2,frame=Math.floor(frames/2),split=false,timer,step=1;
+let scene=0,mode=3,other=lines || contours?0:2,frame=Math.floor(frames/2),split=false,timer,step=1;
 const shot=()=>gallery[scene];
 const letter=i=>lines?["D","D1","D2","D3","✎"][i]:"ABCD"[i];
 const file=(i,f=frame)=>"data:image/png;base64,"+shot().images[f][i];
@@ -153,6 +167,22 @@ const options=names.map((name,i)=>{
   return b;
 });
 if(lines)$("base").add(new Option("✎ · Ink only",4));
+function zoom(on,x,y){
+  const [u,v]=shot().focus??[.5,.5];
+  const origin=t=>Math.max(0,Math.min(1,(3*t-0.5)/2))*100+"%";
+  $("picture").style.setProperty("--zx",origin(x??u));
+  $("picture").style.setProperty("--zy",origin(y??v));
+  $("picture").classList.toggle("zoomed",on);
+  toggled($("zoom"),on);
+  $("zoom").textContent=on?"Full view":"3× detail";
+}
+const zoomed=()=>$("picture").classList.contains("zoomed");
+$("zoom").onclick=()=>zoom(!zoomed());
+$("picture").onclick=e=>{
+  if(!contours || split)return;
+  const r=$("picture").getBoundingClientRect();
+  zoom(!zoomed(),(e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height);
+};
 const nav=gallery.map((s,i)=>{
   const b=document.createElement("button");
   const n=document.createElement("b");n.textContent=String(i+1).padStart(2,"0");
@@ -165,7 +195,8 @@ function show(){
   nav.forEach((b,i)=>toggled(b,i===scene));
   document.querySelector("h1").textContent=s.title;
   $("meta").textContent="Revision "+s.revision+"  /  "+s.fov+"° vertical FOV  /  "+s.travel+" m track";
-  if(lines) {
+  if(contours)zoom(zoomed());
+  if(lines || contours) {
     if(s.fixture)$("meta").textContent="Studio model  /  "+s.fov+"° FOV  /  "+(s.sunArc?"Fixed camera":s.travel+" m track");
     $("frame").setAttribute("aria-label",s.sunArc?"Sun direction":"Camera position");
     $("trackInfo").textContent=(s.sunArc?"The camera stays still. The sun sweeps across the model at fixed elevation, so brightness changes are intentional.":"The camera moves sideways under fixed lighting.")+" Play shows thirteen saved frames at eight frames per second. Compare reveals a movable divider. Save PNG exports the right treatment.";
@@ -179,6 +210,7 @@ function show(){
       names.map((name,i)=>"<tr><td>"+letter(i)+" · "+name+"</td><td>"+m.filterMs[i]+" ms</td><td>"+m.totalMs[i]+" ms</td><td>"+(m.delta[i-2]??"—")+"</td></tr>").join("")+"</table>";
     $("extra").textContent="The longer rays restore "+m.restored+"% of the frame on average. "+m.beyond+"% lies beyond even 500 m. The motion check compared "+m.matches.toLocaleString()+" distant samples beyond 140 m on the same placement and within 1.8% of its depth. Mean brightness changes for C / D were "+m.delta.join(" / ")+". Changes of 12 or more levels occurred in "+m.changes.join("% / ")+"% of samples.";
   }
+  if(contours)$("extra").textContent+=" Of "+m.inkPixels.toLocaleString()+" stroke pixels, "+m.changedInk.toLocaleString()+" differ between A and D after colour grading. Zoom and Compare affect the preview only. PNG exports the full frame.";
   if(m.samples){
     $("extra").textContent+=" On a "+s.patch[2]+" × "+s.patch[3]+" patch of the wall, the median number of brightness levels per frame was "+m.levels.join(" / ")+" in "+letter(0)+"–"+letter(3)+". Across "+m.samples.toLocaleString()+" adjacent pixel pairs, "+m.steps.join(" / ")+" jumps reached 8 brightness levels. This measures banding on one smooth material.";
   }
