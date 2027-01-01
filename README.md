@@ -32,6 +32,18 @@ npm run app -- --project projects/myworld --backend codex
 
 During perspective review, **Look at** turns in place. Walk follows accepted floors. Use Fly to see inside a proposed room. **Diff** shows After during movement and compares pixels at rest. Select removed objects in Before.
 
+## Review several edits together
+
+Open **Compare & comment** on a pending proposal. Use the arrows or edit list to move between changes. Your main camera stays where you left it.
+
+1. Choose what to compare against on the left. The accepted scene works on its own. You can also choose a saved **Instruction** or a picture in **Refs**, including a sketch or an agreed three-view drawing. For an idea you have never written down, just type it. Try “The entrance should feel welcoming. Keep the wide steps.”
+2. On the right switch between **Before**, **This edit** and **All edits**. Try **Front**, **Side**, **Top**, **My camera** or a view Ash inspected. Dashed outlines show visible differences between two scene views. A hidden change can look identical. **Enlarge** gives one side more room.
+3. Write a sentence or draw on the scene on the right, a reference image on the left, or both. Each drawing remembers its own frame. **Check** lets Ash decide whether to change the edit. Choose **Rework** to ask for a correction or **Keep** to protect the whole edit. Keep leaves it pending. Use a comment to describe details to retain within an edit you want reworked.
+4. Select another edit and repeat. The list under chat jumps back to your comments. **Ask Ash to revise** sends the batch. Ash starts with the existing proposal. Untouched edits stay protected. A shared model still affects all its copies. If a fix needs a wider change, use a separate request or include the relevant edits in the review.
+5. On the new card select an outcome to compare **Previous** and **Revised** from the original angle. Check any **Still open** items before deciding. The previous comparison is available until the first decision or change of accepted scene. **Back to scene** restores the ordinary review controls.
+
+Unsent comments stay in this tab while you move between edits or return to the same pending proposal. Send before refreshing, deciding edits or changing projects. One batch holds up to 24 comments, 12 marked images and four strokes per image. A question can leave the same proposal pending.
+
 ## Run a plan
 
 For larger builds, try “Plan first. Show me the main shapes from two sides before adding detail.” Read the steps and review each result beside the composer.

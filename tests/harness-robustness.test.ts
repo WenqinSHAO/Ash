@@ -1,3 +1,5 @@
+import { prepareReview, previousDraft } from "../src/agent/revision.ts";
+import { reviewItems } from "../src/agent/review-items.ts";
 import test,{type TestContext} from "node:test";
 import assert from "node:assert/strict";
 import {existsSync,mkdtempSync,rmSync} from "node:fs";
@@ -423,4 +425,78 @@ test("the latest hint survives silent views, ordinary actions and guidance until
   assert.equal(live.preview?.index,6);
   assert.equal(live.preview?.caption,check);
   assert.deepEqual(result.run.updates?.map(u=>u.toolIndex),[3,6]);
+});
+
+test("visual review protects silent and kept edits and binds findings to the checked draft",linux,async t=>{
+  const store=project(t),original=await pending(store);
+  for(const c of original.changes)assert.ok(acceptChange(store,original.id,c.id).ok);
+  const placeMore=tool("edit_scene",{ops:["a","b","c"].map((id,i)=>({op:"place",id,objectId:"cube",at:[i+1,0,0]}))});
+  const first=await runAgentTurn({store,userText:"Add a row",client:script([placeMore,submit]).client});
+  const p=store.getProposal(first.proposalId!) as unknown as ProposalRecord;
+  const items=reviewItems(p,store.loadCurrentWorld());
+  const camera={width:160,height:120,yaw:45,elevation:35,centerMetres:[1,0,0],scalePxPerM:50};
+  const sceneMark={strokes:[[[0,5],[200,200]]],frame:encodePng(makeImage(160,120,0xffcccccc)).toString("base64")};
+  const row={view:"only",camera,item:items[0].id,intent:"check",text:"A bit further",sceneMark};
+  const parse=(rows:unknown)=>prepareReview(p,rows,"test",()=>false);
+  assert.throws(()=>parse([row,row]),/once/);
+  assert.throws(()=>parse([{...row,item:"missing"}]),/pending/);
+  assert.throws(()=>parse([{...row,ref:"missing"}]),/reference/);
+  assert.throws(()=>parse([{...row,sceneMark:{...sceneMark,strokes:[]}}]),/stroke/);
+  const batch=parse([row,{view:"all",camera,item:items[1].id,intent:"keep",text:"Spacing works"}]);
+  const options={store,...hybrid,revisingProposalId:p.id,reviewBatch:batch,userText:batch.text};
+  const adjust=(instanceId:string,x:number)=>tool("edit_scene",{ops:[{op:"move",instanceId,at:[x,0,0]}]});
+  const outcomes=items.slice(0,2).map((i,k)=>({item:i.id,unresolved:k===0,finding:k?"Spacing preserved":"Needs another angle"}));
+  const offer=tool("submit_proposal",{summary:"Revised row",outcomes});
+  const render=tool("render_view",{of:"draft",camera:row.item});
+  const bad=script([adjust("b",5),offer],[adjust("b",2),adjust("c",5),offer],Error("interrupted"));
+  const stopped=await runAgentTurn({...options,client:bad.client});
+  assert.equal(stopped.run.status,"error");
+  assert.match(JSON.stringify(bad.seen),/Protected target instance:b/);
+  assert.match(JSON.stringify(bad.seen),/Protected target instance:c/);
+  assert.deepEqual(store.getProposal(p.id),p);
+  const good=script([adjust("a",7),submit,render],[adjust("a",6),offer],[render],[offer]);
+  const result=await runAgentTurn({...options,client:good.client});
+  assert.match(JSON.stringify(good.seen[0]),/Spacing works/);
+  assert.match(JSON.stringify(good.seen[0]),/review-1.png/);
+  assert.match(JSON.stringify(good.seen),/one outcome per reviewed/);
+  assert.match(JSON.stringify(good.seen),/Inspect the final draft/);
+  assert.ok(result.proposalId,result.error);
+  const revised=store.getProposal(result.proposalId) as unknown as ProposalRecord;
+  assert.equal(revised.supersedes,p.id);
+  assert.equal(revised.reviewViews?.length,1);
+  assert.equal(revised.revision?.outcomes[0].unresolved,true);
+  assert.deepEqual(revised.revision?.outcomes.map(n=>n.changed),[true,false]);
+  assert.equal(revised.revision?.outcomes[0].checked,true);
+  assert.equal(revised.revision?.outcomes[1].checked,false);
+  assert.equal(revised.changes[0].instance!.origin[0]-p.changes[0].instance!.origin[0],5000);
+  assert.deepEqual(revised.changes.slice(1).map(c=>c.instance),p.changes.slice(1).map(c=>c.instance));
+  const old=previousDraft(store,revised,store.loadCurrentWorld());
+  assert.deepEqual(old.instances.find(i=>i.id==="a"),p.changes[0].instance);
+  assert.equal(revised.revision?.outcomes[0].strokeMidpoints?.length,1);
+  // Dropping one addition renumbers the following edits. Recheck by stable key.
+  const next=await runAgentTurn({...options,revisingProposalId:revised.id,
+    client:script([tool("edit_scene",{ops:[{op:"remove",instanceId:"a"}]}),render],[offer]).client});
+  assert.ok(next.proposalId,next.error);
+  const final=store.getProposal(next.proposalId) as unknown as ProposalRecord;
+  assert.equal(final.revision?.outcomes[0].next,undefined);
+  assert.equal(final.revision?.outcomes[1].next,"c1");
+  assert.equal(final.changes[0].lock.id,"b");
+  assert.ok(acceptChange(store,final.id,"c1").ok);
+  assert.throws(()=>previousDraft(store,final,store.loadCurrentWorld()),/changed/);
+  assert.equal(store.loadCurrentWorld().instances.length,2);
+});
+
+test("reworking a shared model cannot indirectly change a protected placement",async t=>{
+  const store=project(t),original=await pending(store);
+  for(const c of original.changes)assert.ok(acceptChange(store,original.id,c.id).ok);
+  const recolour=(colour:string)=>tool("run_script",{objectId:"cube",code:source.replace("#00f",colour)});
+  const first=await runAgentTurn({store,userText:"Recolour and move",client:script([recolour("#0f0"),move,submit]).client});
+  const p=store.getProposal(first.proposalId!) as unknown as ProposalRecord;
+  const camera={width:160,height:120,yaw:45,elevation:35,centerMetres:[1,0,0],scalePxPerM:50};
+  const notes=p.changes.map(c=>({item:c.id,text:"",intent:c.lock.type==="object"?"rework":"keep",view:"all",camera}));
+  const reviewBatch=prepareReview(p,notes,"test",()=>false);
+  const bad=script([recolour("#f00"),submit],Error("interrupted"));
+  await runAgentTurn({store,revisingProposalId:p.id,reviewBatch,userText:reviewBatch.text,client:bad.client});
+  assert.match(JSON.stringify(bad.seen),/Shared model would change protected placement one/);
+  assert.deepEqual(store.getProposal(p.id),p);
 });

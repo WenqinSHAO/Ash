@@ -95,6 +95,7 @@ export interface ChatMessage {
   /** Set when the user's message is a review comment on a pending proposal. */
   revisesProposalId?: string;
   reviewChangeIds?: string[];
+  reviewNotes?: import("../agent/revision.ts").ReviewNote[];
   /** Set when the assistant message created a plan for user validation. */
   planId?: string;
   /** Set on messages produced by executing one plan step. */
@@ -151,6 +152,7 @@ export interface RunRecord {
     selections?: SelectionGroup[];
     revisesProposalId?: string;
     reviewChangeIds?: string[];
+    reviewNotes?: import("../agent/revision.ts").ReviewNote[];
     planId?: string;
     subtaskId?: string;
     revisesPlanId?: string;

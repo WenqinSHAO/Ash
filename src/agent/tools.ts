@@ -462,6 +462,13 @@ export function buildToolSchemas(webEnabled: boolean, planningOnly = false): Ope
         additionalProperties: false,
         required: ["summary"],
         properties: {
+          findings: {
+            type:"array", maxItems:16, description:"For visual edits, give a short observation or remaining mismatch per key subject. Link an inspected final draft render via reviewViewId and a relevant reference when available.",
+            items:{type:"object",additionalProperties:false,required:["target","finding"],properties:{
+              target:{type:"string",description:"object:id or instance:id of a changed target"},
+              finding:{type:"string",maxLength:320},viewId:{type:"string"},ref:{type:"string"}
+            }}
+          },
           replacements: {
             type: "array", description: "One-to-one swaps of a removed placement for a newly added placement. Use instance IDs.",
             items: { type: "object", additionalProperties: false, required: ["from", "to"],

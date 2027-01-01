@@ -64,6 +64,9 @@ export interface ProposalRecord {
   reviewAngle?: {yaw:number;elevation:number};
   /** Set when this proposal revises a previous pending proposal. */
   supersedes?: string;
+  revision?: import("./revision.ts").Revision;
+  reviewViews?: {id:string; camera:import("./selection.ts").SelectionCameraMetres}[];
+  findings?: {target:string; finding:string; viewId?:string; ref?:string}[];
   /** Set on an old proposal when a revision supersedes it. */
   supersededBy?: string;
   [key: string]: unknown;

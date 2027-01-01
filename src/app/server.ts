@@ -43,6 +43,7 @@ import { pickWithSelectionCamera, resolveSelection, validateSelectionCameraMetre
 import { resolvePerspectiveCamera, equivalentLens, verticalFov, type CameraSpec, type Vec3 } from "../core/camera.ts";
 import { instanceScale, rotatedDims, type ObjectVersion, type World } from "../core/model.ts";
 import { encodePng, withCameraMetadata } from "../core/png.ts";
+import { previousDraft, prepareReview, type ReviewBatch } from "../agent/revision.ts";
 import { reviewGroups, reviewItems } from "../agent/review-items.ts";
 import { editPlacement, previewPlacement } from "./placements.ts";
 import { prepareSketch } from "../agent/sketch.ts";
@@ -246,6 +247,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
   const mapsModule=fs.readFileSync(path.join(HERE,"maps.js"),"utf8");
   const pairModule=fs.readFileSync(path.join(HERE,"pair-review.js"),"utf8");
   const alignmentModule=fs.readFileSync(path.join(HERE,"alignment.js"),"utf8");
+  const reviewModule = fs.readFileSync(path.join(HERE,"visual-review.js"),"utf8");
   const liveModule = fs.readFileSync(path.join(HERE,"live.js"),"utf8");
   const annotationModule = fs.readFileSync(path.join(HERE,"annotations.js"),"utf8");
   const indexHtml = fs.readFileSync(INDEX_HTML_PATH, "utf8");
@@ -457,9 +459,15 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
     let proposalId: string | null = null;
     let objectId: string | null = null;
     let variant: string | null = null;
+    const previous=view==="proposal" && url.searchParams.get("previous")==="1";
     if (view === "proposal") {
       proposalId = url.searchParams.get("proposalId") ?? "";
-      world = previewWorldFor(proposalId, item, accepted);
+      if(previous) {
+        const p=store.getProposal(proposalId) as ProposalRecord|null;
+        if(!p || item)throw new HttpError(400,"Choose a revised proposal.");
+        try {world=previousDraft(store,p,accepted)}
+        catch(e) {throw new HttpError(409,(e as Error).message)}
+      } else world = previewWorldFor(proposalId, item, accepted);
     } else if (view === "object") {
       objectId = url.searchParams.get("objectId") ?? "";
       variant = url.searchParams.get("variant") ?? "accepted";
@@ -502,7 +510,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       return encodePng(frame);
     }
     const mpu = world.metersPerUnit ?? 1;
-    const key = sceneKey(proposalId, item);
+    const key = sceneKey(proposalId, item)+(previous?"|previous":"");
     const object = objectId ? world.objects[objectId] : undefined;
     // Part boxes may change independently from the geometry snapshot.
     const parts = Object.values(world.objects).map(o=>o.parts?.map(p=>[p.id,p.kind,p.boxes]));
@@ -1075,9 +1083,9 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
   // switched projects or started a turn while this request was uploading.
   // Only opt in for independent, synchronous metadata writes. Keep the scene,
   // review decisions, project switch and agent slot exclusive by default.
-  async function mutationBody(req: http.IncomingMessage, scope: "exclusive" | "metadata" = "exclusive") {
+  async function mutationBody(req: http.IncomingMessage, scope: "exclusive" | "metadata" = "exclusive", limit?:number) {
     const original = store;
-    const body = await readJsonBody(req);
+    const body = await readJsonBody(req,limit);
     if (original !== store) throw new HttpError(409, "Project changed. Refresh and retry.");
     if (activeRun && scope === "exclusive") throw new HttpError(409, "Wait for Ash to finish the current request.");
     return body;
@@ -1172,6 +1180,11 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       if (url.pathname === "/reference-geometry.js") {
         res.writeHead(200, { "Content-Type":"text/javascript","Cache-Control":"no-store" });
         res.end(geometryModule);
+        return;
+      }
+      if (url.pathname === "/visual-review.js") {
+        res.writeHead(200,{"Content-Type":"text/javascript","Cache-Control":"no-store"});
+        res.end(reviewModule);
         return;
       }
       if (url.pathname === "/live.js") {
@@ -2094,13 +2107,34 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       if (!raw) throw new HttpError(404, "proposal not found");
       const proposal = raw as unknown as ProposalRecord;
       if (proposal.status !== "pending") throw new HttpError(400, "only pending proposals can be revised");
-      const body = await mutationBody(req);
-      const text = typeof body.text === "string" ? body.text.trim() : "";
+      const body = await mutationBody(req,"exclusive",6*1024*1024);
+      let reviewBatch:ReviewBatch|undefined;
+      if(body.reviewNotes!==undefined) {
+        if(body.projectId!==path.basename(projectDir))throw new HttpError(409,"Project changed. Open the proposal again.");
+        if(typeof body.sceneKey!=="string" || body.reviewId || body.sketch)throw new HttpError(400,"Review the current proposal before sending.");
+        checkFrame(body.sceneKey,proposalId);
+        try {
+          reviewBatch=prepareReview(proposal,body.reviewNotes,body.sceneKey,id=>!!store.getReference(id));
+          const brief=store.loadBrief();
+          for(const [index,note] of reviewBatch.notes.entries()) {
+            const id=(body.reviewNotes as {instruction?:string}[])[index].instruction;
+            if(id!==undefined) {
+              const entry=brief.entries.find(e=>e.id===id);
+              if(!entry || body.briefVersion!==brief.version)throw Error("Instructions changed. Check this review again.");
+              note.instruction={id:entry.id,scope:entry.scope,text:entry.text};
+            }
+          }
+          if(reviewBatch.notes.some(n=>n.view==="previous") && (proposal.revision?.snapshot!==store.snapshotId() ||
+             proposal.changes.some(c=>c.status!=="pending")))throw Error("Previous draft comparison expired.");
+        } catch(e) {throw new HttpError(400,(e as Error).message)}
+      }
+      const text = reviewBatch?.text ?? (typeof body.text === "string" ? body.text.trim() : "");
       if (!text) throw new HttpError(400, "Write a comment first.");
-      if (text.length > 4000) throw new HttpError(400, "Comment is too long (max 4000 characters).");
+      if (!reviewBatch && text.length > 4000) throw new HttpError(400, "Comment is too long (max 4000 characters).");
       const item = itemId(body.reviewId);
-      const reviewChangeIds = item ? scopedProposal(proposal, item).changes.map(c => c.id) : undefined;
+      const reviewChangeIds = reviewBatch ? reviewBatch.notes.flatMap(n=>scopedProposal(proposal,n.item).changes.map(c=>c.id)) : item ? scopedProposal(proposal, item).changes.map(c => c.id) : undefined;
       const { selectionGroups: commentSelections, modelRefs, refIds, viewport, alignment, sketch } = messageContext(body, proposalId);
+      for(const note of reviewBatch?.notes ?? [])if(note.ref && !refIds.includes(note.ref))refIds.push(note.ref);
       const {lighting} = presentation(body.lighting,undefined);
       const runId = newId("run");
       const client = makeClient(req);
@@ -2112,7 +2146,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         userText: text,
         referenceIds: refIds,alignment,sketch,
         viewport, modelRefs, lighting,
-        revisingProposalId: proposalId, reviewChangeIds,
+        revisingProposalId: proposalId, reviewChangeIds, reviewBatch,
         ...(commentSelections.length ? { selections: commentSelections } : {}),
         client,
         webEnabled,

@@ -1,3 +1,4 @@
+import { reconcile, linkOutcomes, type ReviewNote } from "./revision.ts";
 import {downloadImage} from "./public-image.ts";
 import {applyPlacements, parseNumberTriple} from "../core/placements.ts";
 import {commonsPhoto} from "./reference-source.ts";
@@ -184,6 +185,9 @@ export class TurnSession {
     else if(this.views.length<4)this.views.push(view);
     else this.views[3]=view;
   }
+  reviewNotes?:ReviewNote[];
+  private checkedDraft="";
+  private draftViews:{id:string; view:InspectedView; item?:string}[]=[];
   private readonly draftAngles:{yaw:number;elevation:number}[]=[];
   private readonly inspected=new Map<string,InspectedView>();
   readonly deliveredRenders=new Set<string>();
@@ -354,6 +358,8 @@ export class TurnSession {
   // --- render_view ----------------------------------------------------------
 
   renderViewTool(args: Record<string, unknown>, setup?: Lighting): ToolResult {
+    const comment=this.reviewNotes?.find(n=>n.item===args.camera);
+    const inputCamera=comment?.camera ?? (args.camera==="user"?this.viewport:undefined);
     const appearance = args.appearance ?? "authored";
     if (appearance !== "authored" && appearance !== "environment") return err("Choose authored or environment appearance.");
     const lighting = appearance === "environment" ? setup ?? this.store.loadSceneLight().lighting ?? daylight : undefined;
@@ -445,8 +451,8 @@ export class TurnSession {
           near:this.fromMetres(.03),far:this.fromMetres(300)}});
         metaText={of,eye,yaw:result.meta.yaw,pitch,fov,focalMm:+equivalentLens(fov,aspect).toFixed(2),opaquePixels:result.meta.opaquePixels};
       } else if (args.camera !== undefined) {
-        const cam = this.viewport;
-        if (!cam || args.camera !== "user") return err("No user camera is available for this turn.");
+        const cam = inputCamera;
+        if (!cam) return err("Choose a supplied camera for this turn.");
         if (of === "object" || focusGroup || view || args.target || args.clip || yaw !== undefined || elevation !== undefined) {
           return err("camera:user is for draft/base alone, without any other camera settings.");
         }
@@ -465,7 +471,7 @@ export class TurnSession {
             scale: cam.scalePxPerM * this.mpu * size[0] / cam.width,
           }, clip: cam.clipMetres?.map(v => this.fromMetres(v)) as [number, number] | undefined });
         }
-        metaText = { of, camera: "user", projection: cam.projection ?? "orthographic", opaquePixels: result.meta.opaquePixels };
+        metaText = { of, camera: args.camera, projection: cam.projection ?? "orthographic", opaquePixels: result.meta.opaquePixels };
       } else if (of === "object") {
         if (!objectIdArg) return err('render_view with of:"object" needs an objectId.');
         const obj = this.objects[objectIdArg];
@@ -600,12 +606,25 @@ export class TurnSession {
     let viewId:string|undefined;
     if(!this.referenceWorld && result.meta.opaquePixels && (result.meta.perspective || result.meta.elevation>=-90 && result.meta.elevation<=90) && (of==="base" ||
         (of==="draft" && !this.revisingProposalId && !this.hasNewEdits())) && !focusGroup?.proposalId) {
-      const clip=args.camera==="user" && this.viewport?.projection!=="perspective"?this.viewport?.clipMetres:args.clip;
+      const clip=inputCamera && inputCamera.projection!=="perspective"?inputCamera.clipMetres:args.clip;
       viewId="view-"+this.renderCount;
       this.inspected.set(viewId,inspectedView(result.meta,this.mpu,rel,clip,focusGroup,lighting));
     }
+    let reviewViewId:string|undefined;
+    if(of==="draft" && !this.referenceWorld && !lighting && result.meta.opaquePixels) {
+      // Only offer cameras from the exact submitted geometry, never an old iteration.
+      const state=JSON.stringify(this.diffChanges());
+      if(state!==this.checkedDraft) this.draftViews=[];
+      this.checkedDraft=state;
+      try {
+        const clip=inputCamera && inputCamera.projection!=="perspective"?inputCamera.clipMetres:args.clip;
+        const view=inspectedView(result.meta,this.mpu,rel,clip,focusGroup);
+        reviewViewId="draft-"+this.renderCount;
+        this.draftViews.push({id:reviewViewId,view,item:comment?.item});
+      } catch { /* A view outside Studio camera limits is still a valid tool result. */ }
+    }
     const meta = {
-      ok: true,viewId,
+      ok: true,viewId,reviewViewId,
       width: result.width,
       height: result.height,
       ...(Array.isArray(args.size) && (args.size[0]!==result.width || args.size[1]!==result.height)
@@ -866,6 +885,8 @@ export class TurnSession {
 
   annotatePartsTool(args: Record<string, unknown>): ToolResult {
     const objectId = typeof args.objectId === "string" ? args.objectId.trim() : "";
+    if(this.reviewNotes && !this.reviewNotes.some(n=>n.intent!=="keep" && n.targets.includes("object:"+objectId)))
+      return err("This model is outside the revision scope.");
     if (!objectId) return err("annotate_parts needs an objectId.");
     const obj = this.objects[objectId];
     if (!obj) return err(`object "${objectId}" not found in the draft.`);
@@ -1292,6 +1313,32 @@ export class TurnSession {
       }
     }
 
+    const views=this.checkedDraft===JSON.stringify(rawChanges)
+      ? this.draftViews.filter(d=>this.deliveredRenders.has(d.view.path)).map(({id,view})=>({id,camera:view.camera})) : [];
+    let revision:ProposalRecord["revision"];
+    if(this.reviewNotes) {
+      const prior=this.store.getProposal(this.revisingProposalId!) as ProposalRecord|null;
+      if(prior?.status!=="pending")return err("This review is no longer pending.");
+      try {
+        revision=reconcile(prior,this.reviewNotes,args.outcomes,this.diffChanges(this.initialWorld),this.initialWorld,this.store.snapshotId());
+      } catch(e) {return err((e as Error).message)}
+      if(!views.length && this.instances.length && rawChanges.some(c=>c.lock.type!=="groups"))
+        return err("Inspect the final draft in a separate render_view call (of draft, authored appearance) before submitting your revision.");
+      for(const row of revision.outcomes)row.checked=this.draftViews.some(v=>v.item===row.item && views.some(saved=>saved.id===v.id));
+      if(args.replacements!==undefined)return err("Leave replacements out. Existing swap links carry over during review.");
+    }
+    const findings:NonNullable<ProposalRecord["findings"]>=[];
+    if(args.findings!==undefined) {
+      if(!Array.isArray(args.findings) || args.findings.length>16)return err("Use up to 16 findings.");
+      for(const row of args.findings) {
+        if(typeof row?.finding!=="string" || !row.finding.trim() || row.finding.length>320 ||
+           !rawChanges.some(c=>lockKey(c.lock)===row.target) ||
+           row.ref!==undefined && (typeof row.ref!=="string" || !this.store.getReference(row.ref)) ||
+           row.viewId!==undefined && !views.some(v=>v.id===row.viewId))
+          return err("Each finding needs a changed target (object:id or instance:id), 1–320 characters, and optionally a saved ref and a reviewViewId already inspected on this final draft.");
+        findings.push({target:row.target,finding:row.finding.trim(),ref:row.ref,viewId:row.viewId});
+      }
+    }
     const pairs = new Map<string, string>();
     if (this.revisingProposalId && args.replacements === undefined) {
       const prior = this.store.getProposal(this.revisingProposalId) as ProposalRecord | null;
@@ -1387,6 +1434,9 @@ export class TurnSession {
     }
     const proposal: ProposalRecord = {
       ...(reviewAngle ? {reviewAngle} : {}),
+      ...(revision ? {revision} : {}),
+      ...(findings.length ? {findings} : {}),
+      ...(views.length ? {reviewViews:views.filter((v,i)=>i>=views.length-8 || findings.some(f=>f.viewId===v.id))} : {}),
       id: proposalId,
       runId: this.runId,
       createdAt: new Date().toISOString(),
@@ -1398,6 +1448,7 @@ export class TurnSession {
       ...(focusBounds ? { focusBounds } : {}),
       ...(this.revisingProposalId ? { supersedes: this.revisingProposalId } : {}),
     };
+    if(revision)linkOutcomes(revision,proposal);
     this.store.saveProposal(proposal as unknown as Record<string, unknown> & { id: string });
     if (this.revisingProposalId) {
       const oldRaw = this.store.getProposal(this.revisingProposalId) as unknown as ProposalRecord | null;

@@ -595,6 +595,15 @@ test("M1 app server: semantic parts, snapping, focus bounds and comment-to-revis
     assert.ok(Math.abs(p2.focusBounds.max[2] - 0.1) < 1e-9);
     assert.ok(Math.abs(p2.focusBounds.max[0] - 0.05) < 1e-9);
 
+    const reviewKey=s3.revision.snapshotId+"|"+p2.id+"|"+p2.changes.length;
+    const review={item:p2.reviewItems[0].id,view:"only",intent:"rework",text:"Change this",
+      camera:{width:160,height:120,yaw:0,elevation:0,centerMetres:[0,0,0],scalePxPerM:50}};
+    const postBatch=(sceneKey:string,row:unknown)=>fetch(app.url+"/api/proposals/"+p2.id+"/comment",{
+      method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({sceneKey,projectId:s3.project.id,reviewNotes:[row]})});
+    assert.equal((await postBatch("earlier",review)).status,409);
+    assert.equal((await postBatch(reviewKey,{...review,instruction:"unknown"})).status,400);
+    assert.equal((await postBatch(reviewKey,{...review,item:"obsolete"})).status,400);
     // comment on the pending proposal → agent revises; old proposal superseded
     const commentRes = await fetch(app.url + `/api/proposals/${p2.id}/comment`, {
       method: "POST",

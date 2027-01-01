@@ -696,6 +696,38 @@
   #tourTitle {flex:1;min-width:100px;color:var(--accent);overflow-wrap:anywhere}
   #tourReason {line-height:1.45;margin-top:6px;max-height:6em;overflow:auto;overflow-wrap:anywhere}
   #tourCount {font:11px var(--mono);color:var(--muted)}
+  .center {position:relative}
+  #visualReview {
+    position:absolute; inset:0; z-index:20; background:var(--bg); padding:12px;
+    display:flex; flex-direction:column; gap:9px; overflow:auto; font-size:13px;
+    border:1px solid var(--line); container-type:inline-size;
+  }
+  #visualReview .vr-row {display:flex;flex-wrap:wrap;gap:5px;align-items:center}
+  #visualReview select {min-width:0;flex:1 1 100px;background:var(--panel-2);padding:5px;border:1px solid var(--line)}
+  #visualReview textarea {resize:vertical;min-height:50px;background:var(--panel);padding:8px;color:var(--text);border:1px solid var(--line)}
+  .vr-info {overflow-wrap:anywhere;line-height:1.45}
+  .vr-muted {font-size:12px;color:var(--muted)}
+  .vr-pair {flex:1;min-height:180px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+  .vr-pane {display:flex;flex-direction:column;gap:6px;min-height:0;background:var(--panel);padding:6px}
+  .vr-pane small {font:12px var(--mono);color:var(--accent)}
+  .vr-pane blockquote {margin:0;padding:10px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+  .vr-image {flex:1;min-height:0;display:grid;place-items:center;overflow:hidden;background:#151515;grid-template-rows:minmax(0,1fr);grid-template-columns:minmax(0,1fr)}
+  .vr-image canvas {max-height:100%;max-width:100%;image-rendering:pixelated}
+  .vr-image .vr-draw {cursor:crosshair;touch-action:none}
+  .vr-launch,.vr-outcome {display:block;width:100%;white-space:pre-line;text-align:left;padding:9px;overflow-wrap:anywhere}
+  .vr-outcome:disabled {opacity:1;cursor:default}
+  .vr-open {color:var(--amber)}
+  .vr-send {min-height:34px}
+  body:has(#visualReview:not([hidden])) .composer:has(#buildDock[hidden]) {display:none}
+  #reviewQueue {max-height:30vh;overflow:auto;background:var(--panel);padding:10px;border-top:2px solid var(--accent)}
+  #reviewQueue button {display:block;text-align:left;width:100%;margin-top:5px;overflow-wrap:anywhere}
+  #reviewQueue strong {font:12px var(--mono);color:var(--accent)}
+  .vr-pane small {display:flex;align-items:center;justify-content:space-between}
+  .vr-pane small button {padding:2px 6px}
+  .vr-pair.focused {grid-template-columns:1fr;grid-template-rows:1fr}
+  @container (max-width:460px) {
+    .vr-pair {grid-template-columns:minmax(0,1fr);grid-template-rows:1fr 1fr;min-height:330px}
+  }
 </style>
 </head>
 <body>
@@ -824,6 +856,7 @@
     </aside>
 
     <section class="center">
+      <section id="visualReview" aria-label="Compare and comment" hidden></section>
       <div id="editModeBanner" class="edit-mode-banner" hidden>
         <span>Object edit · <b id="editModeName"></b> — sandboxed model edit</span>
         <span class="spacer"></span>
@@ -879,6 +912,7 @@
             <button type="button" id="reviewDiff" title="Compare pixels visible from this angle">Diff</button>
           </div>
           <button type="button" id="reviewFocus" title="Frame the current change">Frame</button>
+          <button id="openReview" type="button">Compare &amp; comment</button>
           <button id="reviewCheck" type="button" title="Check this scope for overlaps and intrusions">Check</button>
         </div>
         <div class="review-summary" id="reviewSummary"></div>
@@ -957,6 +991,7 @@
       <div class="chat-tabs" id="chatTabs" hidden></div>
       <div id="plansPanel" class="plans-panel" hidden></div>
       <div id="messages"></div>
+      <section id="reviewQueue" hidden aria-label="Review comments"></section>
       <div class="composer">
         <div id="planActions"></div>
         <div id="reviewActions" aria-live="polite"></div>
@@ -1032,6 +1067,7 @@
 <div id="lightbox"><img id="lightboxImg" alt="" /></div>
 
 <script type="module">
+import { visualReview } from "/visual-review.js";
 import { liveStudio } from "/live.js";
 import { createMinimap } from "/minimap.js";
 import { setupMentions, markMentions } from "/mentions.js";
@@ -1459,6 +1495,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   function applyState(data, advance) {
     const prev = state.data;
     state.data = data;
+    reviewUI.sync();
     const sameProject=prev?.project.id===data.project.id;
     const newPlan=data.plans.find(p=>p.status==="pending_approval" &&
       (!sameProject || !prev.plans.some(old=>old.id===p.id)));
@@ -2651,6 +2688,8 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     const editId = activeObjectEditId();
     const editCand = activeObjectEditCandidate();
     const pending = !editId && activeReviewProposal();
+    $("openReview").hidden = !pending;
+    $("openReview").onclick = () => reviewUI.open(pending,activeItem(pending)?.id);
     $("reviewCheck").hidden = !pending || pending.status !== "pending";
     if ($("reviewCheck").hidden || checkResults.dataset.key !== sceneKey(pending.id)) {
       checkRequest++;
@@ -4541,6 +4580,26 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
   });
   canvasEl.addEventListener("pointerleave",()=>placementCursor());
 
+  // Comparison renders its own images. During a transition it can reuse the
+  // requested pose even before the new viewport is ready for picking.
+  function reviewCamera() {
+    if(vp.mode==="object")return null;
+    const c=cameraForSelection();
+    if(c)return c;
+    if(state.cameraMode==="walk" && state.walkPose) {
+      const {w,h}=frameSize(480,state.walkAspect);
+      return {projection:"perspective",eyeMetres:walkEyeMetres(),yaw:state.walkPose.yaw,pitch:state.walkPose.pitch,
+        fov:state.walkFov,width:w,height:h};
+    }
+    const nav=vp.nav;
+    if(!nav?.framed && nav?.center && nav.scale>0) {
+      const clip=clipHeight();
+      return {yaw:nav.yaw,elevation:nav.elevation,centerMetres:[...nav.center],scalePxPerM:nav.scale,
+        clipMetres:clip===null?undefined:[0,clip],width:FULL.w,height:FULL.h};
+    }
+    return null;
+  }
+
   function cameraForSelection() {
     const meta = vp.meta;
     if (!meta || vp.displayKey !== viewportContextKey() || meta.sceneKey !== sceneKey(currentProposalViewId()) || meta.view !== vp.mode ||
@@ -6262,6 +6321,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
     }
   }
 
+  const reviewUI=visualReview({state,fetchJson,toast,refreshState,startPolling,reviewCamera,reviewBounds,frameNavOnBounds});
   const liveUI=liveStudio({state,fetchJson,toast,refreshState});
   function renderChat() {
     liveUI.controls();
@@ -6336,6 +6396,13 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
         report.className="match-report";report.append(summary);
         const first=m.text.split("\n").find(t=>t.length>30 && !/^(#|Map evidence|[|])/.test(t));
         if(first)div.append(Object.assign(document.createElement("p"),{textContent:clipText(first.replaceAll("**",""),240)}));
+        div.append(report);
+      }
+      if(report===div && m.role==="assistant" && m.proposalId && m.text?.length>560 && !m.error) {
+        div.append(Object.assign(document.createElement("p"),{textContent:friendlyText(m.text,205)}));
+        report=document.createElement("details");
+        report.className="match-report";
+        report.append(Object.assign(document.createElement("summary"),{textContent:"Full proposal report"}));
         div.append(report);
       }
       report.appendChild(text);
@@ -6432,6 +6499,17 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
             report.append(line);
           }
           div.append(report);
+        }
+      }
+      for(const note of m.reviewNotes || []) {
+        for(const mark of [note.sceneMark,note.refMark])if(mark) {
+          const link=document.createElement("a"),image=document.createElement("img");
+          link.href=image.src="/"+mark.path;
+          link.target="_blank";
+          image.title=image.alt=note.targets.join(", ")+" · "+note.text;
+          image.className="msg-sketch";
+          image.loading="lazy";
+          link.append(image);div.append(link);
         }
       }
       if (m.role === "user" && m.sketch) {
@@ -6543,6 +6621,7 @@ import { WALK_PRESETS, WALK_STEP_HEIGHT_M, WALK_SPEED_MPS, WALK_FLY_SPEED_MPS,
       head.onclick = () => selectReviewProposal(p, true);
     }
     card.append(head);
+    reviewUI.card(card,p);
     const summary = document.createElement("details");
     summary.className = "proposal-summary";
     summary.innerHTML = "<summary>Design notes</summary>" + renderText(p.summary || "");

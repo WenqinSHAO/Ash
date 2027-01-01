@@ -1,3 +1,4 @@
+import { locateMarks, reviewInstructions, type ReviewBatch } from "./revision.ts";
 import {compactImages,savedRenderPath,type ImagePolicy} from "./image-window.ts";
 import {progressPrompt,withProgress} from "./live-build.ts";
 import {CodingWorkspace, codingTools} from "./coding-workspace.ts";
@@ -109,6 +110,7 @@ export interface RunAgentTurnOptions {
   /** When the user comments on a pending proposal, revise it in this turn. */
   revisingProposalId?: string;
   reviewChangeIds?: string[];
+  reviewBatch?: ReviewBatch;
   /** Execute one approved step of a user-validated plan in this turn. */
   planStep?: { planId: string; index: number; requireOutcome?:boolean; splitOnly?: boolean; resumeRunId?: string };
   /** When the user requests changes to a pending plan, revise it in this turn. */
@@ -660,10 +662,10 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
   const locked = pendingLockMap(proposalsBefore.filter((p) => p.id !== revisingProposalId));
 
   const newRequest = !stepPlan && !revisingProposal && !revisingPlan;
-  const skipPlan = !!opts.resumeScene || inspecting || (newRequest && planningOptOut(opts.userText));
+  const skipPlan = !!opts.reviewBatch || !!opts.resumeScene || inspecting || (newRequest && planningOptOut(opts.userText));
   const refCount = new Set([...(opts.referenceIds ?? []), ...(opts.userText.match(/ref-\d+/g) ?? [])]).size;
   let planReason: RunRecord["planningReason"] = newRequest && !inspecting && !opts.resumeScene ? planningReason(opts.userText, refCount) : undefined;
-  if(revisingProposal && !inspecting && planningReason(opts.userText,refCount)==="explicit")planReason="explicit";
+  if(!opts.reviewBatch && revisingProposal && !inspecting && planningReason(opts.userText,refCount)==="explicit")planReason="explicit";
   const history = correcting ? [] : store.loadChat().messages;
   const previous = history.at(-2);
   // A short request to retry a failed scene turn as steps should not lose
@@ -772,6 +774,16 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
     budgets: flexible ? {maxScripts:Infinity,maxRenders:Infinity,...opts.budgets} : opts.budgets,
   });
 
+  const batch=opts.reviewBatch;
+  if(batch) {
+    if(!revisingProposal)throw Error("A review batch requires a pending proposal.");
+    session.reviewNotes=structuredClone(batch.notes);
+    locateMarks(store,revisingProposal,baseWorld,initialWorld,session.reviewNotes);
+    let i=0;
+    for(const n of session.reviewNotes)for(const mark of [n.sceneMark,n.refMark]) {
+      if(mark)mark.path=store.saveRender(runId,"review-"+(i+1)+".png",batch.images[i++]);
+    }
+  }
   let sketch: ChatMessage["sketch"];
   let savedChanges:number|undefined;
   let checkpointFailed=false;
@@ -955,6 +967,11 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
     prompt+="\n"+sketchText;
     sizes.contextBytes=Buffer.byteLength(prompt);
   }
+  if(batch && session.reviewNotes) {
+    prompt+="\n"+reviewInstructions(session.reviewNotes);
+    for(const png of batch.images)attachedImageParts.push({type:"image_url",image_url:{url:"data:image/png;base64,"+png.toString("base64")}});
+    sizes.contextBytes=Buffer.byteLength(prompt);
+  }
   let userContent: unknown;
   if (attachedImageParts.length > 0) {
     userContent = [{ type: "text", text: prompt }, ...attachedImageParts];
@@ -1021,6 +1038,19 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
     properties.summary={type:"string",maxLength:4000,description:"Final player-facing reply. Be concise and explicit about remaining gaps."};
   }
 
+  if(batch) {
+    const submit=tools.find(t=>t.function.name==="submit_proposal")!.function;
+    const properties=submit.parameters.properties as Record<string,unknown>;
+    delete properties.replacements;
+    const render=tools.find(t=>t.function.name==="render_view")!.function;
+    const cameras=batch.notes.map(n=>n.item);
+    (render.parameters.properties as Record<string,unknown>).camera={type:"string",enum:cameras,
+      description:"Replay a player comment angle on the draft or accepted base. Omit other camera settings."};
+    properties.outcomes={type:"array",description:"One finding per player comment, keyed by the original item ID.",
+      items:{type:"object",additionalProperties:false,required:["item","finding","unresolved"],properties:{
+        item:{type:"string",enum:batch.notes.map(n=>n.item)},finding:{type:"string",maxLength:320},unresolved:{type:"boolean"}}}};
+    submit.parameters.required=["summary","outcomes"];
+  }
   if(narrator)tools=withProgress(tools);
   const trace={previous:new WeakSet<ModelMessage>(),delivered:session.deliveredRenders};
   if(opts.studyWindow && (!coding || coding.mode!=="hybrid" || client.nativeTools || !skipPlan))
@@ -1059,7 +1089,7 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
     ...(attachedIds.length ? { referenceIds: attachedIds } : {}),
     ...(!stepPlan && selections.length ? { selections } : {}),
     ...(modelRefs.length ? { modelRefs } : {}),
-    ...(revisingProposalId ? { revisesProposalId: revisingProposalId, reviewChangeIds: opts.reviewChangeIds } : {}),
+    ...(revisingProposalId ? { revisesProposalId: revisingProposalId, reviewChangeIds: opts.reviewChangeIds, reviewNotes:session.reviewNotes } : {}),
     ...(stepPlan && stepSub ? { planId: stepPlan.id, planSubtaskId: stepSub.id, planStepIndex: stepIndex, planStepLabel:stepSub.label } : {}),
     ...(opts.revisingPlanId ? { revisesPlanId: opts.revisingPlanId } : {}),
   };
@@ -1784,7 +1814,7 @@ async function executeTurn(opts: RunAgentTurnOptions, openCheckout:(session:Turn
       ...(selection ? { selection } : {}),
       ...(!stepPlan && selections.length ? { selections } : {}),
       ...(modelRefs.length ? { modelRefs } : {}),
-      ...(revisingProposalId ? { revisesProposalId: revisingProposalId, reviewChangeIds: opts.reviewChangeIds } : {}),
+      ...(revisingProposalId ? { revisesProposalId: revisingProposalId, reviewChangeIds: opts.reviewChangeIds, reviewNotes:session.reviewNotes } : {}),
       ...(planCreatedId ? { planId: planCreatedId } : {}),
       ...(stepPlan && stepSub ? { planId: stepPlan.id, subtaskId: stepSub.id } : {}),
       ...(opts.revisingPlanId ? { revisesPlanId: opts.revisingPlanId } : {}),

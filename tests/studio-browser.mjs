@@ -1139,8 +1139,66 @@ try {
   assert(await run("buildNote.value==='Unsent change' && chatInput.value===''"));
   await click("#discardNote");
   await until("buildDock.hidden");
+  // Two independent edits, one revision. A drawing belongs to its
+  // original camera even when the player changes angles before sending.
+  const baseline=app.store.snapshotId();
+  turns.push([
+    ["edit_scene",{ops:["first","second"].map((id,i)=>({op:"place",id,objectId:"marker",at:[i+3,0,0]}))}],
+    ["render_view",{of:"draft",view:"top"}],
+    ["submit_proposal",{summary:"Two more markers",findings:[{target:"instance:first",finding:"The edge is uncertain.",viewId:"draft-1"}]}]
+  ]);
+  await run("chatInput.value='Place two markers';chatInput.dispatchEvent(new Event('input'));sendBtn.click()");
+  await until("!reviewPanel.hidden && reviewScope.options.length===3 && !openReview.hidden");
+  await click("#openReview");
+  await until("visualReview.innerText.includes('edge is uncertain') && visualReview.querySelectorAll('canvas').length===2");
+  const choose=async(label,v)=>run("(()=>{const s=visualReview.querySelector('[aria-label=\x22"+label+"\x22]');s.value='"+v+"';s.dispatchEvent(new Event('change'))})()");
+  await choose("Angle","mine");
+  assert.equal(await run("visualReview.querySelector('[aria-label=Angle]').value"),"mine");
+  await choose("Angle","draft-1");
+  await choose("Compare with","ref-0001");
+  await until("visualReview.querySelectorAll('canvas.vr-draw').length===2");
+  for(const i of [0,1]) {
+    const [x,y]=await run("(()=>{const r=visualReview.querySelectorAll('canvas')["+i+"].getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()");
+    await send("Input.dispatchMouseEvent",{type:"mousePressed",x,y,button:"left",clickCount:1});
+    await send("Input.dispatchMouseEvent",{type:"mouseReleased",x:x+28,y:y+15,button:"left",clickCount:1});
+  }
+  await until("visualReview.innerText.includes('Undo edit') && visualReview.innerText.includes('Undo reference')");
+  await choose("Angle","Front");
+  await run("const txt=visualReview.querySelector('textarea');txt.value='Move this out';txt.dispatchEvent(new Event('input'))");
+  await choose("Edit","1");
+  const rule=app.store.loadBrief().entries[0];
+  await choose("Compare with","rule:"+rule.id);
+  assert(await run("visualReview.querySelector('blockquote').textContent==="+JSON.stringify(rule.text)));
+  await run("[...visualReview.querySelectorAll('button')].find(b=>b.textContent==='Keep').click()");
+  await until("visualReview.querySelector('.vr-send').textContent.includes('2 comments')");
+  assert.equal(await run("reviewQueue.querySelectorAll('button').length"),2);
+  await click("#reviewQueue button");
+  await run("[...visualReview.querySelectorAll('button')].find(b=>b.textContent==='Show marked edit').click()");
+  if(process.env.ASH_VIEW_TEST_SHOTS) {
+    await until("visualReview.querySelectorAll('canvas').length===2");
+    const shot=await send("Page.captureScreenshot",{format:"png"});
+    fs.writeFileSync(path.join(process.env.ASH_VIEW_TEST_SHOTS,"visual-review.png"),Buffer.from(shot.data,"base64"));
+  }
+  turns.push([
+    ["edit_scene",{ops:[{op:"move",instanceId:"first",at:[3,1,0]}]}],
+    ["render_view",{of:"draft",camera:"c1"}],
+    ["submit_proposal",{summary:"First moved",outcomes:[
+      {item:"c1",finding:"Moved it one metre south.",unresolved:false},
+      {item:"c2",finding:"Second stayed put.",unresolved:false}]}]
+  ]);
+  await click(".vr-send");
+  await until("visualReview.hidden && messages.querySelectorAll('.vr-outcome').length===2");
+  const revision=app.store.listProposals().find(p=>p.revision)?.revision;
+  assert.equal(app.store.snapshotId(),baseline);
+  assert.equal(revision.outcomes[0].camera.elevation,90);
+  assert.ok(revision.outcomes[0].sceneMark && revision.outcomes[0].refMark);
+  assert.equal(revision.outcomes[0].checked,true);
+  assert.equal(revision.outcomes[1].changed,false);
+  assert.equal(revision.outcomes[1].instruction.text,rule.text);
+  await click(".vr-outcome");
+  await until("visualReview.innerText.includes('Previous proposal') && visualReview.querySelectorAll('canvas').length===2");
   assert.deepEqual(errors,[]);
-  console.log("Studio passed · live updates, preview, guidance, Stop, concurrent link save, History, Scene groups, minimap, Fly and Walk travel, photo location confirmation, command completion, mentions, scene and scoped After sketches, lens and aspect controls, reference camera, resume private draft, OSM import, feature pick, read-only map overlay, reference geometry, scene picker, pin links, inline correction, comparison, search, reuse, citations, suggestions, move, copy, delete, drag, snap, contacts, collisions, undo, redo, brief, plan, Walk/Fly, time of day, opaque and transparent sky exports, lighting, lamp, fixture batch, agent lighting preview, stable stats, smoothing, bookmarks, overlay, PNG, scoped comment, picks, separate outlines, item comparison, accept, reject, step progression");
+  console.log("Studio passed · live updates, preview, guidance, Stop, concurrent link save, History, Scene groups, minimap, Fly and Walk travel, photo location confirmation, command completion, mentions, scene and scoped After sketches, lens and aspect controls, reference camera, resume private draft, OSM import, feature pick, read-only map overlay, reference geometry, scene picker, pin links, inline correction, comparison, search, reuse, citations, suggestions, move, copy, delete, drag, snap, contacts, collisions, undo, redo, brief, plan, Walk/Fly, time of day, opaque and transparent sky exports, lighting, lamp, fixture batch, agent lighting preview, stable stats, smoothing, bookmarks, overlay, PNG, scoped comment, multi-edit visual revision, picks, separate outlines, item comparison, accept, reject, step progression");
 } finally {
   releaseBuild();
   ws?.close();

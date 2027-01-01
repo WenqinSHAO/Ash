@@ -259,6 +259,16 @@ The [comparison](src/agent/procedure-tests.ts) runs both versions on the same dr
 
 `procedures({action:"test",id:"span@2"})` reruns the comparison against the parent on the current draft. Without a visible parent it runs the cases alone. Test overrides are temporary. An intentional difference from the parent will still appear on a retest. Check the actual geometry separately.
 
+## Visual revision
+
+[Compare & comment](README.md#review-several-edits-together) uses the existing proposal comment route and one run. A normal chat comment still has its original scope rules. A [batch](src/agent/revision.ts) supplies one note per pending [review group](src/agent/review-items.ts). Studio checks the project, snapshot, remaining change count, item IDs and any active instruction version. The server resolves the targets, instruction text and reference IDs. Input pictures are player sketches. Each carries its strokes and the scene camera or image identity. Midpoint picks are hints only. A drawing never expands edit authority.
+
+The initial draft contains the prior pending operations on the current accepted base. The coding checkout and linked step evidence remain accessible. Ask Ash to reuse them. The submission guard compares the final draft **to the initial draft** using stable typed lock keys. Only Check and Rework targets may differ. A shared model change that would affect a protected pending placement also blocks submission. The scope is a whole operation or linked group. It cannot guarantee that a detail described in prose survived inside a regenerated model. Workspace files and semantic metadata have their own persistence rules. For a valid revision, compute the complete proposal against the accepted base and map outcomes onto its new review IDs. Only the player can accept it.
+
+- An ordinary submission can attach short `findings` by stable target, optional saved reference and `reviewViewId` from an authored draft render. A stale or undelivered camera is ineligible. Only a few recent angles and explicitly linked angles travel with the proposal.
+- During batch revision, `render_view({of:"draft", camera:"c1"})` recalls that comment angle. A submission needs one short outcome per comment and a separate delivered authored view of the final draft when it has placements and geometry changes. The card reports actual target changes independently of Ash’s explanation. A per-item camera check means that exact comment camera was requested on the final draft and delivered to the model. It does not measure comprehension or certify visibility.
+- **Previous** reconstructs only the operations pending when the new proposal was made, including after a partial decision on the old one. The comparison expires when the base or the new proposal’s pending set changes. A failed correction leaves the earlier card pending.
+
 ## What the camera proves
 
 - [Viewport](src/app/viewport.ts), [renderer](src/core/render.ts) and [selection](src/agent/selection.ts) must agree on camera, projection, clipping, resolution, snapshot and displayed review side. Discard out-of-order frames. Hold the camera fixed for a comparison. Diff describes visible pixels. Check the operation list for hidden changes.
