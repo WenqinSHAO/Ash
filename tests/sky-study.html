@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ash · Colour bands</title>
+<style>
+*{box-sizing:border-box}body{background:#121320;color:#fff4d9;font:16px/1.45 system-ui;margin:24px auto;max-width:1180px;padding:0 20px}
+header,nav,footer{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+h1{font-size:clamp(22px,3vw,32px);line-height:1;margin:0 auto 0 0}
+header span,output,button,figcaption{font:600 13px ui-monospace,monospace}
+header span{color:#ffb373;letter-spacing:1px}
+p{color:#c3c4d5;margin:12px 0}
+button{color:inherit;border:1px solid #49465b;background:#242536;padding:9px 10px;cursor:pointer}
+button[aria-pressed=true],button:hover{background:#ffd39e;color:#191928;border-color:#ffd39e}
+nav{margin:18px 0 8px}main{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 14px}
+main.zoom{grid-template-columns:1fr;max-width:960px;margin:auto}
+figure{margin:0}figcaption{padding:7px 0;color:#ffcb98}
+canvas{display:block;width:100%;aspect-ratio:16/9;cursor:zoom-in;image-rendering:pixelated}
+.zoom canvas{cursor:zoom-out}
+input{flex:1;accent-color:#ffd39e}
+footer{padding-top:16px;margin-top:12px;border-top:1px solid #393849}
+@media (max-width:680px){main{grid-template-columns:1fr}header span{width:100%}}
+</style>
+<header><h1>How soft should the bands be?</h1><span>ASH / SAINT-LOUIS · R161</span></header>
+<p>Choose a view or play the sunset. Click a frame to enlarge it, then use the arrow keys to switch treatments.</p>
+<nav aria-label="View"></nav>
+<footer><button id="play">▶ Play sunset</button><input id="scrub" aria-label="Sunset frame" type="range" min="0" value="0"><output id="time"></output></footer>
+<main></main>
+<p>All four share one geometry pass, soft clouds, sun and moon. A, B and C use the earlier palette. Their colour transitions span about 1°, 2.5° and 5° of sky near the horizon. The clock moves from 18:09 to 18:33 during the camera tilt.</p>
+<script>
+const {views,count}=/*DATA*/;
+const $=q=>document.querySelector(q);
+const nav=$('nav'),main=$('main'),play=$('#play'),scrub=$('#scrub'),time=$('#time');
+let shot=0,zoom=-1,timer;
+const load=src=>{const im=new Image();im.src=src;return im};
+const stills=views.map((_,i)=>[0,1,2,3].map(j=>load(i+'-'+j+'.png')));
+const sequence=Array.from({length:count},(_,i)=>load('tilt-'+i+'.png'));
+const captions=['Studio · smooth','A · narrow','B · medium','C · wide'];
+const panels=captions.map((label,j)=>{
+  const panel=document.createElement('figure');
+  panel.innerHTML='<figcaption>'+label+'</figcaption><canvas tabindex="0" aria-label="'+label+'"></canvas>';
+  main.append(panel);
+  const c=panel.querySelector('canvas');
+  c.onclick=()=>enlarge(zoom===j?-1:j);
+  c.onkeydown=e=>{if(e.key==='Enter')c.click()};
+  return {panel,c};
+});
+function enlarge(j){
+  zoom=j;main.classList.toggle('zoom',j>=0);
+  panels.forEach(({panel},k)=>panel.hidden=j>=0&&j!==k);
+}
+function draw(){
+  const frame=Number(scrub.value);
+  const minute=shot===-1?1089+24*frame/(count-1):views[shot][1]*60;
+  time.textContent=String(Math.floor(minute/60)).padStart(2,'0')+':'+String(Math.floor(minute%60)).padStart(2,'0');
+  panels.forEach(({c},j)=>{
+    const im=shot===-1?sequence[frame]:stills[shot][j];
+    if(!im.naturalWidth){im.onload=draw;return}
+    const tiles=shot===-1?2:1;
+    const w=im.naturalWidth/tiles,h=im.naturalHeight/tiles;
+    if(c.width!==w||c.height!==h){c.width=w;c.height=h}
+    c.getContext('2d').drawImage(im,tiles===2?j%2*w:0,tiles===2?Math.floor(j/2)*h:0,w,h,0,0,w,h);
+  });
+}
+function pause(){clearInterval(timer);timer=null;play.textContent='▶ Play sunset'}
+function select(i){
+  pause();shot=i;
+  [...nav.children].forEach((b,j)=>b.setAttribute('aria-pressed',String(i===j)));
+  draw();
+}
+views.forEach(([label],i)=>{
+  const b=document.createElement('button');b.textContent=label;b.onclick=()=>select(i);nav.append(b);
+});
+scrub.max=count-1;scrub.oninput=()=>select(-1);
+play.onclick=()=>{
+  if(timer){pause();return}
+  if(shot!==-1||Number(scrub.value)===count-1)scrub.value=0;
+  select(-1);play.textContent='Ⅱ Pause';
+  timer=setInterval(()=>{
+    scrub.value=Number(scrub.value)+1;draw();
+    if(Number(scrub.value)===count-1)pause();
+  },1000/12);
+};
+document.onkeydown=e=>{
+  if(e.key==='Escape')enlarge(-1);
+  if(e.target!==scrub && (e.key==='ArrowRight'||e.key==='ArrowLeft')){
+    enlarge((Math.max(0,zoom)+(e.key==='ArrowRight'?1:3))%4);
+  }
+};
+select(0);
+</script>
+</html>

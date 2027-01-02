@@ -59,9 +59,12 @@ function distantSky(g:Surfaces,meta:RenderMeta,light:Lighting) {
 // The illustrated look exaggerates the optical path on distant planes.
 // Extend the path gradually, reaching 2.6× at 330 m.
 // Keep the original metric path up close and use the same air as Lit.
-export function aerial(image:Image,g:Surfaces,meta:RenderMeta,light:Lighting) {
+export function aerial(image:Image,g:Surfaces,meta:RenderMeta,light:Lighting,gradient?:Image) {
   if(!light.haze)return image;
-  const air=atmosphere(light),sky=distantSky(g,meta,light);
+  // A custom sky must supply its matching gradient without discs or clouds.
+  if(gradient && (gradient.width!==image.width || gradient.height!==image.height))
+    throw Error("Sky gradient must match the frame");
+  const air=atmosphere(light),sky=gradient??distantSky(g,meta,light);
   const out=makeImage(image.width,image.height);
   for(let i=0;i<image.pixels.length;i++) {
     const c=image.pixels[i],z=g.depth[i];

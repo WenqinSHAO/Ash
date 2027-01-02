@@ -97,7 +97,8 @@ function disc(azimuth:number,elevation:number,radius:number,pixel:number) {
   };
 }
 
-export function skySampler(light: Lighting, env: Environment, pixel=0) {
+// An optional elevation ramp changes only the sky under the clouds and discs.
+export function skySampler(light: Lighting, env: Environment, pixel=0, skyGrade?: (z:number)=>number) {
   const {horizon,zenith,cloud,night,warmth} = skyPalette(env);
   const sun = light.sun>0 && disc(light.azimuth,light.elevation,.036,pixel);
   const sunColor = mix(rgba(255,253,216),rgba(255,222,141),warmth);
@@ -109,10 +110,11 @@ export function skySampler(light: Lighting, env: Environment, pixel=0) {
   const stars=night && env.stars;
   const hasClouds=env.clouds && env.cloudOpacity;
   // Ease the square-root gradient at the horizon to avoid a bright seam.
-  const gradient = (z:number) => mix(horizon,zenith,(Math.sqrt(clamp(z)+.0225)-.15)/(Math.sqrt(1.0225)-.15));
+  const gradient = skyGrade ?? ((z:number) => mix(horizon,zenith,(Math.sqrt(clamp(z)+.0225)-.15)/(Math.sqrt(1.0225)-.15)));
 
+  const base=gradient(0);
   function sample(x:number,y:number,z:number) {
-    if (z<=0) return horizon;
+    if (z<=0) return base;
     let color = gradient(z);
     const horizonFade=smooth(z/.075);
     if (sun) color=mix(color,sunColor,sun(x,y,z,sunStrength,.56)*horizonFade);
