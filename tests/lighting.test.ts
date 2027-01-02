@@ -1,6 +1,6 @@
 import { cameraBasis, type Vec3 } from "../src/core/camera.ts";
 import { adjustEnvironment, clearDay } from "../src/core/environment.ts";
-import { skyPalette, skySampler } from "../src/core/sky.ts";
+import { atmosphere, skyPalette, skySampler } from "../src/core/sky.ts";
 import { sceneLighting } from "../src/agent/lighting.ts";
 import { fixtures, lampsOf, switchFixtures } from "../src/core/fixtures.ts";
 import { brightRegions } from "../src/core/lighting.ts";
@@ -100,6 +100,24 @@ test("haze uses physical depth in perspective and is stable under orbit target s
   assert.ok(blue(far.pixels[0]) > blue(floor(w,fog))+50);
   const orbit = (z: number) => renderWorld(w,{camera:{yaw:0,elevation:90,target:[0,0,z],scale:.01},size:[24,24],lighting:fog});
   assert.deepEqual(orbit(0).pixels,orbit(50000).pixels);
+});
+
+test("air attenuates energy along the path and reacts to a zenith change in a warm renderer",()=>{
+  const black=rgba(0,0,0);
+  const fog=atmosphere({...sky,sky:0,haze:1});
+  assert.equal(fog(black,160),black);
+  const lamp=rgba(255,154,70);
+  assert.equal(fog(lamp,0),lamp);
+  assert.ok(Math.abs((red(fog(lamp,160))/255)**2-Math.exp(-1))<.005);
+  assert.ok(Math.abs(red(fog(fog(lamp,60),100))-red(fog(lamp,160)))<=1);
+
+  const render=rendererForSnapshot(room());
+  const view:RenderOptions={...floorView,perspective:{...floorView.perspective!,eye:[50,50,180000]}};
+  const sample=(zenith:string)=>render({...view,lighting:adjustEnvironment({...sky,haze:1},
+    {visible:false,horizon:"#151515",zenith})}).pixels[0];
+  const amber=sample("#ff9900"),indigo=sample("#4422ff");
+  assert.ok(red(amber)>red(indigo) && blue(amber)<blue(indigo));
+  assert.equal(sample("#ff9900"),amber);
 });
 
 test("selective and full sampling retain subpixel detail, transparent margins and straight colour", () => {

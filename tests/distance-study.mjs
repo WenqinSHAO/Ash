@@ -1,8 +1,6 @@
 import {surfaceBuffer} from "../src/core/lighting.ts";
-import {makeImage} from "../src/core/png.ts";
-import {compositeSky} from "../src/core/sky.ts";
 import {red,green,blue} from "../src/core/color.ts";
-import {relief,poster} from "../src/core/illustration.ts";
+import {relief} from "../src/core/illustration.ts";
 import {linework} from "../src/core/linework.ts";
 import {aerial,groupDetail} from "../src/core/aerial.ts";
 import assert from "node:assert/strict";
@@ -51,7 +49,7 @@ export function distanceStudy(world,size,render,far,shot,frames) {
     for(const k of i%2?[1,0]:[0,1]) {
       const g=k?far:near;
       const t=now();
-      const f=render({...opts,perspective:{...opts.perspective,far:(k?1600:300)/world.metersPerUnit},surfaces:g});
+      const f=render({...opts,lighting:{...opts.lighting,haze:0},perspective:{...opts.perspective,far:(k?1600:300)/world.metersPerUnit},surfaces:g});
       ray[k]=now()-t;
       if(k)long=f;
       const start=now();
@@ -59,13 +57,11 @@ export function distanceStudy(world,size,render,far,shot,frames) {
       filterMs[k]=now()-start;
     }
     const start=now();
-    const clean=draw(long,far,false),sky=makeImage(...size);
-    compositeSky(sky,long.meta,opts.lighting);
-    const horizon=poster(sky);
+    const clean=draw(long,far,false);
     const setup=now()-start;
     for(const k of i%2?[3,2]:[2,3]) {
       const t=now();
-      variants[k]=aerial(k===3?groupDetail(clean,far):clean,far,horizon);
+      variants[k]=aerial(k===3?groupDetail(clean,far):clean,far,long.meta,opts.lighting);
       filterMs[k]=setup+now()-t;
     }
     if(i>=0) {

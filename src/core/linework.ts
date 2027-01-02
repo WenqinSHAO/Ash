@@ -71,9 +71,9 @@ export function contactShade(g:Surfaces,meta:RenderMeta,metresPerUnit=1) {
 
 // Compress midtones on broad planes. Keep gradients in lamplight continuous
 // and use the colour of the underlying material to carry the shadow.
-function print(c:number,exposure:number,contact:number,day:boolean) {
+function print(c:number,exposure:number,contact:number,day:number) {
   const y=brightness(c),lit=clamp(exposure/110)*clamp((y-52)/88);
-  const band=day?(Math.round(y/47)*47-y)*.4:0;
+  const band=(Math.round(y/47)*47-y)*.4*day;
   const mid=4*y/255*(1-y/255);
   const lift=band+(y-130)*.07;
   const color=rgba(byte(red(c)+lift+mid*(lit*29+2)),byte(green(c)+lift+mid*(lit*19-3)),
@@ -86,7 +86,7 @@ function print(c:number,exposure:number,contact:number,day:boolean) {
 export type StrokeRecorder=(i:number,fill:number,ink:number,weight:number,crease:boolean)=>void;
 export type LineStyle="silhouette"|"hierarchy"|"print";
 export function linework(base:Image,meta:RenderMeta,g:Surfaces,world:World,creases:Float32Array,
-    style:LineStyle,day:boolean,plate?:Image,record?:StrokeRecorder):Image {
+    style:LineStyle,day:boolean|number,plate?:Image,record?:StrokeRecorder):Image {
   const {width:w,height:h,pixels}=base;
   const cam=meta.perspective;
   if(!g.incident || g.incident.length!==pixels.length || creases.length!==pixels.length ||
@@ -155,7 +155,7 @@ export function linework(base:Image,meta:RenderMeta,g:Surfaces,world:World,creas
       if(mix)c=blend(c,rgba(byte(r/count),byte(greenSum/count),byte(b/count)),mix);
       const direct=mix?incident[i]*(1-mix)+light/count*mix:incident[i];
       const haze=clamp((distance-42)/128);
-      c=blend(print(c,direct,contact[i],day),c,haze);
+      c=blend(print(c,direct,contact[i],Number(day)),c,haze);
     }
     let weight=stroke[i];
     const x=i%w,glint=clamp(incident[i]/100);

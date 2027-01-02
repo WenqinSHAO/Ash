@@ -614,7 +614,7 @@ function rendererForItems(items: RenderItem[], metres: number, worldView=false, 
     }
     // Background-only edits (e.g. cloud cover) can reuse cached face lighting.
     const env = options.lighting?.environment;
-    const surface = env ? {...options.lighting,environment:{hour:env.hour,horizon:env.horizon}} : options.lighting;
+    const surface = env ? {...options.lighting,environment:{hour:env.hour,horizon:env.horizon,zenith:env.zenith}} : options.lighting;
     const key = surface ? JSON.stringify([surface,options.clip,!!geometry?.incident]) :
       options.quality === "edges" || geometry ? "geometry" : undefined;
     if (key !== previous) {

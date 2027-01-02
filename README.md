@@ -97,7 +97,7 @@ In **Walk** and **Fly**, drag to look, use WASD or arrows to move and Shift for 
 
 ### Try an illustrated view
 
-Open **Light → Illustrated** in a scene or model. Look at a tree beside a building. The outline picks up the shaded colour of the leaves, while corners and thin rails keep a firmer line. Move the clock to see the lit edge change. In Walk or Fly, choose **Outdoors** with **Show sky** on to see distant roofs simplify and fade into the sky. Illustrated keeps the same scene and lamps. Choose **Lit** to compare at the same time of day or **Unlit** to inspect the original colours.
+Open **Light → Illustrated** in a scene or model. Look at a tree beside a building. The outline picks up the shaded colour of the leaves, while corners and thin rails keep a firmer line. Move the clock to see the lit edge change. In Walk or Fly, try **Outdoors**, then move the clock past sunset. Distant roofs lose contrast in the colour of the available light. Set **Distance haze** to zero for clear air. Illustrated still simplifies fine detail. **Show sky** only controls the backdrop. Illustrated keeps the same scene and lamps. Choose **Lit** to compare at the same time of day or **Unlit** to inspect the original colours.
 
 **Save for scene** remembers the look across launches. A saved **View** can keep its own look. **↓ PNG** renders the settled view at a 1,024 px long edge. For a cutout, enable **Transparent PNG background** under **Light → Detail**. Illustrated uses crisp single samples, so smoothing and 2× sampling are available in the other modes. During movement the preview uses fewer pixels. Proposal **Before** and **After** support Illustrated. **Diff** and side-by-side edit comparisons use authored colours.
 

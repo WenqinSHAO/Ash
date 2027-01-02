@@ -4,7 +4,7 @@ import { blue, green, red, rgba } from "./color.ts";
 import { localToWorldOffset, type AABB, type ObjectVersion, type Yaw } from "./model.ts";
 import { lampsOf, anchorKey, type FixtureRule } from "./fixtures.ts";
 import { environmentSettings, type Environment } from "./environment.ts";
-import { skyPalette } from "./sky.ts";
+import { atmosphere, skyPalette } from "./sky.ts";
 import type { PartBox } from "./semantic.ts";
 
 export const LAMP_RADIUS_M = 5;
@@ -244,7 +244,7 @@ export function makeShader(items: RenderItem[], metres: number, light: Lighting 
     lamps: Source[], blocked?: Blocked, bounce?: (p:Vec3)=>Vec3 | undefined,
     albedo?: (color:number)=>number, captureIncident=false) {
   const palette = light?.environment && skyPalette(light.environment);
-  const horizon = palette?.horizon ?? rgba(184,207,224);
+  const air = light?.haze ? atmosphere(light,palette) : undefined;
   const warmSun = palette?.warmth ?? 0;
   const night = palette?.night ?? 0;
   const nearby = lamps.length > 4 ? nearbySources(lamps,metres) : () => lamps;
@@ -318,8 +318,6 @@ export function makeShader(items: RenderItem[], metres: number, light: Lighting 
     const sample = shade(item,hit,p,axis,sign);
     if (geometry?.incident) geometry.incident[i] = Math.floor(sample/0x100000000);
     const c = sample >>> 0;
-    if (!light.haze) return c;
-    const fog = 1-Math.exp(-depth*light.haze/160);
-    return rgba(byte(red(c)*(1-fog)+red(horizon)*fog),byte(green(c)*(1-fog)+green(horizon)*fog),byte(blue(c)*(1-fog)+blue(horizon)*fog));
+    return air ? air(c,depth) : c;
   };
 }

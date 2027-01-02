@@ -25,7 +25,9 @@ export function rendererForStudio(world: World) {
     if (!light?.illustrated) return render(options);
     const [w,h] = validateSize(options.size);
     const surfaces = {...surfaceBuffer(w,h),incident:new Uint8Array(w*h)};
-    const raw = render({...options,quality:undefined,surfaces});
+    // Perspective prints apply air once, after the ink and pigment passes.
+    const lighting = options.perspective && light.haze ? {...light,haze:0} : light;
+    const raw = render({...options,lighting,quality:undefined,surfaces});
     const frame = printFrame(raw,surfaces,world,light);
     // Remove the backdrop last. Distant subjects keep their sky tint.
     if (options.transparent) {

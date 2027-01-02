@@ -1,8 +1,10 @@
-// Daylight illustration study. Preserve the underlying renderer's lighting
-// and replace the short-range colour wash in Form with receding planes.
+// Illustrate distant planes without baking atmospheric colour into the ink.
 import {alpha,blue,green,red,rgba} from "./color.ts";
 import {makeImage,type Image} from "./png.ts";
-import type {Surfaces} from "./lighting.ts";
+import {atmosphere,compositeSky} from "./sky.ts";
+import {poster} from "./illustration.ts";
+import type {RenderMeta} from "./render.ts";
+import type {Lighting,Surfaces} from "./lighting.ts";
 
 const clamp=(x:number)=>Math.max(0,Math.min(1,x));
 const byte=(n:number)=>Math.round(Math.max(0,Math.min(255,n)));
@@ -45,30 +47,29 @@ export function groupDetail(image:Image,g:Surfaces) {
   return out;
 }
 
-export function aerial(image:Image,g:Surfaces,sky:Image,printed=false) {
+// Use only the broad gradient. Solar discs, stars and cloud silhouettes
+// must not shine through opaque geometry, even on a transparent export.
+function distantSky(g:Surfaces,meta:RenderMeta,light:Lighting) {
+  if(!light.environment || !g.depth.some(z=>z>280))return;
+  const sky=makeImage(...meta.size);
+  for(let i=0;i<g.depth.length;i++)if(g.depth[i]<=280)sky.pixels[i]=0xff000000;
+  compositeSky(sky,meta,{...light,sun:0,environment:{...light.environment,visible:true,stars:0,clouds:0}});
+  return poster(sky);
+}
+
+// The illustrated look exaggerates the optical path on distant planes.
+// Extend the path gradually, reaching 2.6× at 330 m.
+// Keep the original metric path up close and use the same air as Lit.
+export function aerial(image:Image,g:Surfaces,meta:RenderMeta,light:Lighting) {
+  if(!light.haze)return image;
+  const air=atmosphere(light),sky=distantSky(g,meta,light);
   const out=makeImage(image.width,image.height);
   for(let i=0;i<image.pixels.length;i++) {
     const c=image.pixels[i],z=g.depth[i];
-    if(!g.instance[i] || (printed && z<=42)){out.pixels[i]=c;continue}
-    const horizon=sky.pixels[i];
-    // Warm highlights recede into periwinkle, then into the actual
-    // backdrop on the same ray before the 1.6 km draw limit.
-    const value=red(c)*.27+green(c)*.59+blue(c)*.14;
-    const warm=(1-smooth(z/165))*(.4+.6*clamp((g.incident?.[i]??0)/105))*clamp((value-64)/80);
-    const air=1-Math.exp(-Math.pow(z/330,1.55));
-    const fade=smooth((z-280)/820);
-    const form=(value-150)*.18;
-    const band=smooth((z-130)/340);
-    // Print already warms near subjects. Crossfade as its grade recedes.
-    const amount=printed?smooth((z-42)/86):1;
-    const paint=(v:number,light:number,cool:number,skyTone:number)=>{
-      const near=v+light*warm+(v-138)*.10*(1-band);
-      const far=cool+form*(1-band);
-      const colour=(near+(far-near)*air)*(1-fade)+skyTone*fade;
-      return byte(v+(colour-v)*amount);
-    };
-    out.pixels[i]=rgba(paint(red(c),22,125,red(horizon)),paint(green(c),7,154,green(horizon)),
-      paint(blue(c),-19,201,blue(horizon)),alpha(c));
+    if(!g.instance[i]){out.pixels[i]=c;continue}
+    const path=z<=42?z:z*(1+1.6*smooth((z-42)/86)*Math.sqrt(z/330));
+    const fade=sky?smooth((z-280)/820):0;
+    out.pixels[i]=air(c,path,sky?.pixels[i],fade);
   }
   return out;
 }

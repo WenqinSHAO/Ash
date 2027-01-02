@@ -59,3 +59,28 @@ test("the extended skyline is selectable and can be reopened for review at the s
   assert.equal(pickWithSelectionCamera(world,{...camera,farMetres:undefined},pixel).length,0);
   assert.throws(()=>pickWithSelectionCamera(world,{...camera,farMetres:Infinity},pixel),/farMetres/);
 });
+
+test("the Illustrated skyline keeps its night palette as the sun sets or the backdrop is hidden",()=>{
+  const render=rendererForStudio(terrace());
+  const view:RenderOptions={size:[51,51],
+    perspective:{eye:[0,260000,600],yaw:0,fov:10,near:30,far:1600000}};
+  const dusk=adjustEnvironment(illustrated,{hour:18.5});
+  const night=adjustEnvironment(illustrated,{hour:23});
+  const pixel=(lighting:typeof illustrated)=>{
+    const c=render({...view,lighting,transparent:true}).pixels[25*51+25];
+    assert.equal(alpha(c),255);
+    return c;
+  };
+  const lastSun=pixel(adjustEnvironment(illustrated,{hour:18.4999}));
+  const firstShade=pixel(dusk);
+  const late=pixel(night);
+  for(const shift of [0,8,16]){
+    const channel=(p:number)=>(p>>>shift)&255;
+    assert.ok(Math.abs(channel(lastSun)-channel(firstShade))<=2);
+    assert.ok(channel(late)<80);
+  }
+  assert.equal(pixel(adjustEnvironment(night,{visible:false})),late);
+  assert.notEqual(pixel({...night,haze:0}),late);
+  assert.equal(pixel({...night,haze:0}),pixel({...night,haze:0,sun:1e-8}));
+  assert.equal(pixel(night),late);
+});

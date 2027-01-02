@@ -2,8 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {aerial,groupDetail} from "../src/core/aerial.ts";
 import {rgba,alpha,red,blue} from "../src/core/color.ts";
+import {adjustEnvironment} from "../src/core/environment.ts";
 import {daylight} from "../src/core/fixtures.ts";
-import {relief,materialPigment} from "../src/core/illustration.ts";
+import {compositeSky} from "../src/core/sky.ts";
+import {poster,relief,materialPigment} from "../src/core/illustration.ts";
 import {contactShade,linework} from "../src/core/linework.ts";
 import {surfaceBuffer} from "../src/core/lighting.ts";
 import {makeImage} from "../src/core/png.ts";
@@ -96,18 +98,39 @@ test("distant grouping respects foreground, sky and depth breaks",()=>{
   assert.equal(result.pixels[9],base.pixels[9],"opposite side cannot wrap into this edge");
 });
 
-test("distant colour fades into the actual backdrop and keeps near highlights warm",()=>{
+test("air preserves warm highlights up close and converges on the sky gradient in daylight",()=>{
+  const {frame:{meta}}=stage([5,1]);
+  const light=adjustEnvironment(daylight,{hour:12,clouds:0,stars:0});
   const base=makeImage(5,1,rgba(160,160,160));
-  const g={...surfaceBuffer(5,1),incident:new Uint8Array(5).fill(150)};
+  base.pixels[0]=rgba(244,181,125);
+  const g=surfaceBuffer(5,1);
   g.instance.set([1,1,1,1,0]);
   g.depth.set([15,320,1100,1599,0]);
-  const sky=makeImage(5,1,rgba(215,218,240));
-  sky.pixels[3]=rgba(250,220,200);
-  const result=aerial(base,g,sky);
-  const [near,mid,far,end,empty]=result.pixels;
+  const sky=makeImage(5,1);
+  compositeSky(sky,meta,{...light,sun:0});
+  const gradient=poster(sky);
+  const [near,mid,far,end,empty]=aerial(base,g,meta,light).pixels;
   assert.ok(red(near)>blue(near));
   assert.ok(blue(mid)>red(mid));
-  assert.equal(far,sky.pixels[2]);
-  assert.equal(end,sky.pixels[3]);
+  assert.equal(far,gradient.pixels[2]);
+  assert.equal(end,gradient.pixels[3]);
   assert.equal(empty,base.pixels[4]);
+});
+
+test("distance haze attenuates a lit window and its contrast with an unlit wall",()=>{
+  const {frame:{meta}}=stage([6,1]);
+  const night=adjustEnvironment(daylight,{hour:23});
+  const base=makeImage(6,1);
+  const g=surfaceBuffer(6,1);
+  g.instance.fill(1);
+  g.depth.set([10,10,250,250,500,500]);
+  for(let i=0;i<6;i++)base.pixels[i]=i%2?rgba(0,0,0):rgba(255,182,72);
+  assert.deepEqual(aerial(base,g,meta,{...night,haze:0}),base);
+  const [a,b,c,d,e,f]=Array.from(aerial(base,g,meta,night).pixels,red);
+  assert.ok(a>c && c>e && e>f);
+  assert.ok(a-b>c-d && c-d>e-f);
+  assert.ok(d>b && f<50);
+  const dark=aerial(base,g,meta,{...night,sky:0,sun:0});
+  assert.equal(dark.pixels[5],rgba(0,0,0));
+  assert.ok(red(dark.pixels[4])<e);
 });

@@ -12,8 +12,7 @@ function mix(a:number,b:number,t:number) {
     Math.round(blue(a)+(blue(b)-blue(a))*t));
 }
 
-// Time, zenith, horizon and cloud highlights. Reuse the horizon as the fog
-// colour, including for a transparent export of a lit scene.
+// Time, zenith, horizon and cloud highlights.
 const colors = [
   [0,"#080f2b","#343e66","#627197"],
   [4.5,"#101932","#444772","#786f93"],
@@ -39,6 +38,28 @@ export function skyPalette(env: Environment) {
   const warmth = clamp(1-Math.abs(Math.abs(env.hour-12)-6)/2.5);
   return {zenith:env.zenith ? parseColor(env.zenith) : color(1),
     horizon:env.horizon ? parseColor(env.horizon) : color(2), cloud:color(3), night,warmth};
+}
+
+// A homogeneous path attenuates surface light and replaces the same fraction
+// with scattered skylight. Approximate the field lighting the air with a
+// broad sky sample. No environment means a neutral daylight chromaticity.
+// Approximate linear light with gamma 2 so bright lamps survive more
+// haze than an interpolation of display bytes would allow.
+export function atmosphere(light: Lighting, palette=light.environment && skyPalette(light.environment)) {
+  const sky = palette ? mix(palette.horizon,palette.zenith,.46) : rgba(184,207,224);
+  // The horizon palette already darkens at dusk. At the far limit let it
+  // take over at ordinary sky fill, but never add light in a blackout.
+  const energy = Math.sqrt(clamp(light.sky*1.6 + .4*light.sun));
+  const source = mix(rgba(0,0,0),sky,energy);
+  const extinction = light.haze/160, horizonWeight = clamp(energy*2);
+  const channel = (surface:number,air:number,t:number) =>
+    Math.round(Math.sqrt(surface*surface*t + air*air*(1-t)));
+  return (surface:number, metres:number, backdrop=0, fade=0) => {
+    const air = fade ? mix(source,backdrop,fade*horizonWeight) : source;
+    const t = Math.exp(-metres*extinction);
+    return rgba(channel(red(surface),red(air),t),channel(green(surface),green(air),t),
+      channel(blue(surface),blue(air),t),alpha(surface));
+  };
 }
 
 function hash(x:number,y:number,seed:number) {
