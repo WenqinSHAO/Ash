@@ -1,6 +1,6 @@
 // A world-direction background. Composite after sampling geometry so a sky
 // never changes occupancy, edge detection, picks or voxel colour.
-import { cameraBasis, perspectiveBasis, perspectiveRayDirection, type Vec3 } from "./camera.ts";
+import { cameraBasis, perspectiveBasis, type Vec3 } from "./camera.ts";
 import { alpha, blue, green, parseColor, red, rgba } from "./color.ts";
 import type { Environment } from "./environment.ts";
 import type { Lighting } from "./lighting.ts";
@@ -68,71 +68,106 @@ function hash(x:number,y:number,seed:number) {
   return ((n ^ (n>>>16))>>>0)/4294967296;
 }
 
-// Value noise wraps around the full azimuth. Its long horizontal cells and
-// quantised edges produce broken cloud stripes locked to the world.
+function smooth(x:number) {
+  const t=clamp(x);
+  return t*t*(3-2*t);
+}
+
+// Continuous, periodic noise keeps the bands fixed in world space while
+// the camera moves. Only the star seed lives on a discrete grid.
 function noise(x:number,y:number,period:number,seed:number) {
   const i = Math.floor(x), j = Math.floor(y);
-  const u = x-i, v = y-j;
+  const u = smooth(x-i), v = smooth(y-j);
   const a = i%period, b = (i+1)%period;
   return (1-v)*((1-u)*hash(a,j,seed)+u*hash(b,j,seed)) +
     v*((1-u)*hash(a,j+1,seed)+u*hash(b,j+1,seed));
 }
 
-export function skySampler(light: Lighting, env: Environment) {
-  const {horizon,zenith,cloud,night,warmth} = skyPalette(env);
-  const sun = cameraBasis(light.azimuth,light.elevation).forward;
-  const sunColor = mix(rgba(255,253,216),rgba(255,222,141),warmth);
-  const period = Math.round(13/env.cloudScale);
-  const ramp = Array.from({length:49},(_,i)=>mix(horizon,zenith,i/48));
-  const gradient = (z:number) => ramp[Math.round(48*Math.sqrt(clamp(z)))];
+// Chord distance is nearly angular distance for these small discs.
+// Keep a soft rim even with a long lens, and cover at least a pixel
+// when the moving viewport is rendering at reduced resolution.
+function disc(azimuth:number,elevation:number,radius:number,pixel:number) {
+  const [a,b,c]=cameraBasis(azimuth,elevation).forward;
+  const edge=Math.max(radius*.12,pixel*.85);
+  return (x:number,y:number,z:number,strength:number,glow:number) => {
+    const d2=Math.max(0,2*(1+x*a+y*b+z*c));
+    const halo=glow/(1+d2*46);
+    const cover=d2>(radius+edge)**2?0:smooth(.5+(radius-Math.sqrt(d2))/(2*edge));
+    return strength*(halo+(1-halo)*cover);
+  };
+}
 
-  function direction([x,y,z]:Vec3) {
+export function skySampler(light: Lighting, env: Environment, pixel=0) {
+  const {horizon,zenith,cloud,night,warmth} = skyPalette(env);
+  const sun = light.sun>0 && disc(light.azimuth,light.elevation,.036,pixel);
+  const sunColor = mix(rgba(255,253,216),rgba(255,222,141),warmth);
+  // An artistic clock like the sun. The moon rises in the east, peaks
+  // at midnight and sets in the west. It adds no second shadow source.
+  const moon = night>0 && disc(360-env.hour*15,43*Math.cos(env.hour*Math.PI/12),.028,pixel);
+  const period = Math.round(13/env.cloudScale);
+  const sunStrength=clamp(light.sun*2.5);
+  const stars=night && env.stars;
+  const hasClouds=env.clouds && env.cloudOpacity;
+  // Ease the square-root gradient at the horizon to avoid a bright seam.
+  const gradient = (z:number) => mix(horizon,zenith,(Math.sqrt(clamp(z)+.0225)-.15)/(Math.sqrt(1.0225)-.15));
+
+  function sample(x:number,y:number,z:number) {
     if (z<=0) return horizon;
     let color = gradient(z);
-    if (light.sun>0) {
-      const distance = Math.max(0,1+x*sun[0]+y*sun[1]+z*sun[2]);
-      const halo = .6/(1+distance*85);
-      color = mix(color,sunColor,distance<.00065 ? 1 : halo*clamp(light.sun*2));
+    const horizonFade=smooth(z/.075);
+    if (sun) color=mix(color,sunColor,sun(x,y,z,sunStrength,.56)*horizonFade);
+    const longitude = stars || hasClouds ? Math.atan2(y,x)/(2*Math.PI)+.5 : 0;
+    if (stars) {
+      const sx=longitude*1536,sy=z*256,u=Math.floor(sx)%1536,v=Math.floor(sy);
+      if (hash(u,v,env.seed+9)<env.stars*.006) {
+        const r2=(sx%1-.5)**2+(sy%1-.5)**2;
+        const star=smooth(1-4*r2)*night*clamp(z*7)*(.48+.48*hash(u,v,env.seed+1));
+        color = mix(color,rgba(236,239,254),star);
+      }
     }
-    const longitude = Math.atan2(y,x)/(2*Math.PI)+.5;
-    const u = Math.floor(longitude*1536)%1536;
-    const v = Math.floor(z*256);
-    if (night && env.stars && hash(u,v,env.seed+9)<env.stars*.006) {
-      color = mix(color,rgba(236,239,254),night*clamp(z*7)*(.3+.7*hash(u,v,env.seed+1)));
-    }
-    if (env.clouds && env.cloudOpacity && z<.97) {
-      const a = u*period/1536, b = v/256*18/env.cloudScale;
+    if (moon) color=mix(color,rgba(224,233,255),moon(x,y,z,night*.86,.18)*horizonFade);
+    if (hasClouds && z<.97) {
+      const a = longitude*period, b = z*18/env.cloudScale;
       const field = .63*noise(a,b,period,env.seed) + .25*noise(a*3,b*2,period*3,env.seed+1)
         + .12*noise(a*9,b*5,period*9,env.seed+2);
-      const cover = clamp((field-.84+env.clouds*.67)*5);
-      const fade = clamp(z*14)*clamp((.97-z)*5);
-      color = mix(color,cloud,Math.round(cover*4)/4*fade*env.cloudOpacity);
+      const cover = smooth(.5+(field-.94+env.clouds*.67)*2.8);
+      const fade = smooth(z*14)*smooth((.97-z)*5);
+      if(cover)color = mix(color,cloud,cover*fade*env.cloudOpacity);
     }
     return color;
   }
-  return {direction,gradient};
+  return {direction:([x,y,z]:Vec3)=>sample(x,y,z),sample,gradient};
 }
 
 type SkyCamera = {elevation:number; perspective?:{yaw:number;pitch:number;fov:number}};
 
-export function compositeSky(image: Image, camera: SkyCamera, light?: Lighting, ceiling?: (dir:Vec3)=>number) {
+export function compositeSky(image: Image, camera: SkyCamera, light?: Lighting, ceiling?: (dir:Vec3)=>number, gradientOnly=false) {
   const env = light?.environment;
   const cam = camera.perspective;
   if (!light || (!env?.visible && !ceiling) || (!cam && camera.elevation===90)) return;
-  const sky = env?.visible ? skySampler(light,env) : undefined;
   const {width:w,height:h,pixels} = image;
+  const pixel = cam ? 2*Math.tan(cam.fov*Math.PI/360)/h : 0;
+  const sky = env?.visible ? skySampler(light,env,pixel) : undefined;
   const basis = cam && perspectiveBasis(cam.yaw,cam.pitch);
   for (let y=0;y<h;y++) {
     // Orthographic rays are parallel. Use a gentle illustration backdrop.
-    const row = sky?.gradient(.55*(1-(y+.5)/h)**2) ?? 0;
+    const row = !basis && sky ? sky.gradient(.55*(1-(y+.5)/h)**2) : 0;
+    // Perspective centre rays share the vertical offset across a scanline.
+    // Avoid allocating a direction vector for every open-sky pixel.
+    const v=(h/2-y-.5)*pixel;
+    const rx=basis ? basis.forward[0]+v*basis.up[0] : 0;
+    const ry=basis ? basis.forward[1]+v*basis.up[1] : 0;
+    const rz=basis ? basis.forward[2]+v*basis.up[2] : 0;
     for (let x=0;x<w;x++) {
       const i = x+y*w;
       const coverage = alpha(pixels[i]);
       if (coverage===255) continue;
       let bg = row;
-      if (basis && cam) {
-        const dir = perspectiveRayDirection(basis,cam.fov,w/h,2*(x+.5)/w-1,1-2*(y+.5)/h);
-        bg = ceiling?.(dir) || sky?.direction(dir) || 0;
+      if (basis) {
+        const u=(x+.5-w/2)*pixel;
+        const inv=1/Math.sqrt(1+u*u+v*v);
+        const dx=(rx+u*basis.right[0])*inv,dy=(ry+u*basis.right[1])*inv,dz=rz*inv;
+        bg = ceiling?.([dx,dy,dz]) || (gradientOnly ? sky?.gradient(dz) : sky?.sample(dx,dy,dz)) || 0;
       }
       if (!bg) continue;
       pixels[i] = coverage ? mix(bg,pixels[i],coverage/255) : bg;

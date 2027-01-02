@@ -280,6 +280,21 @@ test("perspective sky follows direction across positions, aligns with the sun an
   assert.notDeepEqual(view(0,night),view(0,adjustEnvironment(night,{stars:0})));
 });
 
+test("sun and moon have soft rims and the last sunlight fades continuously",()=>{
+  for(const [hour,azimuth,elevation] of [[6,90,5],[0,0,43]]) {
+    const light=adjustEnvironment(sun,{hour,clouds:0,stars:0});
+    const sky=skySampler(light,light.environment!);
+    const ray=(angle:number)=>cameraBasis(azimuth,angle).forward.map(v=>-v) as Vec3;
+    const profile=Array.from({length:161},(_,i)=>red(sky.direction(ray(elevation+i*.02))));
+    assert.ok(profile[0]>profile[160]+20);
+    assert.ok(profile.slice(1).every((v,i)=>Math.abs(v-profile[i])<18));
+    if(hour===6) {
+      const centre=(sun:number)=>skySampler({...light,sun},light.environment!).direction(ray(elevation));
+      assert.equal(centre(0),centre(1e-8));
+    }
+  }
+});
+
 test("sky fills uncovered samples only, leaving geometry, Diff, top and isolated backgrounds intact", () => {
   const w = room();
   const render = rendererForSnapshot(w);

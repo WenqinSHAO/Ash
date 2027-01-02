@@ -257,7 +257,8 @@ export function relief(image:RenderResult,g:Surfaces,world:World,style:"material
   const tone=Float32Array.from(pixels,lightness);
   for(let i=0;i<pixels.length;i++) {
     const c=pixels[i],id=instance[i];
-    if(!id){out.pixels[i]=paint(c,tone[i]);continue}
+    // The sky already has its own continuous colour and disc coverage.
+    if(!id){out.pixels[i]=c;continue}
     const {obj,unit,local}=objects[id-1];
     const z=depth[i],footprint=cam?z/focal:1/ortho;
     const size=unit/footprint,detail=clamp((size-.4)/1.8);

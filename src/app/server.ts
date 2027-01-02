@@ -50,7 +50,6 @@ import { prepareSketch } from "../agent/sketch.ts";
 import { ViewportRenderer } from "./viewport.ts";
 import { groupSummaries } from "../core/groups.ts";
 import { compositeSky } from "../core/sky.ts";
-import { poster } from "../core/illustration.ts";
 import { validateLighting, type Lighting } from "../core/lighting.ts";
 import { WALK_PRESETS } from "../core/walk.ts";
 import { instanceBoundsMetres, probe } from "../core/spatial.ts";
@@ -511,7 +510,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
     function emptyFrame(elevation: number, perspective?: {yaw:number;pitch:number;fov:number}) {
       const frame = {width:w, height:h, pixels:new Uint32Array(w*h)};
       if (!transparent) compositeSky(frame,{elevation,perspective},style.lighting);
-      return encodePng(style.lighting?.illustrated ? poster(frame) : frame);
+      return encodePng(frame);
     }
     const mpu = world.metersPerUnit ?? 1;
     const key = sceneKey(proposalId, item)+(previous?"|previous":"");

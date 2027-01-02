@@ -5,7 +5,7 @@ import {rgba,alpha,red,blue} from "../src/core/color.ts";
 import {adjustEnvironment} from "../src/core/environment.ts";
 import {daylight} from "../src/core/fixtures.ts";
 import {compositeSky} from "../src/core/sky.ts";
-import {poster,relief,materialPigment} from "../src/core/illustration.ts";
+import {relief,materialPigment} from "../src/core/illustration.ts";
 import {contactShade,linework} from "../src/core/linework.ts";
 import {surfaceBuffer} from "../src/core/lighting.ts";
 import {makeImage} from "../src/core/png.ts";
@@ -108,12 +108,11 @@ test("air preserves warm highlights up close and converges on the sky gradient i
   g.depth.set([15,320,1100,1599,0]);
   const sky=makeImage(5,1);
   compositeSky(sky,meta,{...light,sun:0});
-  const gradient=poster(sky);
   const [near,mid,far,end,empty]=aerial(base,g,meta,light).pixels;
   assert.ok(red(near)>blue(near));
   assert.ok(blue(mid)>red(mid));
-  assert.equal(far,gradient.pixels[2]);
-  assert.equal(end,gradient.pixels[3]);
+  assert.equal(far,sky.pixels[2]);
+  assert.equal(end,sky.pixels[3]);
   assert.equal(empty,base.pixels[4]);
 });
 

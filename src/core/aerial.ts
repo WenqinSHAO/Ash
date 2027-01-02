@@ -2,7 +2,6 @@
 import {alpha,blue,green,red,rgba} from "./color.ts";
 import {makeImage,type Image} from "./png.ts";
 import {atmosphere,compositeSky} from "./sky.ts";
-import {poster} from "./illustration.ts";
 import type {RenderMeta} from "./render.ts";
 import type {Lighting,Surfaces} from "./lighting.ts";
 
@@ -53,8 +52,8 @@ function distantSky(g:Surfaces,meta:RenderMeta,light:Lighting) {
   if(!light.environment || !g.depth.some(z=>z>280))return;
   const sky=makeImage(...meta.size);
   for(let i=0;i<g.depth.length;i++)if(g.depth[i]<=280)sky.pixels[i]=0xff000000;
-  compositeSky(sky,meta,{...light,sun:0,environment:{...light.environment,visible:true,stars:0,clouds:0}});
-  return poster(sky);
+  compositeSky(sky,meta,{...light,environment:{...light.environment,visible:true}},undefined,true);
+  return sky;
 }
 
 // The illustrated look exaggerates the optical path on distant planes.

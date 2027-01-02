@@ -6,7 +6,7 @@ import {rendererForStudio,renderComparison} from "../src/app/viewport.ts";
 import {adjustEnvironment} from "../src/core/environment.ts";
 import {daylight} from "../src/core/fixtures.ts";
 import {validateLighting} from "../src/core/lighting.ts";
-import {alpha} from "../src/core/color.ts";
+import {alpha,red,green,blue} from "../src/core/color.ts";
 import {renderWorld,type RenderOptions} from "../src/core/render.ts";
 import {terrace} from "./terrace.ts";
 
@@ -83,4 +83,20 @@ test("the Illustrated skyline keeps its night palette as the sun sets or the bac
   assert.notEqual(pixel({...night,haze:0}),late);
   assert.equal(pixel({...night,haze:0}),pixel({...night,haze:0,sun:1e-8}));
   assert.equal(pixel(night),late);
+});
+
+test("Illustrated preserves a continuous dusk gradient across the full sky",()=>{
+  const render=rendererForStudio(terrace());
+  const view:RenderOptions={size:[161,270],
+    perspective:{eye:[0,0,18000],yaw:45,pitch:21,fov:45,near:30,far:300000}};
+  const light=adjustEnvironment(illustrated,{hour:18.2,clouds:0,stars:0});
+  const sky=render({...view,lighting:light});
+  assert.equal(sky.meta.opaquePixels,0);
+  assert.deepEqual(sky.pixels,render({...view,lighting:{...light,illustrated:false}}).pixels);
+  const column=sky.pixels.filter((_,i)=>i%161===80);
+  assert.ok(new Set(column).size>120);
+  for(const channel of [red,green,blue]){
+    assert.ok(column.slice(1).every((c,i)=>Math.abs(channel(c)-channel(column[i]))<=3));
+  }
+  assert.ok(render({...view,lighting:light,transparent:true}).pixels.every(c=>c===0));
 });
