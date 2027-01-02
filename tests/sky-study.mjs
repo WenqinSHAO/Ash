@@ -8,54 +8,12 @@ import {daylight} from '../src/core/fixtures.ts';
 import {encodePng,composeSheet,makeImage} from '../src/core/png.ts';
 import {skySampler} from '../src/core/sky.ts';
 import {perspectiveBasis,perspectiveRayDirection} from '../src/core/camera.ts';
-import {red,green,blue,rgba} from '../src/core/color.ts';
 import {rendererForSnapshot} from '../src/core/render.ts';
 import {surfaceBuffer} from '../src/core/lighting.ts';
 import {printFrame} from '../src/core/print.ts';
 import {aerial} from '../src/core/aerial.ts';
-import {poster,materialPigment} from '../src/core/illustration.ts';
+import {materialPigment} from '../src/core/illustration.ts';
 
-// Trace the original palette once over a continuous vertical gradient.
-// Replace each jump with an eased transition in ray elevation. Adding
-// overlapping steps also softens tiny bands, without blurring the scene.
-function bands(sky,widthDeg) {
-  const N=2048;
-  const strip=makeImage(N+1,1);
-  for(let i=0;i<=N;i++)strip.pixels[i]=sky.gradient(i/N);
-  const ink=poster(strip).pixels;
-  const ramp=new Uint32Array(N+1);
-  const width=Math.sin(widthDeg*Math.PI/180)*N;
-  const stops=[];
-  for(let i=1;i<=N;i++)if(ink[i]!==ink[i-1])stops.push(i);
-  for(let i=0;i<=N;i++){
-    let r=red(ink[0]),g=green(ink[0]),b=blue(ink[0]);
-    for(const j of stops){
-      const t=Math.max(0,Math.min(1,.5+(i-j+.5)/width)),u=t*t*(3-2*t);
-      const a=ink[j-1],c=ink[j];
-      r+=u*(red(c)-red(a));g+=u*(green(c)-green(a));b+=u*(blue(c)-blue(a));
-    }
-    ramp[i]=rgba(Math.round(r),Math.round(g),Math.round(b));
-  }
-  return z=>ramp[Math.round(Math.max(0,Math.min(1,z))*N)];
-}
-// The original inks can switch families abruptly as the clock moves.
-// Interpolate two three-minute stops for time-lapse previews.
-function clockBands(light,width){
-  const q=light.environment.hour*20;
-  const from=Math.floor(q),t=q-from;
-  const at=tick=>{
-    const point=adjustEnvironment(light,{hour:tick/20});
-    return bands(skySampler(point,point.environment),width);
-  };
-  const lower=at(from);
-  if(!t)return lower;
-  const upper=at(from+1);
-  return z=>{
-    const a=lower(z),b=upper(z);
-    return rgba(Math.round(red(a)*(1-t)+red(b)*t),Math.round(green(a)*(1-t)+green(b)*t),
-      Math.round(blue(a)*(1-t)+blue(b)*t));
-  };
-}
 const dir='out/sky-study/';
 fs.mkdirSync(dir,{recursive:true});
 const store=ProjectStore.readOnly('projects/saint-louis');
@@ -82,8 +40,7 @@ function compare([name,hour,yaw,pitch,fov,clouds],size){
   const base=printFrame(raw,surfaces,w,ungraded);
   const pixel=2*Math.tan(fov*Math.PI/360)/H;
   const basis=perspectiveBasis(yaw,pitch);
-  const sky=skySampler(lighting,lighting.environment,pixel);
-  const variants=widths.map(width=>width?skySampler(lighting,lighting.environment,pixel,clockBands(lighting,width)):sky);
+  const variants=widths.map(width=>skySampler(lighting,lighting.environment,pixel,width));
   const frames=variants.map(()=>({...base,pixels:base.pixels.slice()}));
   const gradients=variants.map(()=>makeImage(W,H));
   for(let i=0;i<base.pixels.length;i++)if(!surfaces.instance[i] || surfaces.depth[i]>280){
@@ -98,10 +55,8 @@ function compare([name,hour,yaw,pitch,fov,clouds],size){
     // The style cannot recolour the foreground or modify the silhouette.
     for(let i=0;i<surfaces.depth.length;i++)if(surfaces.instance[i] && surfaces.depth[i]<=280)
       for(let j=1;j<results.length;j++)assert.equal(results[j].pixels[i],results[0].pixels[i]);
-  }
-  if(name==='Dusk'){
     const studio=rendererForStudio(w)({size,perspective,lighting});
-    assert.deepEqual(results[0].pixels,studio.pixels);
+    assert.deepEqual(results[2].pixels,studio.pixels);
   }
   return results;
 }

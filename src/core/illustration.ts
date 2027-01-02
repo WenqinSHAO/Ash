@@ -42,11 +42,13 @@ function paint(c:number,value:number,haze=0) {
   const band=haze ? distanceInks.get(colors)![Math.round(haze*3)] : colors;
   return (band[index]&0xffffff | c&0xff000000)>>>0;
 }
+export function posterColor(c:number) {
+  return paint(c,lightness(c));
+}
 export function poster(image:Image):Image {
   const out=makeImage(image.width,image.height);
   for(let i=0;i<image.pixels.length;i++) {
-    const c=image.pixels[i];
-    out.pixels[i]=paint(c,lightness(c));
+    out.pixels[i]=posterColor(image.pixels[i]);
   }
   return out;
 }
@@ -178,7 +180,7 @@ export function illustrate(image:RenderResult,g:Surfaces,world:World,style:"cont
 // Study 2. Choose pigment once per authored colour. The ordinary face
 // shader then lights it, leaving the full range of lamp and bounce values.
 export function materialPigment(color:number) {
-  const ink=paint(color,lightness(color));
+  const ink=posterColor(color);
   // Retain some of the source hue where two nearby stones straddle
   // a ramp threshold. Very dark material can still reflect coloured light.
   const blend=(f:(c:number)=>number)=>Math.round(.58*f(ink)+.42*f(color));

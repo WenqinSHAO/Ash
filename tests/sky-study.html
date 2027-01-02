@@ -33,7 +33,7 @@ let shot=0,zoom=-1,timer;
 const load=src=>{const im=new Image();im.src=src;return im};
 const stills=views.map((_,i)=>[0,1,2,3].map(j=>load(i+'-'+j+'.png')));
 const sequence=Array.from({length:count},(_,i)=>load('tilt-'+i+'.png'));
-const captions=['Studio · smooth','A · narrow','B · medium','C · wide'];
+const captions=['Continuous sky','A · narrow','B · Studio Illustrated','C · wide'];
 const panels=captions.map((label,j)=>{
   const panel=document.createElement('figure');
   panel.innerHTML='<figcaption>'+label+'</figcaption><canvas tabindex="0" aria-label="'+label+'"></canvas>';

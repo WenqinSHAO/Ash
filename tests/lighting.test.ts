@@ -280,6 +280,24 @@ test("perspective sky follows direction across positions, aligns with the sun an
   assert.notDeepEqual(view(0,night),view(0,adjustEnvironment(night,{stars:0})));
 });
 
+test("Illustrated interpolates the palette across clock stops and respects custom sky colours",()=>{
+  const at=(hour:number,horizon?:string,zenith?:string)=>{
+    const light=adjustEnvironment({...sun,illustrated:true},{hour,horizon,zenith});
+    return skySampler(light,light.environment!).gradient;
+  };
+  const dusk=at(18.2),mid=at(18.225),later=at(18.25);
+  for(const z of [0,.03,.15,.35,.6,1]) {
+    for(const channel of [red,blue]) {
+      const expected=(channel(dusk(z))+channel(later(z)))/2;
+      assert.ok(Math.abs(channel(mid(z))-expected)<=.51);
+    }
+    assert.equal(at(0)(z),at(24)(z));
+  }
+  assert.notEqual(at(18.2,"#001144")(0),dusk(0));
+  assert.notEqual(at(18.2,undefined,"#ffeebb")(1),dusk(1));
+  assert.equal(at(18.2)(.15),dusk(.15));
+});
+
 test("sun and moon have soft rims and the last sunlight fades continuously",()=>{
   for(const [hour,azimuth,elevation] of [[6,90,5],[0,0,43]]) {
     const light=adjustEnvironment(sun,{hour,clouds:0,stars:0});

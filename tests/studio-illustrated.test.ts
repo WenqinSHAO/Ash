@@ -85,18 +85,21 @@ test("the Illustrated skyline keeps its night palette as the sun sets or the bac
   assert.equal(pixel(night),late);
 });
 
-test("Illustrated preserves a continuous dusk gradient across the full sky",()=>{
+test("Illustrated keeps broad dusk bands with soft edges while Lit stays continuous",()=>{
   const render=rendererForStudio(terrace());
   const view:RenderOptions={size:[161,270],
     perspective:{eye:[0,0,18000],yaw:45,pitch:21,fov:45,near:30,far:300000}};
   const light=adjustEnvironment(illustrated,{hour:18.2,clouds:0,stars:0});
   const sky=render({...view,lighting:light});
   assert.equal(sky.meta.opaquePixels,0);
-  assert.deepEqual(sky.pixels,render({...view,lighting:{...light,illustrated:false}}).pixels);
-  const column=sky.pixels.filter((_,i)=>i%161===80);
-  assert.ok(new Set(column).size>120);
+  const smooth=render({...view,lighting:{...light,illustrated:false}});
+  const centre=(pixels:Uint32Array)=>pixels.filter((_,i)=>i%161===80);
+  const bands=centre(sky.pixels),continuous=centre(smooth.pixels);
+  assert.ok(new Set(continuous).size>120);
+  assert.ok(bands.slice(1).filter((c,i)=>bands[i]===c).length>145);
   for(const channel of [red,green,blue]){
-    assert.ok(column.slice(1).every((c,i)=>Math.abs(channel(c)-channel(column[i]))<=3));
+    assert.ok(continuous.slice(1).every((c,i)=>Math.abs(channel(c)-channel(continuous[i]))<=3));
+    assert.ok(bands.slice(1).every((c,i)=>Math.abs(channel(c)-channel(bands[i]))<=5));
   }
   assert.ok(render({...view,lighting:light,transparent:true}).pixels.every(c=>c===0));
 });

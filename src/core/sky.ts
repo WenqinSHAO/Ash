@@ -2,6 +2,7 @@
 // never changes occupancy, edge detection, picks or voxel colour.
 import { cameraBasis, perspectiveBasis, type Vec3 } from "./camera.ts";
 import { alpha, blue, green, parseColor, red, rgba } from "./color.ts";
+import { posterColor } from "./illustration.ts";
 import type { Environment } from "./environment.ts";
 import type { Lighting } from "./lighting.ts";
 import type { Image } from "./png.ts";
@@ -97,9 +98,61 @@ function disc(azimuth:number,elevation:number,radius:number,pixel:number) {
   };
 }
 
-// An optional elevation ramp changes only the sky under the clouds and discs.
-export function skySampler(light: Lighting, env: Environment, pixel=0, skyGrade?: (z:number)=>number) {
-  const {horizon,zenith,cloud,night,warmth} = skyPalette(env);
+// Ease the square-root gradient at the horizon to avoid a bright seam.
+function clearGradient({horizon,zenith}: ReturnType<typeof skyPalette>) {
+  return (z:number) => mix(horizon,zenith,(Math.sqrt(clamp(z)+.0225)-.15)/(Math.sqrt(1.0225)-.15));
+}
+
+// Study B. Sample in world elevation so the bands stay fixed across
+// camera moves, preview sizes and exports. Only the transitions soften.
+const skySteps=2048;
+function inkRamp(env:Environment,widthDegrees:number) {
+  const gradient=clearGradient(skyPalette(env));
+  const width=Math.sin(widthDegrees*Math.PI/180)*skySteps;
+  const first=posterColor(gradient(0));
+  const steps=[];
+  let previous=first;
+  for(let i=1;i<=skySteps;i++) {
+    const next=posterColor(gradient(i/skySteps));
+    if(next===previous)continue;
+    steps.push({centre:i-.5,r:red(next)-red(previous),g:green(next)-green(previous),b:blue(next)-blue(previous)});
+    previous=next;
+  }
+  const ramp=new Uint32Array(skySteps+1);
+  for(let i=0;i<=skySteps;i++) {
+    let r=red(first),g=green(first),b=blue(first);
+    // Summing increments allows neighbouring transitions to overlap.
+    for(const step of steps) {
+      if(i<=step.centre-width/2)break;
+      const weight=smooth(.5+(i-step.centre)/width);
+      r+=weight*step.r;g+=weight*step.g;b+=weight*step.b;
+    }
+    ramp[i]=rgba(Math.round(r),Math.round(g),Math.round(b));
+  }
+  return ramp;
+}
+
+// One lookup table per active look, shared by the backdrop and distant
+// haze. Blend three-minute stops to avoid palette jumps during time-lapse.
+let lastSky: {key:string; gradient:(z:number)=>number} | undefined;
+function illustratedGradient(env:Environment,widthDegrees:number) {
+  const key=JSON.stringify([env.hour,env.horizon,env.zenith,widthDegrees]);
+  if(lastSky?.key===key)return lastSky.gradient;
+  const tick=env.hour*20,from=Math.floor(tick),t=tick-from;
+  const ramp=inkRamp({...env,hour:from/20},widthDegrees);
+  if(t) {
+    const next=inkRamp({...env,hour:(from+1)/20},widthDegrees);
+    for(let i=0;i<=skySteps;i++)ramp[i]=mix(ramp[i],next[i],t);
+  }
+  const gradient=(z:number)=>ramp[Math.round(clamp(z)*skySteps)];
+  lastSky={key,gradient};
+  return gradient;
+}
+
+export function skySampler(light: Lighting, env: Environment, pixel=0, widthDegrees=light.illustrated ? 2.5 : 0) {
+  const palette=skyPalette(env);
+  const {cloud,night,warmth}=palette;
+  const gradient=widthDegrees>0 ? illustratedGradient(env,widthDegrees) : clearGradient(palette);
   const sun = light.sun>0 && disc(light.azimuth,light.elevation,.036,pixel);
   const sunColor = mix(rgba(255,253,216),rgba(255,222,141),warmth);
   // An artistic clock like the sun. The moon rises in the east, peaks
@@ -109,8 +162,6 @@ export function skySampler(light: Lighting, env: Environment, pixel=0, skyGrade?
   const sunStrength=clamp(light.sun*2.5);
   const stars=night && env.stars;
   const hasClouds=env.clouds && env.cloudOpacity;
-  // Ease the square-root gradient at the horizon to avoid a bright seam.
-  const gradient = skyGrade ?? ((z:number) => mix(horizon,zenith,(Math.sqrt(clamp(z)+.0225)-.15)/(Math.sqrt(1.0225)-.15)));
 
   const base=gradient(0);
   function sample(x:number,y:number,z:number) {
